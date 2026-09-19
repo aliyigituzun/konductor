@@ -117,10 +117,32 @@ test("a registered project whose repo vanished is reported as unreachable, not c
   `);
 });
 
-test("doc routes only list and serve markdown inside the repository", async () => {
+test("managed docs list nested pages and only write Markdown inside docs", async () => {
   await worker(`
+    await mkdir(join(repo, "docs", "guides"), { recursive: true });
+    await writeFile(join(repo, "docs", "index.md"), "# Docs");
+    const setup = ["# Setup", "", "See [[Advanced]]."].join(String.fromCharCode(10));
+    await writeFile(join(repo, "docs", "guides", "setup.md"), setup);
     const docs = await call("GET", "/api/project/demo/docs");
-    expect(docs.json.files).toEqual(["README.md"]);
+    expect(docs.json.files).toEqual(["docs/guides/setup.md", "docs/index.md"]);
+
+    const advanced = ["# Advanced", "", "See [[Setup]] and [[Unknown world]]."].join(String.fromCharCode(10));
+    const saved = await call("PUT", "/api/project/demo/docs", { path: "docs/guides/advanced.md", content: advanced });
+    expect(saved.status).toBe(200);
+    expect(saved.json).toEqual({ path: "docs/guides/advanced.md", content: advanced });
+    expect(await Bun.file(join(repo, "docs", "guides", "advanced.md")).text()).toBe(advanced);
+
+    const links = await call("GET", "/api/project/demo/docs/links?path=docs%2Fguides%2Fadvanced.md");
+    expect(links.json.outgoing).toEqual([
+      { target: "Setup", label: "Setup", path: "docs/guides/setup.md" },
+      { target: "Unknown world", label: "Unknown world", path: null },
+    ]);
+    expect(links.json.backlinks).toEqual([{ path: "docs/guides/setup.md", title: "Setup" }]);
+
+    expect((await call("PUT", "/api/project/demo/docs", { path: "README.md", content: "no" })).json.code).toBe("DOC_PATH_INVALID");
+    expect((await call("PUT", "/api/project/demo/docs", { path: "docs/../../outside.md", content: "no" })).json.code).toBe("DOC_PATH_INVALID");
+    expect((await call("PUT", "/api/project/demo/docs", { path: "docs/file.txt", content: "no" })).json.code).toBe("DOC_PATH_INVALID");
+    expect((await call("PUT", "/api/project/demo/docs", { path: "docs/large.md", content: "x".repeat(1024 * 1024 + 1) })).json.code).toBe("DOC_TOO_LARGE");
 
     const doc = await call("GET", "/api/project/demo/doc?file=README.md");
     expect(doc.json.content).toBe("# Demo");

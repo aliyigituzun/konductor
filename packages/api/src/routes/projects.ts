@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { randomUUID } from "node:crypto";
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import {
   DEFAULT_OTEL_ENV,
   configPath,
@@ -25,6 +26,21 @@ import {
 import type { KonductorConfig, RegistryEntry, StatusSnapshot } from "@konductor/schema";
 import { KonductorConfigSchema } from "@konductor/schema";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
+
+const MANAGED_DOCS_DIR = "docs";
+export const MAX_MANAGED_DOC_BYTES = 1024 * 1024;
+
+interface ManagedDocRecord {
+  path: string;
+  title: string;
+  content: string;
+}
+
+export interface WikiLink {
+  target: string;
+  label: string;
+  path: string | null;
+}
 
 async function requireProject(id: string): Promise<RegistryEntry> {
   const entry = await getProject(id);
@@ -54,6 +70,114 @@ function resolveRepoDoc(repoPath: string, filename: string): string | null {
   return target;
 }
 
+/** Managed docs are deliberately fenced into `docs/`; arbitrary repo editing is out of scope. */
+function resolveManagedDoc(repoPath: string, filename: string): string | null {
+  if (!filename.endsWith(".md") && !filename.endsWith(".markdown")) return null;
+  const target = resolveRepoDoc(repoPath, filename);
+  const docsRoot = resolve(repoPath, MANAGED_DOCS_DIR);
+  if (!target || target === docsRoot || !target.startsWith(docsRoot + sep)) return null;
+  const relativePath = relative(docsRoot, target);
+  if (!relativePath || relativePath.split(sep).some((segment) => !segment || segment.startsWith("."))) return null;
+  return target;
+}
+
+/** Recursively list Markdown pages within the managed docs directory, in stable path order. */
+async function listManagedDocs(repoPath: string): Promise<string[]> {
+  const docsRoot = resolve(repoPath, MANAGED_DOCS_DIR);
+  if (!existsSync(docsRoot)) return [];
+  if ((await lstat(docsRoot)).isSymbolicLink()) return [];
+  const files: string[] = [];
+
+  async function visit(dir: string): Promise<void> {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const child = join(dir, entry.name);
+      if (entry.isDirectory()) {
+        await visit(child);
+      } else if (entry.isFile() && (entry.name.endsWith(".md") || entry.name.endsWith(".markdown"))) {
+        files.push(relative(repoPath, child).split(sep).join("/"));
+      }
+    }
+  }
+
+  await visit(docsRoot);
+  return files.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+}
+
+function docTitle(path: string, content: string): string {
+  const heading = content.match(/^#\s+(.+)$/m)?.[1]?.trim();
+  const basename = path.split("/").slice(-1)[0]!.replace(/\.markdown?$/i, "").replace(/[-_]+/g, " ");
+  return heading || (basename === "index" ? "Overview" : basename);
+}
+
+function parseWikiLinkSyntax(content: string): Array<{ target: string; label: string }> {
+  const links: Array<{ target: string; label: string }> = [];
+  const pattern = /\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g;
+  for (const match of content.matchAll(pattern)) {
+    const target = match[1]?.trim();
+    if (!target) continue;
+    links.push({ target, label: match[2]?.trim() || target });
+  }
+  return links;
+}
+
+function resolveWikiLink(target: string, records: ManagedDocRecord[]): string | null {
+  const clean = target.trim().replace(/^\/+/, "");
+  if (!clean || clean.split("/").some((segment) => segment === "." || segment === "..")) return null;
+  const prefixed = clean.startsWith("docs/") ? clean : `docs/${clean}`;
+  const pathCandidates = new Set([prefixed, /\.markdown?$/i.test(prefixed) ? prefixed : `${prefixed}.md`]);
+  const pathMatch = records.find((record) => pathCandidates.has(record.path));
+  if (pathMatch) return pathMatch.path;
+  const needle = clean.replace(/^docs\//, "").replace(/\.markdown?$/i, "").toLocaleLowerCase();
+  return records.find((record) => record.title.toLocaleLowerCase() === needle)?.path ?? null;
+}
+
+async function readManagedDocRecords(repoPath: string): Promise<ManagedDocRecord[]> {
+  const paths = await listManagedDocs(repoPath);
+  return Promise.all(paths.map(async (path) => {
+    const content = await readFile(resolve(repoPath, path), "utf-8");
+    return { path, title: docTitle(path, content), content };
+  }));
+}
+
+async function documentLinks(repoPath: string, path: string): Promise<{ outgoing: WikiLink[]; backlinks: ManagedDocRecord[] }> {
+  const records = await readManagedDocRecords(repoPath);
+  const current = records.find((record) => record.path === path);
+  if (!current) throw new ApiError("Document not found.", { status: 404, code: "DOC_NOT_FOUND" });
+  const asLinks = (content: string): WikiLink[] => parseWikiLinkSyntax(content).map(({ target, label }) => ({
+    target,
+    label,
+    path: resolveWikiLink(target, records),
+  }));
+  const outgoing = asLinks(current.content);
+  const backlinks = records.filter((record) => record.path !== path && asLinks(record.content).some((link) => link.path === path));
+  return { outgoing, backlinks };
+}
+
+/** Refuse symlinked page paths or directories before a write can leave the repository. */
+async function ensureWritableManagedDoc(repoPath: string, docPath: string): Promise<void> {
+  const repoRoot = await realpath(repoPath);
+  const docsRoot = resolve(repoPath, MANAGED_DOCS_DIR);
+  await mkdir(dirname(docPath), { recursive: true });
+  const realDocsRoot = await realpath(docsRoot);
+  const realParent = await realpath(dirname(docPath));
+  if (
+    (realDocsRoot !== repoRoot && !realDocsRoot.startsWith(repoRoot + sep))
+    || (realParent !== realDocsRoot && !realParent.startsWith(realDocsRoot + sep))
+  ) {
+    throw new ApiError("Document path resolves outside the managed docs directory.", {
+      status: 400,
+      code: "DOC_PATH_INVALID",
+    });
+  }
+  if (existsSync(docPath) && (await lstat(docPath)).isSymbolicLink()) {
+    throw new ApiError("A document cannot overwrite a symbolic link.", {
+      status: 400,
+      code: "DOC_PATH_INVALID",
+    });
+  }
+}
+
 /** Strip the OTEL variables Konductor added, leaving anything the user set. */
 async function cleanOtelConfig(repoPath: string): Promise<void> {
   const settingsPath = join(repoPath, ".claude", "settings.local.json");
@@ -80,10 +204,51 @@ export function registerProjectRoutes(router: Router): void {
 
   router.get("/api/project/:id/docs", async ({ params }) => {
     const entry = await requireProject(params["id"]!);
-    const files = (await readdir(entry.repo_path))
-      .filter((file) => file.endsWith(".md"))
-      .sort();
-    return json({ files });
+    return json({ files: await listManagedDocs(entry.repo_path) });
+  });
+
+  router.get("/api/project/:id/docs/links", async ({ params, url }) => {
+    const entry = await requireProject(params["id"]!);
+    const path = url.searchParams.get("path");
+    if (!path || !resolveManagedDoc(entry.repo_path, path)) {
+      throw new ApiError("A managed document path is required.", { status: 400, code: "DOC_PATH_INVALID" });
+    }
+    const links = await documentLinks(entry.repo_path, path);
+    return json({
+      path,
+      outgoing: links.outgoing,
+      backlinks: links.backlinks.map(({ path: backlinkPath, title }) => ({ path: backlinkPath, title })),
+    });
+  });
+
+  router.put("/api/project/:id/docs", async ({ params, request }) => {
+    const entry = await requireProject(params["id"]!);
+    const body = await readJsonBody<{ path?: unknown; content?: unknown }>(request);
+    if (typeof body.path !== "string" || typeof body.content !== "string") {
+      throw new ApiError("A document path and Markdown content are required.", {
+        status: 400,
+        code: "DOC_CONTENT_REQUIRED",
+      });
+    }
+    const docPath = resolveManagedDoc(entry.repo_path, body.path);
+    if (!docPath) {
+      throw new ApiError("Documents must be Markdown files inside `docs/`.", {
+        status: 400,
+        code: "DOC_PATH_INVALID",
+      });
+    }
+    if (Buffer.byteLength(body.content, "utf-8") > MAX_MANAGED_DOC_BYTES) {
+      throw new ApiError("Document is too large to save.", {
+        status: 413,
+        code: "DOC_TOO_LARGE",
+      });
+    }
+    await ensureWritableManagedDoc(entry.repo_path, docPath);
+    const filename = docPath.split(sep).slice(-1)[0]!;
+    const tempPath = join(dirname(docPath), `.${filename}.${randomUUID()}.konductor-write`);
+    await writeFile(tempPath, body.content, "utf-8");
+    await rename(tempPath, docPath);
+    return json({ path: body.path, content: body.content });
   });
 
   router.get("/api/project/:id/doc", async ({ params, url }) => {

@@ -9,7 +9,7 @@ interface ProjectFilesPanelProps {
   projectId: string;
 }
 
-/** The Project Details tab: an explorer over the repo and a viewer for what is picked. */
+/** The Project Details tab: a read-only explorer over the repo and a viewer for what is picked. */
 export function ProjectFilesPanel({ projectId }: ProjectFilesPanelProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const selected = searchParams.get("file");

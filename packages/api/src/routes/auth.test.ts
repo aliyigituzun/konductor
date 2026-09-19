@@ -185,6 +185,7 @@ test("the policy maps every route to a permission and keeps sign-in public", asy
     expect(requiredPermission("DELETE", "/api/project/demo")).toBe("projects:delete");
     expect(requiredPermission("POST", "/api/project/demo/runs")).toBe("runs:manage");
     expect(requiredPermission("GET", "/api/project/demo/files")).toBe("files:read");
+    expect(requiredPermission("PUT", "/api/project/demo/docs")).toBe("files:write");
     expect(requiredPermission("PUT", "/api/project/demo/assets/settings")).toBe("assets:write");
     expect(requiredPermission("POST", "/api/project/demo/reviews")).toBe("reviews:manage");
     expect(requiredPermission("POST", "/api/config/project_space/team/auth/users")).toBe("users:manage");

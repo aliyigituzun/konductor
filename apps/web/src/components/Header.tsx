@@ -7,7 +7,7 @@ import type { FeatureFlags } from "../lib/types.js";
 import "./Header.css";
 
 interface TabDef {
-  id: "status" | "features" | "todos" | "agents" | "assets" | "reviews" | "docs";
+  id: "status" | "features" | "todos" | "agents" | "assets" | "reviews" | "docs" | "files";
   label: string;
   requires?: keyof FeatureFlags;
 }
@@ -19,7 +19,8 @@ const TABS: TabDef[] = [
   { id: "agents", label: "Agents" },
   { id: "assets", label: "Assets", requires: "asset_manager_enabled" },
   { id: "reviews", label: "Reviews", requires: "customer_endpoint_enabled" },
-  { id: "docs", label: "Project Details", requires: "docs_manager_enabled" },
+  { id: "docs", label: "Docs", requires: "docs_manager_enabled" },
+  { id: "files", label: "Project Details", requires: "docs_manager_enabled" },
 ];
 
 type TabId = TabDef["id"];

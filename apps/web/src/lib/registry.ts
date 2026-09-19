@@ -1096,6 +1096,34 @@ export async function fetchProjectDocs(id: string): Promise<string[]> {
   return data.files;
 }
 
+export interface ProjectWikiLink {
+  target: string;
+  label: string;
+  path: string | null;
+}
+
+export interface ProjectDocLinks {
+  path: string;
+  outgoing: ProjectWikiLink[];
+  backlinks: Array<{ path: string; title: string }>;
+}
+
+export async function fetchProjectDocLinks(id: string, path: string): Promise<ProjectDocLinks> {
+  return requestJson(
+    `/api/project/${id}/docs/links?path=${encodeURIComponent(path)}`,
+    undefined,
+    "Failed to load document links",
+  );
+}
+
+export async function saveProjectDoc(id: string, path: string, content: string): Promise<{ path: string; content: string }> {
+  return requestJson(
+    `/api/project/${id}/docs`,
+    { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ path, content }) },
+    "Failed to save document",
+  );
+}
+
 export async function fetchProjectFiles(id: string, path = ""): Promise<{ path: string; entries: ProjectFileEntry[] }> {
   const query = path ? `?path=${encodeURIComponent(path)}` : "";
   return requestJson(`/api/project/${id}/files${query}`, undefined, "Failed to list files");

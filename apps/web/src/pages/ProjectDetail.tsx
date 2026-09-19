@@ -32,6 +32,10 @@ import { TodosPanel } from "../components/TodosPanel.js";
 import { ConfigurationDialog } from "../components/ConfigurationDialog.js";
 import "./ProjectDetail.css";
 
+// The visual Markdown editor includes optional code, math, and media tooling;
+// loading it only for the Docs tab keeps the operational dashboard lean.
+const DocsPanel = React.lazy(() => import("../components/docs/DocsPanel.js").then((module) => ({ default: module.DocsPanel })));
+
 export function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -103,6 +107,8 @@ export function ProjectDetail() {
 
   let content: React.ReactNode;
   if (activeTab === "docs") {
+    content = <React.Suspense fallback={<p className="k-loading">Loading docs…</p>}><DocsPanel projectId={entry.id} /></React.Suspense>;
+  } else if (activeTab === "files") {
     content = <ProjectFilesPanel projectId={entry.id} />;
   } else if (activeTab === "features") {
     content = (
