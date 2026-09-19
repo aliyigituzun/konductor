@@ -19,8 +19,6 @@
 a.hdr__crumb:hover { color: var(--text-primary); }
 .hdr__crumb--current { color: var(--text-primary); font-weight: 600; }
 .hdr__sep { color: var(--border-strong); }
-.hdr__wordmark { font-weight: 600; letter-spacing: -0.01em; }
-
 .hdr__tabs {
   display: flex;
   height: var(--header-h);

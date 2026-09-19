@@ -84,9 +84,7 @@ export function Header() {
             <span className="hdr__sep" aria-hidden="true">/</span>
             <span className="hdr__crumb hdr__crumb--current">{projectName ?? "…"}</span>
           </>
-        ) : (
-          <Link to="/" className="hdr__crumb hdr__wordmark">{projectProfileName}</Link>
-        )}
+        ) : null}
       </div>
 
       {isProjectPage ? (
