@@ -13,6 +13,7 @@ export const AuthPermissionSchema = z.enum([
   "runs:read",
   "runs:manage",
   "files:read",
+  "files:write",
   "assets:read",
   "assets:write",
   "reviews:read",

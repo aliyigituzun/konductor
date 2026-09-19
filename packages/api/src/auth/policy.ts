@@ -24,7 +24,7 @@ const RULES: Rule[] = [
   { test: /^\/api\/host\//, read: "runs:read", write: "runs:manage" },
   { test: /^\/api\/(agents|agent|run)(\/|$)/, read: "runs:read", write: "runs:manage" },
   { test: /^\/api\/project\/[^/]+\/(runs|agents|adapters|skills|telemetry)(\/|$)/, read: "runs:read", write: "runs:manage" },
-  { test: /^\/api\/project\/[^/]+\/(files|file|docs|doc)(\/|$)/, read: "files:read", write: "files:read" },
+  { test: /^\/api\/project\/[^/]+\/(files|file|docs|doc)(\/|$)/, read: "files:read", write: "files:write" },
   { test: /^\/api\/project\/[^/]+\/assets(\/|$)/, read: "assets:read", write: "assets:write" },
   { test: /^\/api\/project\/[^/]+\/(reviews|previews|branches)(\/|$)/, read: "reviews:read", write: "reviews:manage" },
   { test: /^\/api\/project\/[^/]+$/, read: "projects:read", write: "projects:write", methods: { DELETE: "projects:delete" } },

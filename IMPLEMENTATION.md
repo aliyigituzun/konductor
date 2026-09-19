@@ -225,7 +225,10 @@ inspection. A project has these tabs:
   completed work.
 - Assets: optional managed asset workspace.
 - Reviews: preview instances per branch, review links, and customer change requests.
-- Project Details: repository file browser and reader.
+- Docs: a Markdown-first project wiki rooted in `docs/`, with visual editing and
+  rendered preview. See [WIKI_DOCS_IMPLEMENTATION.md](./WIKI_DOCS_IMPLEMENTATION.md)
+  for the delivery plan and boundaries.
+- Project Details: read-only repository file browser and reader.
 
 The portfolio Project Profile menu and each project header also open a scoped
 configuration surface. General appearance, a GitHub connection, and external access
