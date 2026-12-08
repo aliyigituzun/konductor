@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   ConfigurationScopeTypeSchema,
+  EnvironmentProviderSettingsSchema,
   FeatureFlagsSchema,
   HOST_SCOPE_ID,
   RemoteAccessSettingsSchema,
@@ -32,10 +33,16 @@ import {
   updateRemoteConfiguration,
   updateAuthUserPermissionSets,
   updateAuthUserTodoPins,
+  updateAuthUserProfile,
   removeProviderSecret,
   writeProviderSecret,
+  writeEnvironmentProviderSettings,
+  writeInstanceSettings,
+  writeSecret,
 } from "@konductor/store";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
+import { verifyGitHubToken } from "../github.js";
+import { profileApiError, readProfilePatch } from "./user-profile-helpers.js";
 
 async function resolveScope(rawType: string, scopeId: string): Promise<ConfigurationScopeType> {
   const parsed = ConfigurationScopeTypeSchema.safeParse(rawType);
@@ -219,6 +226,67 @@ export function registerConfigurationRoutes(router: Router): void {
     return json(await updateFeatureFlags(scopeType, scopeId, parsed.data));
   });
 
+  // Environment providers are host-wide. Credential values are written to host secret
+  // storage once; settings and responses only ever carry the refs.
+  router.put("/api/config/:scopeType/:scopeId/environments", async ({ params, request }) => {
+    const scopeId = params["scopeId"]!;
+    const scopeType = await resolveScope(params["scopeType"]!, scopeId);
+    if (scopeType !== "host") {
+      throw new ApiError("Environment providers are host-wide; use the host/local scope.", {
+        status: 400,
+        code: "ENVIRONMENTS_SCOPE_INVALID",
+      });
+    }
+    const body = await readJsonBody<{ settings?: unknown; credentials?: Record<string, unknown> }>(request);
+    const settings = (body.settings && typeof body.settings === "object" ? body.settings : {}) as Record<string, unknown>;
+    const parsed = EnvironmentProviderSettingsSchema.partial().safeParse(settings);
+    if (!parsed.success) {
+      throw new ApiError("Environment settings are invalid.", {
+        status: 400,
+        code: "ENVIRONMENTS_INVALID",
+        details: parsed.error.errors.map((issue) => `${issue.path.join(".")}: ${issue.message}`),
+      });
+    }
+    // Only keys the client sent; zod defaults must not reset untouched blocks.
+    const patch: Record<string, unknown> = {};
+    for (const key of Object.keys(settings)) {
+      if (key in parsed.data) patch[key] = (settings as Record<string, unknown>)[key];
+    }
+    const credentials = body.credentials ?? {};
+    const slots: Array<[string, string, string, string]> = [
+      ["e2b", "e2b-api-key", "e2b", "api_key_secret_ref"],
+      ["daytona", "daytona-api-key", "daytona", "api_key_secret_ref"],
+      ["modal", "modal-token", "modal", "token_secret_ref"],
+      ["managed", "anthropic-api-key", "managed", "api_key_secret_ref"],
+    ];
+    for (const [field, secretName, block, refKey] of slots) {
+      const value = credentials[field];
+      if (typeof value !== "string" || !value.trim()) continue;
+      const ref = await writeSecret(secretName, value);
+      patch[block] = { ...(patch[block] as Record<string, unknown> | undefined), [refKey]: ref };
+    }
+    if (typeof credentials["git_token"] === "string" && credentials["git_token"].trim()) {
+      patch["git_token_secret_ref"] = await writeSecret("git-token", credentials["git_token"]);
+    }
+    // Secret refs are only set from credentials above, never from client-supplied refs.
+    for (const [, , block, refKey] of slots) {
+      const value = patch[block] as Record<string, unknown> | undefined;
+      if (value && refKey in value && !(typeof credentials[block === "managed" ? "managed" : block] === "string")) {
+        delete value[refKey];
+      }
+    }
+    if ("git_token_secret_ref" in settings && typeof credentials["git_token"] !== "string") delete patch["git_token_secret_ref"];
+    let saved;
+    try {
+      saved = writeEnvironmentProviderSettings(patch as Parameters<typeof writeEnvironmentProviderSettings>[0]);
+    } catch (error) {
+      throw new ApiError(error instanceof Error ? error.message : String(error), { status: 400, code: "ENVIRONMENTS_INVALID" });
+    }
+    // The instance default follows the provider default so launches agree with the form.
+    if (patch["default_kind"]) writeInstanceSettings({ default_environment: saved.default_kind });
+    return json(await readConfigurationState(scopeType, scopeId));
+  });
+
   router.put("/api/config/:scopeType/:scopeId/auth", async ({ params, request }) => {
     const scopeId = params["scopeId"]!;
     const scopeType = await resolveScope(params["scopeType"]!, scopeId);
@@ -244,46 +312,16 @@ export function registerConfigurationRoutes(router: Router): void {
     const scopeId = params["scopeId"]!;
     const scopeType = await resolveScope(params["scopeType"]!, scopeId);
     const body = await readJsonBody<{ token?: unknown }>(request);
-    if (typeof body.token !== "string" || !body.token.trim()) {
-      throw new ApiError("A GitHub personal access token is required.", {
-        status: 400,
-        code: "GITHUB_TOKEN_REQUIRED",
-      });
-    }
-    let profile: { login?: unknown; name?: unknown; avatar_url?: unknown };
-    try {
-      const response = await fetch("https://api.github.com/user", {
-        headers: {
-          Accept: "application/vnd.github+json",
-          Authorization: `Bearer ${body.token.trim()}`,
-          "X-GitHub-Api-Version": "2022-11-28",
-          "User-Agent": "Konductor",
-        },
-      });
-      if (response.status === 401) {
-        throw new ApiError("GitHub did not accept that token.", { status: 401, code: "GITHUB_TOKEN_INVALID" });
-      }
-      if (!response.ok) throw new Error(`GitHub returned ${response.status}.`);
-      profile = await response.json() as { login?: unknown; name?: unknown; avatar_url?: unknown };
-    } catch (error) {
-      if (error instanceof ApiError) throw error;
-      throw new ApiError("Could not verify the GitHub connection. Check your network and try again.", {
-        status: 502,
-        code: "GITHUB_VERIFICATION_FAILED",
-      });
-    }
-    if (typeof profile.login !== "string" || !profile.login) {
-      throw new ApiError("GitHub returned an invalid account profile.", { status: 502, code: "GITHUB_PROFILE_INVALID" });
-    }
+    const { token, account } = await verifyGitHubToken(body.token);
     const connection = {
-      login: profile.login,
-      name: typeof profile.name === "string" ? profile.name : null,
-      avatar_url: typeof profile.avatar_url === "string" ? profile.avatar_url : null,
-      connected_at: new Date().toISOString(),
+      login: account.login,
+      name: account.name,
+      avatar_url: account.avatar_url,
+      connected_at: account.connected_at,
     };
     const state = await connectGitHub(scopeType, scopeId, connection);
     try {
-      await writeProviderSecret(githubSecretScope(scopeType, scopeId), "github", body.token);
+      await writeProviderSecret(githubSecretScope(scopeType, scopeId), "github", token);
     } catch (error) {
       await disconnectGitHub(scopeType, scopeId);
       throw new ApiError("GitHub was verified, but Konductor could not store its token.", {
@@ -311,6 +349,7 @@ export function registerConfigurationRoutes(router: Router): void {
       password?: string;
       role?: "admin" | "member";
       permission_sets?: unknown;
+      profile?: unknown;
     }>(request);
     if (!body.display_name?.trim() || !body.email?.trim() || !body.password) {
       throw new ApiError("Name, email, and password are required.", {
@@ -328,6 +367,7 @@ export function registerConfigurationRoutes(router: Router): void {
         password: body.password,
         ...(body.role ? { role: body.role } : {}),
         permission_sets: permissionSets,
+        ...(body.profile !== undefined ? { profile: readProfilePatch({ profile: body.profile }).profile ?? {} } : {}),
       }), 201);
     } catch (error) {
       throw new ApiError(error instanceof Error ? error.message : String(error), {
@@ -356,6 +396,20 @@ export function registerConfigurationRoutes(router: Router): void {
         ? { status: 404, code: "AUTH_USER_NOT_FOUND" }
         : { status: 400, code: "PERMISSION_SETS_INVALID" });
     }
+  });
+
+  /** Administrators edit a member's names and profile details within their space. */
+  router.patch("/api/config/:scopeType/:scopeId/auth/users/:userId/profile", async ({ params, request }) => {
+    const scopeId = params["scopeId"]!;
+    const scopeType = await resolveScope(params["scopeType"]!, scopeId);
+    requireProjectSpace(scopeType, "User management");
+    const patch = readProfilePatch(await readJsonBody<unknown>(request));
+    try {
+      await updateAuthUserProfile(params["userId"]!, patch, { scope_type: scopeType, scope_id: scopeId });
+    } catch (error) {
+      throw profileApiError(error);
+    }
+    return json(await readConfigurationState(scopeType, scopeId));
   });
 
   router.put("/api/config/:scopeType/:scopeId/auth/users/:userId/todo-pins", async ({ params, request }) => {

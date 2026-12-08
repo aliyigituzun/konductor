@@ -1,7 +1,7 @@
 import type { AdapterInfo } from "../../lib/registry.js";
 import type { AgentProfile } from "../../lib/types.js";
 import type { ProviderConnection } from "../../lib/types.js";
-import type { ProfileDraft } from "./helpers.js";
+import { MAX_SUBAGENTS_LIMIT, type ProfileDraft } from "./helpers.js";
 
 interface AgentProfilesPanelProps {
   profiles: AgentProfile[];
@@ -173,7 +173,7 @@ export function AgentProfilesPanel({
                 id="profile-model"
                 className="k-input"
                 list="profile-model-options"
-                placeholder={models.length > 0 ? "harness default — or pick one" : "harness default — or type a model id"}
+                placeholder={models.length > 0 ? "Harness default" : "Harness default, or a model ID"}
                 value={draft.model}
                 onChange={(event) => update({ model: event.target.value })}
                 autoComplete="off"
@@ -183,6 +183,36 @@ export function AgentProfilesPanel({
                   <option key={model.id} value={model.id}>{model.title ?? model.id}</option>
                 ))}
               </datalist>
+            </div>
+            <div className="k-field">
+              <label className="k-label" htmlFor="profile-max-subagents">Max subagents</label>
+              <input
+                id="profile-max-subagents"
+                className="k-input"
+                type="number"
+                min={1}
+                max={MAX_SUBAGENTS_LIMIT}
+                step={1}
+                value={draft.max_subagents}
+                onChange={(event) => update({ max_subagents: event.target.value })}
+              />
+            </div>
+            <div className="k-field">
+              <label className="k-label" htmlFor="profile-subagent-model">Subagent model</label>
+              <input
+                id="profile-subagent-model"
+                className="k-input"
+                list="profile-model-options"
+                placeholder="same as orchestrator"
+                value={draft.subagent_model}
+                onChange={(event) => update({ subagent_model: event.target.value })}
+                autoComplete="off"
+              />
+              <span className="k-note">
+                {selectedAdapter?.subagents?.model_env
+                  ? <>Sets <code>{selectedAdapter.subagents.model_env}</code>.</>
+                  : "Brief only; no harness hook."}
+              </span>
             </div>
             <div className="k-field">
               <label className="k-label" htmlFor="profile-binary">Binary</label>

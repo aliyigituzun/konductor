@@ -240,6 +240,7 @@ describe("runs", () => {
       ["/projects/demo/runs", { prompt: "  " }, 400, "PROMPT_REQUIRED"],
       ["/projects/demo/runs", { prompt: "x", profile_id: "missing" }, 400, "PROFILE_NOT_FOUND"],
       ["/projects/demo/runs", { prompt: "x", profile_id: "ghost" }, 400, "AGENT_BINARY_NOT_FOUND"],
+      ["/projects/demo/runs", { prompt: "x", mode: "orchestrator", max_subagents: 0 }, 400, "ORCHESTRATION_INVALID"],
     ];
     for (const [path, request, status, code] of cases) {
       const res = await post(path, request);

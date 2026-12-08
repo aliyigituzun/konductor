@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hostGlobal, readHostState } from "@konductor/store";
 import { ApiError } from "./router.js";
+import { hostLocalHeaders } from "./auth/host-local.js";
 
 export const DEFAULT_HOST_PORT = 4096;
 
@@ -82,6 +83,7 @@ export async function fetchHostHealth(): Promise<HostHealth> {
   try {
     const response = await fetch(`${hostBaseUrl(port)}/health`, {
       signal: AbortSignal.timeout(2000),
+      headers: await hostLocalHeaders(),
     });
     if (!response.ok) {
       return { ...base, error: `Host responded with ${response.status}.`, code: "HOST_UNHEALTHY" };
@@ -158,7 +160,9 @@ export async function ensureHostRunning(repoPath: string): Promise<void> {
 export async function proxyToHost(pathname: string, init?: RequestInit): Promise<Response> {
   const port = await hostPort();
   try {
-    const response = await fetch(`${hostBaseUrl(port)}${pathname}`, init);
+    const headers = new Headers(init?.headers);
+    for (const [key, value] of Object.entries(await hostLocalHeaders())) headers.set(key, value);
+    const response = await fetch(`${hostBaseUrl(port)}${pathname}`, { ...init, headers });
     return new Response(await response.text(), {
       status: response.status,
       headers: { "Content-Type": "application/json" },

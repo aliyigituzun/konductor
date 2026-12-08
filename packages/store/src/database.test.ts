@@ -293,13 +293,14 @@ test("a failed transaction preserves committed state and newer database versions
     expect(db.query("SELECT * FROM documents").all()).toEqual([]);
   });
   const db = new Database(path);
-  db.exec("PRAGMA user_version = 11");
+  db.exec("PRAGMA user_version = 12");
   db.close();
   expect(() => withDatabase(path, () => null)).toThrow("Unsupported Konductor database version");
 });
 
-test("run feature assignments migrate into the durable relation", () => {
+test("run feature assignments migrate into the durable relation", async () => {
   const path = repoLocal(dir).database;
+  await mkdir(join(path, ".."), { recursive: true });
   const db = new Database(path, { create: true });
   db.exec(`
     CREATE TABLE runs (id TEXT PRIMARY KEY, repo_path TEXT NOT NULL, started_at INTEGER NOT NULL, body TEXT NOT NULL);

@@ -1,6 +1,10 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import type { EnvironmentKind, EnvironmentRecord, Session } from "@konductor/schema";
+import { useAuth } from "../AuthContext.js";
 import {
+  HOST_SCOPE,
+  fetchConfiguration,
   fetchAdapters,
   fetchFleet,
   fetchHostHealth,
@@ -19,6 +23,7 @@ import {
   type HostHealth,
   type SkillLink,
   type SkillInstallResult,
+  type StartRunPayload,
 } from "../lib/registry.js";
 import type { KonductorConfig, RunSummary, StatusSnapshot } from "../lib/types.js";
 import {
@@ -26,10 +31,21 @@ import {
   type ConfigurationSection,
 } from "./agents/AgentConfigurationDialog.js";
 import { FleetPanel } from "./agents/FleetPanel.js";
-import { LaunchAgentForm, type LaunchDraft } from "./agents/LaunchAgentForm.js";
+import { LaunchAgentForm, parseMaxSubagents, type LaunchDraft } from "./agents/LaunchAgentForm.js";
 import { AgentStatusIndicator } from "./agents/AgentStatusIndicator.js";
 import { RunList } from "./agents/RunLists.js";
 import { TerminalDialog } from "./agents/TerminalDialog.js";
+import {
+  createSession,
+  environmentAction,
+  fetchEnvironmentProviders,
+  isMissingRoute,
+  listEnvironments,
+  listSessions,
+  type EnvironmentProviderInfo,
+} from "../lib/sessions.js";
+import { EnvironmentList, SessionList } from "./sessions/SessionList.js";
+import { splitSessions } from "./sessions/timeline.js";
 import { defaultProviderConnectionDraft, type ProviderConnectionDraft } from "./agents/ProviderConnectionsPanel.js";
 import {
   buildNextProfile,
@@ -46,6 +62,8 @@ import {
 
 /** How often the live fleet is re-read while the page is open. */
 const FLEET_POLL_MS = 2000;
+/** How often sessions and environments are re-read while the page is open. */
+const SESSION_POLL_MS = 3000;
 
 interface AgentsPanelProps {
   projectId: string;
@@ -61,7 +79,10 @@ interface AgentsPanelProps {
 }
 
 function emptyLaunchDraft(): LaunchDraft {
-  return { profileId: "", slug: "", prompt: "", packIds: [], todoId: "", featureItemId: "" };
+  return {
+    profileId: "", mode: "single", maxSubagents: "", subagentModel: "", slug: "", prompt: "", packIds: [], phaseId: "", todoIds: [], featureItemIds: [],
+    environmentKind: "", transport: "auto", visibility: "project",
+  };
 }
 
 /**
@@ -108,6 +129,69 @@ export function AgentsPanel({
   const [error, setError] = useState<string | null>(null);
 
   const { active_runs: activeRuns, past_runs: pastRuns } = useMemo(() => splitRuns(runs), [runs]);
+
+  // ---- sessions ------------------------------------------------------------
+  const { status: auth } = useAuth();
+  const authEnabled = Boolean(auth?.required);
+  const currentUserId = auth?.principal?.user.id ?? null;
+  /** null until the first read; false when the host has no session API (legacy lists). */
+  const [sessionsSupported, setSessionsSupported] = useState<boolean | null>(null);
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [environments, setEnvironments] = useState<EnvironmentRecord[]>([]);
+  const [providers, setProviders] = useState<EnvironmentProviderInfo[] | null>(null);
+  const [defaultEnvironment, setDefaultEnvironment] = useState<EnvironmentKind | null>(null);
+  const [onlyMine, setOnlyMine] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
+  const [sessionTick, setSessionTick] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const tick = async () => {
+      try {
+        const next = await listSessions(projectId, onlyMine && currentUserId ? { owner: currentUserId } : {});
+        if (cancelled) return;
+        setSessions(next);
+        setSessionsSupported(true);
+        const nextEnvironments = await listEnvironments(projectId).catch(() => null);
+        if (!cancelled && nextEnvironments) setEnvironments(nextEnvironments);
+      } catch (err) {
+        if (cancelled) return;
+        if (isMissingRoute(err)) setSessionsSupported(false);
+      }
+    };
+    void tick();
+    const timer = setInterval(() => void tick(), SESSION_POLL_MS);
+    return () => { cancelled = true; clearInterval(timer); };
+  }, [projectId, onlyMine, currentUserId, sessionTick, refreshToken]);
+
+  useEffect(() => {
+    if (!sessionsSupported) return;
+    let cancelled = false;
+    void fetchEnvironmentProviders().then((next) => { if (!cancelled) setProviders(next); }).catch(() => undefined);
+    void fetchConfiguration(HOST_SCOPE)
+      .then((state) => { if (!cancelled) setDefaultEnvironment(state.settings.environments?.default_kind ?? null); })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [sessionsSupported]);
+
+  const { active: activeSessions, completed: completedSessions } = useMemo(() => {
+    const split = splitSessions(sessions);
+    return { active: split.active, completed: showArchived ? split.completed : split.completed.filter((session) => session.status !== "archived") };
+  }, [sessions, showArchived]);
+  const environmentsById = useMemo(() => new Map(environments.map((environment) => [environment.id, environment])), [environments]);
+  const sessionsByEnvironment = useMemo(() => {
+    const map = new Map<string, Session>();
+    for (const session of sessions) if (session.environment_id && !map.has(session.environment_id)) map.set(session.environment_id, session);
+    return map;
+  }, [sessions]);
+
+  const openSession = useCallback((id: string) => {
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set("session", id);
+      return next;
+    });
+  }, [setSearchParams]);
 
   // ---- loading -------------------------------------------------------------
 
@@ -257,16 +341,47 @@ export function AgentsPanel({
     try {
       // Only send the keys that are actually set: the host treats an absent field
       // as "use the profile's setting", which is not the same as an explicit false.
-      await startProjectRun(projectId, {
+      const maxSubagents = parseMaxSubagents(launch.maxSubagents);
+      const request: StartRunPayload = {
         prompt: launch.prompt,
         source: "dashboard",
         ...(launch.profileId ? { profile_id: launch.profileId } : {}),
         ...(launch.packIds.length > 0 ? { prompt_packs: launch.packIds } : {}),
-        ...(launch.todoId ? { todo_id: launch.todoId } : {}),
-        ...(launch.featureItemId ? { feature_item_id: launch.featureItemId } : {}),
+        ...(launch.todoIds.length > 0 ? { todo_ids: launch.todoIds } : {}),
+        ...(launch.featureItemIds.length > 0 ? { feature_item_ids: launch.featureItemIds } : {}),
         ...(launch.slug.trim() ? { slug: launch.slug.trim() } : {}),
-      });
-      setLaunch((current) => ({ ...emptyLaunchDraft(), profileId: current.profileId }));
+        ...(launch.mode === "orchestrator"
+          ? {
+            mode: "orchestrator" as const,
+            ...(maxSubagents !== null ? { max_subagents: maxSubagents } : {}),
+            ...(launch.subagentModel.trim() ? { subagent_model: launch.subagentModel.trim() } : {}),
+          }
+          : {}),
+      };
+      if (sessionsSupported) {
+        const created = await createSession(projectId, {
+          ...request,
+          ...(launch.environmentKind ? { environment_kind: launch.environmentKind } : {}),
+          ...(launch.transport !== "auto" ? { transport: launch.transport } : {}),
+          ...(authEnabled ? { visibility: launch.visibility } : {}),
+          ...(launch.slug.trim() ? { title: launch.slug.trim() } : {}),
+        });
+        setSessionTick((current) => current + 1);
+        openSession(created.id);
+      } else {
+        await startProjectRun(projectId, request);
+      }
+      // The next launch usually repeats the same shape: keep the profile, mode, and where it runs.
+      setLaunch((current) => ({
+        ...emptyLaunchDraft(),
+        profileId: current.profileId,
+        mode: current.mode,
+        maxSubagents: current.maxSubagents,
+        subagentModel: current.subagentModel,
+        environmentKind: current.environmentKind,
+        transport: current.transport,
+        visibility: current.visibility,
+      }));
       await reloadWorkspace();
       await onDataChange();
     } catch (err) {
@@ -274,7 +389,20 @@ export function AgentsPanel({
     } finally {
       setBusy(false);
     }
-  }, [projectId, launch, reloadWorkspace, onDataChange]);
+  }, [projectId, launch, reloadWorkspace, onDataChange, sessionsSupported, authEnabled, openSession]);
+
+  const handleEnvironmentAction = useCallback(async (id: string, action: "suspend" | "resume" | "destroy") => {
+    setBusy(true);
+    setError(null);
+    try {
+      await environmentAction(id, action);
+      setEnvironments(await listEnvironments(projectId));
+    } catch (err) {
+      setError(formatApiError(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [projectId]);
 
   const handleSend = useCallback(async (slug: string, text: string) => {
     setError(null);
@@ -446,6 +574,7 @@ export function AgentsPanel({
             status={<AgentStatusIndicator activeAgents={fleet.length} hostHealth={hostHealth} hasError={Boolean(error)} />}
             profiles={agents.profiles}
             promptPacks={agents.prompt_packs}
+            phases={status?.feature_phases ?? []}
             todos={status?.todos ?? []}
             features={(status?.features ?? []).flatMap((category) => category.items.map((item) => ({ ...item, categoryTitle: category.title })))}
             adapters={adapters}
@@ -456,8 +585,53 @@ export function AgentsPanel({
             settingUpAdapter={settingUpAdapter}
             onSetupAdapter={(adapterId) => void handleSetupAdapter(adapterId)}
             onOpenConfiguration={() => openConfiguration("profiles")}
+            {...(sessionsSupported ? { sessionOptions: { providers, defaultEnvironment, showVisibility: authEnabled } } : {})}
           />
         </div>
+        {sessionsSupported ? (
+          <div className="ag__right">
+            <SessionList
+              title="Active"
+              sessions={activeSessions}
+              profiles={agents.profiles}
+              environments={environmentsById}
+              showOwner={authEnabled}
+              currentUserId={currentUserId}
+              onOpen={openSession}
+              empty="None running"
+              {...(authEnabled ? {
+                headerExtra: (
+                  <div className="k-seg" role="tablist" aria-label="Owner">
+                    <button type="button" role="tab" aria-selected={!onlyMine} className={`k-seg__btn${!onlyMine ? " k-seg__btn--active" : ""}`} onClick={() => setOnlyMine(false)}>All</button>
+                    <button type="button" role="tab" aria-selected={onlyMine} className={`k-seg__btn${onlyMine ? " k-seg__btn--active" : ""}`} onClick={() => setOnlyMine(true)}>Mine</button>
+                  </div>
+                ),
+              } : {})}
+            />
+            <SessionList
+              title="Completed"
+              sessions={completedSessions}
+              profiles={agents.profiles}
+              environments={environmentsById}
+              showOwner={authEnabled}
+              currentUserId={currentUserId}
+              onOpen={openSession}
+              headerExtra={(
+                <label className="k-check sesl__filters">
+                  <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />
+                  Archived
+                </label>
+              )}
+            />
+            <EnvironmentList
+              environments={environments}
+              sessionsByEnvironment={sessionsByEnvironment}
+              busy={busy}
+              onAction={(id, action) => void handleEnvironmentAction(id, action)}
+              onOpenSession={openSession}
+            />
+          </div>
+        ) : (
         <div className="ag__right">
           <FleetPanel
             agents={fleet}
@@ -473,6 +647,7 @@ export function AgentsPanel({
             <RunList title="History" runs={pastRuns} collapsible />
           </div>
         </div>
+        )}
       </div>
     </div>
   );

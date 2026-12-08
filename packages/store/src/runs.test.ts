@@ -44,6 +44,10 @@ describe("migrateRunSummary", () => {
     expect(run.feature_item_ids).toEqual([]);
   });
 
+  test("treats runs recorded before launch modes as single agents", () => {
+    expect(migrateRunSummary(legacy).orchestration).toBeNull();
+  });
+
   test("backfills the multi-feature list from a historical primary feature", () => {
     const run = migrateRunSummary({ ...legacy, feature_item_id: "login" });
     expect(run.feature_item_ids).toEqual(["login"]);

@@ -1,5 +1,8 @@
 import { z } from "zod";
 import { AssetManagerConfigSchema } from "./assets.js";
+import { EnvironmentKindSchema } from "./environment.js";
+import { MemorySettingsSchema } from "./memory.js";
+import { TransportKindSchema } from "./session.js";
 
 export const PromptPackSchema = z.object({
   id: z.string(),
@@ -52,6 +55,15 @@ export const ProviderConnectionSchema = z.object({
  * bound to one provider (Claude Code, Codex) rejects any other, and a multi-provider
  * harness (Pi, OpenCode) uses the selected provider when launching the model.
  */
+/**
+ * Defaults for launches in orchestrator mode. A blank `subagent_model` means the
+ * subagents run on the same model as the orchestrator.
+ */
+export const ProfileOrchestrationSchema = z.object({
+  max_subagents: z.number().int().min(1).max(32).default(4),
+  subagent_model: z.string().optional(),
+});
+
 export const AgentProfileSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -72,6 +84,20 @@ export const AgentProfileSchema = z.object({
   default_mcp: z.boolean().default(true),
   default_working_dir: z.enum(["project_root", "current"]).default("project_root"),
   default_env: z.record(z.string(), z.string()).default({}),
+  /** Pre-fills the launch form's orchestrator tab; the launch may override it. */
+  orchestration: ProfileOrchestrationSchema.optional(),
+  /**
+   * Pin a transport. Absent picks the adapter's first available structured
+   * transport, falling back to tmux; `tmux` forces the terminal path.
+   */
+  transport: TransportKindSchema.optional(),
+  /** Environment kind for this profile's sessions; absent uses the instance default. */
+  environment: EnvironmentKindSchema.optional(),
+  /**
+   * How a structured transport answers tool permission prompts: `ask` raises them
+   * to the operator, `accept_edits` auto-approves file edits, `bypass` approves all.
+   */
+  permission_mode: z.enum(["ask", "accept_edits", "bypass"]).optional(),
   telemetry: z
     .object({
       provider: z.string(),
@@ -101,6 +127,18 @@ export const PreviewConfigSchema = z.object({
   ready_path: z.string().default("/"),
   ready_timeout_ms: z.number().int().positive().default(60_000),
   env: z.record(z.string(), z.string()).default({}),
+});
+
+/**
+ * Per-project switches for wiki, assets, and reviews. These narrow, not replace,
+ * the host-wide onboarding flags in `configuration.ts`: a project's tab only shows
+ * when both the host feature is enabled and this project has turned it on, so
+ * different projects and Project Spaces can carry different feature sets.
+ */
+export const ProjectFeatureFlagsSchema = z.object({
+  wiki_enabled: z.boolean().default(true),
+  assets_enabled: z.boolean().default(true),
+  reviews_enabled: z.boolean().default(true),
 });
 
 export const KonductorConfigSchema = z.object({
@@ -137,12 +175,17 @@ export const KonductorConfigSchema = z.object({
   host: HostConfigSchema.optional(),
   assets: AssetManagerConfigSchema.optional(),
   preview: PreviewConfigSchema.optional(),
+  features: ProjectFeatureFlagsSchema.optional(),
+  /** Project memory: consolidation cadence, consolidation profile, digest size. */
+  memory: MemorySettingsSchema.default({}),
 });
 
 export type KonductorConfig = z.infer<typeof KonductorConfigSchema>;
 export type PromptPack = z.infer<typeof PromptPackSchema>;
 export type AgentProfile = z.infer<typeof AgentProfileSchema>;
+export type ProfileOrchestration = z.infer<typeof ProfileOrchestrationSchema>;
 export type HostConfig = z.infer<typeof HostConfigSchema>;
 export type SkillProfile = z.infer<typeof SkillProfileSchema>;
 export type ProviderConnection = z.infer<typeof ProviderConnectionSchema>;
 export type PreviewConfig = z.infer<typeof PreviewConfigSchema>;
+export type ProjectFeatureFlags = z.infer<typeof ProjectFeatureFlagsSchema>;

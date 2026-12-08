@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { PromptPack } from "../../lib/types.js";
 import { filterPromptPacks } from "./helpers.js";
+import { ModalBackdrop } from "../ModalBackdrop.js";
+import { XIcon } from "../icons.js";
 
 interface PromptPackPickerProps {
   packs: PromptPack[];
@@ -21,25 +23,17 @@ export function PromptPackPicker({ packs, selected, onChange, onClose }: PromptP
     ];
   }, [packs, query, selected]);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   const toggle = (id: string) =>
     onChange(selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]);
 
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={onClose}>
+    <ModalBackdrop onClose={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="prompt-pack-picker-title"
         className="k-dialog packs__dialog"
-        onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="k-dialog__header">
           <span id="prompt-pack-picker-title">Prompt packs</span>
@@ -48,7 +42,7 @@ export function PromptPackPicker({ packs, selected, onChange, onClose }: PromptP
           {selected.length > 0 ? (
             <button type="button" className="k-btn k-btn--ghost k-btn--sm" onClick={() => onChange([])}>Clear</button>
           ) : null}
-          <button type="button" aria-label="Close" className="k-dialog__close" onClick={onClose}>×</button>
+          <button type="button" aria-label="Close" className="k-dialog__close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="packs__search">
           <input
@@ -87,6 +81,6 @@ export function PromptPackPicker({ packs, selected, onChange, onClose }: PromptP
           <button type="button" className="k-btn k-btn--primary k-btn--sm" onClick={onClose}>Done</button>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

@@ -15,6 +15,10 @@ export const HOST_LOGS_DIR = join(HOST_DIR, "logs");
 export const HARNESSES_DIR = join(GLOBAL_DIR, "harnesses");
 export const INTERNAL_TOKEN_SECRETS_DIR = join(GLOBAL_DIR, "secrets", "tokens");
 export const PROVIDER_SECRETS_DIR = join(GLOBAL_DIR, "secrets", "providers");
+/** User-uploaded media (profile pictures) for the local storage adapter. */
+export const MEDIA_DIR = join(GLOBAL_DIR, "media");
+/** Per-session files: `<id>/blobs/<seq>.txt` holds tool output too large for the event log. */
+export const SESSIONS_DIR = join(GLOBAL_DIR, "sessions");
 export const SESSION_KEY_FILE = join(GLOBAL_DIR, "secrets", "session.key");
 /** 32-character super-admin key, generated once by `konductor setup`. Guards `/root`. */
 export const ROOT_KEY_FILE = join(GLOBAL_DIR, "secrets", "root.key");

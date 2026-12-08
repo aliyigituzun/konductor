@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import type { AdapterInfo, SkillInstallResult, SkillLink } from "../../lib/registry.js";
 import type { AgentProfile, PromptPack, SkillProfile } from "../../lib/types.js";
 import { AgentProfilesPanel } from "./AgentProfilesPanel.js";
@@ -8,6 +7,8 @@ import type { ProfileDraft, PromptPackDraft } from "./helpers.js";
 import { PromptPacksPanel } from "./PromptPacksPanel.js";
 import { SkillProfilesPanel } from "./SkillProfilesPanel.js";
 import "./Agents.css";
+import { ModalBackdrop } from "../ModalBackdrop.js";
+import { XIcon } from "../icons.js";
 
 export type ConfigurationSection = "profiles" | "providers" | "prompts" | "skills" | "assets";
 
@@ -64,30 +65,21 @@ const sections: Array<{ id: ConfigurationSection; label: string }> = [
 
 /** Project-scoped launch configuration, kept out of the day-to-day fleet surface. */
 export function AgentConfigurationDialog(props: AgentConfigurationDialogProps) {
-  useEffect(() => {
-    if (!props.open) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") props.onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [props.open, props.onClose]);
 
   if (!props.open) return null;
 
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={props.onClose}>
+    <ModalBackdrop onClose={props.onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="agent-configuration-title"
         className="k-dialog k-dialog--config"
-        onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="k-dialog__header">
           <span id="agent-configuration-title">Agent configuration</span>
           <span className="k-spacer" />
-          <button type="button" aria-label="Close" className="k-dialog__close" onClick={props.onClose}>×</button>
+          <button type="button" aria-label="Close" className="k-dialog__close" onClick={props.onClose}><XIcon /></button>
         </div>
 
         <div className="cfg__tabs" role="tablist">
@@ -162,6 +154,6 @@ export function AgentConfigurationDialog(props: AgentConfigurationDialogProps) {
           ) : null}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

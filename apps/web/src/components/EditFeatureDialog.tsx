@@ -1,21 +1,40 @@
 import React, { useState } from "react";
-import type { FeatureCategory, FeatureItem, FeatureItemStatus } from "../lib/types.js";
+import type { FeatureCategory, FeatureItem, FeatureItemStatus, FeaturePhase } from "../lib/types.js";
+import { ModalBackdrop } from "./ModalBackdrop.js";
+import { ItemStatusOptions } from "./ItemStatusOptions.js";
+import { XIcon } from "./icons.js";
 
 export interface EditFeatureDialogProps {
   item: FeatureItem;
   categoryId: string;
   categories: FeatureCategory[];
+  phases: FeaturePhase[];
   onClose: () => void;
-  onSave: (payload: { title: string; description?: string; status: FeatureItemStatus; category_id: string }) => Promise<void>;
+  onSave: (payload: { title: string; description?: string; status: FeatureItemStatus; category_id: string; phase_ids: string[] }) => Promise<void>;
+  onDelete: () => Promise<void>;
 }
 
-export function EditFeatureDialog({ item, categoryId, categories, onClose, onSave }: EditFeatureDialogProps) {
+export function EditFeatureDialog({ item, categoryId, categories, phases, onClose, onSave, onDelete }: EditFeatureDialogProps) {
   const [title, setTitle] = useState(item.title);
   const [description, setDescription] = useState(item.description ?? "");
   const [status, setStatus] = useState<FeatureItemStatus>(item.status);
   const [selectedCategoryId, setSelectedCategoryId] = useState(categoryId);
+  const [phaseId, setPhaseId] = useState(item.phase_ids?.[0] ?? "");
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  async function handleDelete() {
+    if (!window.confirm(`Delete feature "${item.title}"? This can't be undone.`)) return;
+    setDeleting(true);
+    setError(null);
+    try {
+      await onDelete();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+      setDeleting(false);
+    }
+  }
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
@@ -31,6 +50,7 @@ export function EditFeatureDialog({ item, categoryId, categories, onClose, onSav
         description: description.trim(),
         status,
         category_id: selectedCategoryId,
+        phase_ids: phaseId ? [phaseId] : [],
       });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
@@ -40,7 +60,7 @@ export function EditFeatureDialog({ item, categoryId, categories, onClose, onSav
   }
 
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+    <ModalBackdrop locked={saving} onClose={onClose}>
       <form
         className="k-dialog ft__name-dialog"
         style={{ width: "min(520px, 100%)" }}
@@ -52,7 +72,7 @@ export function EditFeatureDialog({ item, categoryId, categories, onClose, onSav
         <div className="k-dialog__header">
           Edit feature
           <span className="k-spacer" />
-          <button type="button" className="k-dialog__close" aria-label="Close" disabled={saving} onClick={onClose}>×</button>
+          <button type="button" className="k-dialog__close" aria-label="Close" disabled={saving} onClick={onClose}><XIcon /></button>
         </div>
         <div className="k-dialog__body ft__dialog-body">
           <div className="k-field">
@@ -70,20 +90,31 @@ export function EditFeatureDialog({ item, categoryId, categories, onClose, onSav
             </select>
           </div>
           <div className="k-field">
+            <label className="k-label" htmlFor="ef-phase">Phase</label>
+            <select id="ef-phase" className="k-select" value={phaseId} disabled={phases.length === 0} onChange={(event) => setPhaseId(event.target.value)}>
+              <option value="">{phases.length === 0 ? "No feature phases" : "No phase"}</option>
+              {phases.map((phase) => <option key={phase.id} value={phase.id}>{phase.title}</option>)}
+            </select>
+          </div>
+          <div className="k-field">
             <label className="k-label" htmlFor="ef-status">Status</label>
             <select id="ef-status" className="k-select" value={status} onChange={(event) => setStatus(event.target.value as FeatureItemStatus)}>
-              <option value="todo">To-do</option><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="done">Done</option>
+              <ItemStatusOptions />
             </select>
           </div>
           {error ? <p className="k-error">{error}</p> : null}
           <div className="k-actions">
-            <button type="submit" className="k-btn k-btn--primary" disabled={saving || !title.trim()}>
+            <button type="submit" className="k-btn k-btn--primary" disabled={saving || deleting || !title.trim()}>
               {saving ? "Saving…" : "Save changes"}
             </button>
-            <button type="button" className="k-btn k-btn--ghost" disabled={saving} onClick={onClose}>Cancel</button>
+            <button type="button" className="k-btn k-btn--ghost" disabled={saving || deleting} onClick={onClose}>Cancel</button>
+            <span className="k-spacer" />
+            <button type="button" className="k-btn k-btn--danger" disabled={saving || deleting} onClick={() => { void handleDelete(); }}>
+              {deleting ? "Deleting…" : "Delete feature"}
+            </button>
           </div>
         </div>
       </form>
-    </div>
+    </ModalBackdrop>
   );
 }

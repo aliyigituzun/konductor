@@ -10,6 +10,7 @@ import {
 } from "../components/ProjectProfileSwitcher.js";
 import "./Portfolio.css";
 import { ConfigurationDialog } from "../components/ConfigurationDialog.js";
+import { InfoIcon, TrashIcon } from "../components/icons.js";
 
 function stateColor(state: string): string {
   if (state === "paused") return "var(--warning)";
@@ -148,7 +149,7 @@ export function Portfolio() {
                       <td className="k-num k-hide-sm">{tel?.input_tokens?.toLocaleString() ?? "—"}</td>
                       <td>
                         <div className="pf__actions">
-                          <Link to={`/project/${entry.id}?info=1`} className="k-btn k-btn--ghost k-btn--icon k-btn--sm k-mono" title="Paths">i</Link>
+                          <Link to={`/project/${entry.id}?info=1`} className="k-btn k-btn--ghost k-btn--icon k-btn--sm" title="Paths" aria-label="Paths"><InfoIcon /></Link>
                           <button
                             type="button"
                             className="k-btn k-btn--ghost k-btn--icon k-btn--sm pf__delete"
@@ -156,7 +157,7 @@ export function Portfolio() {
                             title={`Delete ${entry.name}`}
                             onClick={() => handleDelete(entry.id, entry.name)}
                           >
-                            {deleting === entry.id ? "…" : "✕"}
+                            {deleting === entry.id ? "…" : <TrashIcon />}
                           </button>
                         </div>
                       </td>

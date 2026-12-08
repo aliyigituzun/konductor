@@ -70,7 +70,6 @@
 .cfg__state--revoked { color: var(--danger); }
 .cfg__managed { min-width: 58px; text-align: right; color: var(--text-tertiary); font-size: 12px; }
 .cfg__user-row { min-height: 58px; padding: 9px 14px; display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto auto; align-items: center; gap: 10px; border-bottom: 1px solid var(--border-subtle); }
-.cfg__avatar { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 50%; background: var(--accent-bg); color: var(--accent); font-weight: 700; }
 .cfg__user-row > span:nth-child(2) { display: grid; min-width: 0; }
 .cfg__user-row small { color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; }
 .cfg__permissions { color: var(--text-tertiary); font-size: 12px; }
@@ -111,3 +110,12 @@
   .cfg__permissions { display: none; }
   .perm__groups { grid-template-columns: 1fr; }
 }
+
+/* Environments: provider availability, per-provider panels, write-only secrets. */
+.cfg__env-list { display: grid; }
+.cfg__env-row { min-height: 40px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid var(--border-subtle); font-size: 14px; }
+.cfg__env-row:last-child { border-bottom: none; }
+.cfg__toggle-row--bare { min-height: 0; padding: 0; border: none; }
+.cfg__saved { margin-left: 8px; font-size: 12px; }
+.cfg__copy-line { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.cfg__copy-line code { flex: 1; min-width: 0; }

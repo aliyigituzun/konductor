@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronDownIcon, ChevronRightIcon } from "../icons.js";
 
 interface SplitPaneProps {
   /** localStorage key for the persisted sidebar width. */
@@ -82,7 +83,7 @@ export function SplitPane({
         aria-expanded={drawerOpen}
         onClick={() => setDrawerOpen((open) => !open)}
       >
-        {drawerOpen ? "▾" : "▸"} {drawerLabel}
+        {drawerOpen ? <ChevronDownIcon /> : <ChevronRightIcon />} {drawerLabel}
       </button>
       <aside className={`k-split__side${drawerOpen ? "" : " k-split__side--collapsed"}`} onClick={(e) => {
         // Selecting something in the drawer closes it on narrow screens.

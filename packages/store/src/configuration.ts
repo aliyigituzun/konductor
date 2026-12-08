@@ -2,6 +2,7 @@ import { randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import type { Database } from "bun:sqlite";
 import {
+  AuthUserProfileSchema,
   AuthUserSchema,
   ConfigurationStateSchema,
   FeatureFlagsSchema,
@@ -242,9 +243,20 @@ export async function createAuthUser(input: {
   password: string;
   role?: AuthUserRole;
   permission_sets?: UserPermissionSet[];
+  /** Optional profile details captured at creation; blank strings become null. */
+  profile?: Partial<Record<string, string | null>>;
 }): Promise<ConfigurationState> {
   const now = new Date().toISOString();
   const state = await readConfigurationState(input.scope_type, input.scope_id);
+  const profile = AuthUserProfileSchema.parse(Object.fromEntries(
+    Object.entries(input.profile ?? {}).map(([key, value]) => {
+      const text = typeof value === "string" ? value.trim() : "";
+      return [key, text ? (key === "username" ? text.toLowerCase() : text) : null];
+    }),
+  ));
+  if (profile.username && state.users.some((user) => user.profile.username === profile.username)) {
+    throw new Error(`The username ${profile.username} is already taken in this space.`);
+  }
   const firstUser = state.users.length === 0;
   const role: AuthUserRole = firstUser ? "admin" : (input.role ?? "member");
   const user = AuthUserSchema.parse({
@@ -255,6 +267,9 @@ export async function createAuthUser(input: {
     display_name: input.display_name.trim(),
     email: input.email.trim().toLowerCase(),
     role,
+    profile,
+    avatar: null,
+    github: null,
     // Administrators have full access, so any sets sent with that role are dropped.
     permission_sets: role === "admin" ? [] : parsePermissionSets(input.permission_sets ?? []),
     pinned_todo_phase_ids: [],

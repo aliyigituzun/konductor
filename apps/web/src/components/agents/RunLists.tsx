@@ -3,6 +3,8 @@ import { relativeTime, runStatusColor } from "../../styles/ui.js";
 import type { RunSummary } from "../../lib/types.js";
 import { CopyButton } from "./CopyButton.js";
 import { runToText, runsToText } from "./helpers.js";
+import { ModalBackdrop } from "../ModalBackdrop.js";
+import { ChevronRightIcon, ScreenFullIcon, XIcon } from "../icons.js";
 
 interface RunListProps {
   title: string;
@@ -44,12 +46,12 @@ export function RunList({ title, runs, collapsible = false }: RunListProps) {
   );
 }
 
-function RunHeadline({ run }: { run: RunSummary }) {
+export function RunHeadline({ run }: { run: RunSummary }) {
   return (
     <span className="runs__headline">
       <strong className="k-truncate">{run.slug}</strong>
       <span className="k-pill" style={{ color: runStatusColor(run.status) }}>{run.status}</span>
-      <span className="k-row__meta k-truncate">{run.adapter_id}{run.model ? ` · ${run.model}` : ""} · {relativeTime(run.started_at)}</span>
+      <span className="k-row__meta k-truncate">{run.adapter_id}{run.model ? ` · ${run.model}` : ""}{run.orchestration ? ` · orchestrator ≤${run.orchestration.max_subagents}` : ""} · {relativeTime(run.started_at)}</span>
     </span>
   );
 }
@@ -73,7 +75,7 @@ interface RunRowsProps {
   onFullscreen?: (id: string) => void;
 }
 
-function RunRows({ runs, initialOpen = [], onFullscreen }: RunRowsProps) {
+export function RunRows({ runs, initialOpen = [], onFullscreen }: RunRowsProps) {
   const [open, setOpen] = useState<Set<string>>(() => new Set(initialOpen));
   const toggle = (id: string) => setOpen((current) => {
     const next = new Set(current);
@@ -93,7 +95,7 @@ function RunRows({ runs, initialOpen = [], onFullscreen }: RunRowsProps) {
               aria-expanded={expanded}
               onClick={() => toggle(run.id)}
             >
-              <span className={`runs__chevron${expanded ? " runs__chevron--open" : ""}`} aria-hidden="true">▸</span>
+              <span className={`runs__chevron${expanded ? " runs__chevron--open" : ""}`} aria-hidden="true"><ChevronRightIcon size={12} /></span>
               <span className="runs__summary">
                 <RunHeadline run={run} />
                 {!expanded ? (
@@ -137,7 +139,7 @@ function RunDetail({ run, onFullscreen }: { run: RunSummary; onFullscreen?: () =
 function FullscreenButton({ onClick, label }: { onClick: () => void; label: string }) {
   return (
     <button type="button" className="k-btn k-btn--ghost k-btn--sm k-btn--icon" aria-label={label} title={label} onClick={onClick}>
-      ⤢
+      <ScreenFullIcon />
     </button>
   );
 }
@@ -151,13 +153,6 @@ interface RunHistoryDialogProps {
 }
 
 function RunHistoryDialog({ title, runs, focus, onClose }: RunHistoryDialogProps) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   useEffect(() => {
     if (!focus) return;
@@ -165,25 +160,24 @@ function RunHistoryDialog({ title, runs, focus, onClose }: RunHistoryDialogProps
   }, [focus]);
 
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={onClose}>
+    <ModalBackdrop onClose={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="run-history-title"
         className="k-dialog runs__dialog"
-        onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="k-dialog__header">
           <span id="run-history-title">{title}</span>
           <span className="k-section__count">{runs.length}</span>
           <span className="k-spacer" />
           <CopyButton text={runsToText(runs)} />
-          <button type="button" aria-label="Close" className="k-dialog__close" onClick={onClose}>×</button>
+          <button type="button" aria-label="Close" className="k-dialog__close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="k-dialog__body">
           <RunRows runs={runs} initialOpen={focus ? [focus] : []} />
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

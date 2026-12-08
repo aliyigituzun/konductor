@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { AssetManagerConfigSchema } from "@konductor/schema";
 
 /**
  * End-to-end coverage of the commands that need neither tmux nor a host daemon.
@@ -49,8 +50,10 @@ async function konductor(args: string[], cwd = project): Promise<Result> {
   return { code, out: strip(out), err: strip(err) };
 }
 
+// The adapter is pinned: without it, init picks the first harness on PATH, and the
+// profile id and title asserted below would vary by machine.
 async function init(): Promise<void> {
-  const result = await konductor(["init", "--empty"]);
+  const result = await konductor(["init", "--empty", "--adapter", "claude_code"]);
   expect(result.code, result.err).toBe(0);
 }
 
@@ -64,7 +67,7 @@ describe("init", () => {
 
     const config = JSON.parse(await readFile(join(project, "konductor.config.json"), "utf-8"));
     expect(config).toMatchObject({ schema_version: "0.3.0", project_id: "proj", project_name: "proj" });
-    expect(config.agents.profiles.map((p: { id: string }) => p.id)).toEqual(["claude-default"]);
+    expect(config.agents.profiles.map((p: { id: string }) => p.id)).toEqual(["claude_code-default"]);
 
     const projects = await konductor(["projects"]);
     expect(projects.out).toContain("proj");
@@ -157,7 +160,7 @@ describe("tokens", () => {
     const synced = await konductor(["tokens", "sync"]);
     expect(synced.code, synced.err).toBe(0);
     expect(synced.out).toContain("synchronized for 2 agent profile(s)");
-    expect(synced.out).toMatch(/claude-default: [0-9a-f-]{36}/);
+    expect(synced.out).toMatch(/claude_code-default: [0-9a-f-]{36}/);
     expect(synced.out).toMatch(/reviewer: [0-9a-f-]{36}/);
     const again = await konductor(["tokens", "sync"]);
     expect(again.out.match(/[0-9a-f-]{36}/g)).toEqual(synced.out.match(/[0-9a-f-]{36}/g));
@@ -222,6 +225,92 @@ describe("delete", () => {
 });
 
 describe("mcp serve", () => {
+  test("creates and closes SQLite-backed to-dos without a status snapshot write", async () => {
+    await init();
+    const created = await konductor(["tokens", "create", "--name", "Agent", "--role", "contributor", "--expires-in", "7d"]);
+    expect(created.code, created.err).toBe(0);
+    const token = created.out.match(/^(knd_ext_[a-f0-9]{12}_[A-Za-z0-9_-]+)$/m)?.[1]!;
+    await writeFile(join(root, "home", "receiver.pid"), String(process.pid));
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ["run", CLI, "mcp", "serve"],
+      cwd: project,
+      env: { ...process.env, KONDUCTOR_HOME: join(root, "home"), KONDUCTOR_ACCESS_TOKEN: token } as Record<string, string>,
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(transport);
+    try {
+      const added = await client.callTool({
+        name: "create_todo",
+        arguments: { title: "Verify migration", description: "Check the persisted work list." },
+      });
+      expect(added.isError ?? false).toBe(false);
+      const closed = await client.callTool({
+        name: "update_todo",
+        arguments: { id: "verify-migration", status: "done" },
+      });
+      expect(closed.isError ?? false).toBe(false);
+    } finally {
+      await client.close();
+    }
+
+    const store = await import("@konductor/store");
+    expect(await store.readTodo(project, "verify-migration")).toMatchObject({
+      title: "Verify migration",
+      status: "done",
+      creates_feature: false,
+    });
+    expect((await store.readUpdates(project)).map((update) => [update.subject, update.action, update.message])).toEqual([
+      ["todo", "created", 'To-do added "Verify migration"'],
+      ["todo", "success", 'To-do "Verify migration" marked done'],
+    ]);
+  });
+
+  test("request_asset raises a placeholder asset and its hidden to-do, which get_asset_context reports", async () => {
+    await init();
+    const store = await import("@konductor/store");
+    const config = (await store.readConfig(project))!;
+    await store.writeConfig(project, { ...config, assets: AssetManagerConfigSchema.parse({ ...config.assets, enabled: true }) });
+    await store.writeStatus(project, { ...(await store.readStatus(project))!, feature_phases: [{ id: "mvp", title: "MVP" }] });
+    const created = await konductor(["tokens", "create", "--name", "Agent", "--role", "contributor", "--expires-in", "7d"]);
+    expect(created.code, created.err).toBe(0);
+    const token = created.out.match(/^(knd_ext_[a-f0-9]{12}_[A-Za-z0-9_-]+)$/m)?.[1]!;
+    await writeFile(join(root, "home", "receiver.pid"), String(process.pid));
+
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ["run", CLI, "mcp", "serve"],
+      cwd: project,
+      env: { ...process.env, KONDUCTOR_HOME: join(root, "home"), KONDUCTOR_ACCESS_TOKEN: token } as Record<string, string>,
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(transport);
+    const payload = (result: Awaited<ReturnType<typeof client.callTool>>) => JSON.parse((result.content as Array<{ text: string }>)[0]!.text);
+    try {
+      const unknownPhase = await client.callTool({ name: "request_asset", arguments: { bucket_id: "uncategorized", name: "Logo", phase_ids: ["ghost"] } });
+      expect(unknownPhase.isError).toBe(true);
+      const requested = await client.callTool({
+        name: "request_asset",
+        arguments: { bucket_id: "uncategorized", name: "Logo", note: "SVG, monochrome", phase_ids: ["mvp"] },
+      });
+      expect(requested.isError ?? false).toBe(false);
+      const { asset, request } = payload(requested);
+      expect(asset.variations).toEqual([]);
+      expect(request).toMatchObject({ kind: "asset_request", requested_asset_id: asset.id, related_phase_ids: ["mvp"], description: "SVG, monochrome" });
+      const context = payload(await client.callTool({ name: "get_asset_context", arguments: {} }));
+      expect(context.requests.map((todo: { id: string }) => todo.id)).toEqual([request.id]);
+    } finally {
+      await client.close();
+    }
+
+    expect((await store.readUpdates(project)).map((update) => [update.subject, update.action, update.message])).toEqual([
+      ["todo", "created", 'Asset requested "Logo"'],
+    ]);
+  });
+
   test("write_status logs per-feature entries derived from the snapshot diff", async () => {
     await init();
     const created = await konductor(["tokens", "create", "--name", "Agent", "--role", "contributor", "--expires-in", "7d"]);

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from "react";
 import type { UpdateAction, UpdateEntry, UpdateSubject } from "../lib/types.js";
 import { relativeTime } from "../styles/ui.js";
 import "./UpdatesFeed.css";
+import { ChevronRightIcon } from "./icons.js";
 
 interface Props {
   updates: UpdateEntry[];
@@ -96,7 +97,7 @@ export function UpdatesFeed({ updates }: Props) {
   return (
     <details className="k-section" open>
       <summary className="k-section__header k-section__summary">
-        <span className="k-chevron" aria-hidden="true">›</span>
+        <ChevronRightIcon className="k-chevron" />
         Updates
         <span className="k-section__count">{filtering ? `${filtered.length} / ${updates.length}` : updates.length}</span>
         <span className="k-spacer" />

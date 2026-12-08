@@ -16,10 +16,17 @@ Storage access stays behind `@konductor/store`; API response schemas are unchang
 | Preview instances | Same host database, indexed `preview_instances` table | Ports are machine-wide, so the allocator must see every project's live previews in one place; records survive host restarts for re-adoption. |
 | Local authentication users | Same host database, `auth_users` table | Scoped identities are queryable centrally; credentials are salted scrypt hashes and are never returned by APIs. The JSON body carries each member's per-project permission sets (`UserPermissionSetSchema`). |
 | Dashboard sessions | Same host database, `auth_sessions` table | Sessions are revocable server-side; the row holds only a SHA-256 of the session secret, so a copied database cannot resume a session. |
+| Sessions | Host database, `sessions` table (indexed by `project_id`, `updated_at`) | Durable unit of agent work; each run's body carries `session_id` (expression index `runs_session`). Rollups (`last_seq`, `usage`, `last_activity_at`) update in the same transaction as event appends. |
+| Session event log | Host database, `session_events` table, keyed `(session_id, seq)`, indexed `(session_id, type)` | Append-only; the store assigns `seq` inside an immediate transaction, so writers in different processes cannot collide. Payloads are validated against `SessionEventPayloadSchema`. `usage` events also roll into the run's `usage`. |
+| Large tool output | `$KONDUCTOR_HOME/sessions/<session-id>/blobs/<seq>.txt` | `tool.completed` output over 16 KB keeps its first 16 KB in the event and sets `blob_ref` (relative to `sessions/`). Read through `readBlob`; a rolled-back append can leave an unreferenced blob, never a reference to a missing one. |
+| Environments | Host database, `environments` table (indexed by `project_id`) | Where a session runs; destroyed records are kept. Provider credentials stay in host secrets. |
+| Managed Agents ids | `$KONDUCTOR_HOME/managed-agents.json` | The agent and environment the Managed Agents transport had to create, so later sessions reuse them instead of creating more. Holds ids only, never keys. |
 | Project updates | `.konductor/state.sqlite`, `updates` table | Transactional append, stable insertion order and unique IDs. |
 | Review sessions and change requests | Project database, `review_sessions` (unique `token_hash`) and `change_requests` tables | Customer links belong to the project; the plaintext token is never stored and lookup by token is one indexed read. |
 | Decisions | Project database, `decisions` table | Keyed records with options and outcomes; resolve is one transaction. Legacy `issues.decisions_needed` entries are imported once as open decisions. |
-| To-dos | Project database, `todos` table | Whole-snapshot writers (MCP `write_status`, older processes) replace the status file and dropped to-dos kept there. `readStatus` overlays the table and derives `todo_id` on feature items; `writeStatus` never persists `todos`. Legacy snapshot `todos` are imported once. |
+| To-dos | Project database, `todos` table | Whole-snapshot writers (MCP `write_status`, older processes) replace the status file and dropped to-dos kept there. `readStatus` overlays the table and derives `todo_id` on feature items; `writeStatus` never persists `todos`. Legacy snapshot `todos` are imported once. Asset requests are rows with `kind: asset_request`; the asset library holds no request state, and deleting an asset deletes its request rows. |
+| Project memory | Project database, `memory_entries` table and `memory_fts` (FTS5 over title, body, tags, kept in sync by triggers) | Agents search it by relevance. Entries are archived or superseded, never deleted; pinned entries are immune to expiry and duplicate merging. Callers address memory by project id; the store resolves the repository through the registry. |
+| Memory digests | Project database, `memory_digests` table, `UNIQUE(project_id, version)` | Each consolidation writes the next version; earlier versions stay for audit. |
 | Latest telemetry | Project database, `documents` table | Transactional merge/reset against the latest committed aggregate. |
 | Asset library metadata | Project database, `documents` table | Category, asset and variation edits commit atomically without losing concurrent uploads. |
 | Project config, MCP settings, adapter manifests | Existing JSON files | Human-editable configuration and external tool contracts. |
@@ -29,6 +36,8 @@ Storage access stays behind `@konductor/store`; API response schemas are unchang
 | Host state and PID files | Existing files | Small daemon discovery records, not a multi-writer collection. |
 | Internal token secrets | `$KONDUCTOR_HOME/secrets/tokens`, mode-restricted files | Managed agents need a recoverable credential; secrets stay separate from queryable token metadata and hashes. |
 | Session cookie key | `$KONDUCTOR_HOME/secrets/session.key`, mode 0600 | The browser cookie is AES-256-GCM sealed under this host-only key; deleting the file signs everyone out. |
+| User media (profile pictures) | `$KONDUCTOR_HOME/media/avatars/<user-id>/<sha256>.<ext>`, mode 0600 | Bytes stay out of SQLite; the user record keeps only `{ storage, key, sha256 }`, so an S3 adapter can replace the local one without changing records. |
+| Per-user GitHub tokens | `$KONDUCTOR_HOME/secrets/providers/user-<user-id>/github`, mode 0600 | Same host-only store as scope integration tokens; the user record keeps only public account data. |
 | Project-profile membership | No new persistence | Profile configuration may persist by id, but membership does not persist yet. |
 | Preview worktrees | Sibling directories `<repo>-preview-<branch>` | Git owns the checkout; Konductor records the path and only removes a worktree it created, on request. |
 
@@ -52,9 +61,17 @@ those aggregates into related tables.
   diffing the status snapshot backups in `.konductor/backups/`
   (`packages/store/src/update-backfill.ts`). Version 10 adds `run_feature_items`
   and backfills it from historical run payloads so feature-to-agent history remains
-  queryable. Reconstructed rows carry
-  `agent: "konductor-migration"`; free-text notes with no recognisable shape are
-  filed under `agent` when their author is not Konductor itself.
+  queryable. Version 11 adds the v2 tables above and gives every existing run one
+  session (`ses_run_<run-id>`, events empty, status mapped from the run: succeeded
+  and stopped become `done`, failed `failed`, queued `suspended`, running
+  `suspended` unless the run names a tmux pane), then sets the run's `session_id`.
+  Legacy run files imported later get the same treatment; a run body that cannot
+  form a session is left unchanged. The one migration ladder runs on both the host
+  and every project database, so both files contain every table; only the host file
+  holds session, event and environment rows and only project files hold memory rows.
+  Rows reconstructed by version 8 carry `agent: "konductor-migration"`; free-text
+  notes with no recognisable shape are filed under `agent` when their author is not
+  Konductor itself.
 - WAL, a five-second busy timeout, and immediate write transactions coordinate
   writers across processes. Connections close after each store operation.
 - Read/modify/write transactions contain synchronous database work only. Asset

@@ -1,5 +1,7 @@
 import React from "react";
 import type { ProjectImportantPaths } from "../lib/types.js";
+import { ModalBackdrop } from "./ModalBackdrop.js";
+import { XIcon } from "./icons.js";
 
 interface ProjectInfoModalProps {
   paths: ProjectImportantPaths;
@@ -8,12 +10,12 @@ interface ProjectInfoModalProps {
 
 export function ProjectInfoModal({ paths, onClose }: ProjectInfoModalProps) {
   return (
-    <div className="k-backdrop" onClick={onClose}>
-      <div className="k-dialog" style={{ width: "min(680px, 100%)" }} onClick={(event) => event.stopPropagation()}>
+    <ModalBackdrop onClose={onClose}>
+      <div className="k-dialog" style={{ width: "min(680px, 100%)" }}>
         <div className="k-dialog__header">
           Paths
           <span className="k-spacer" />
-          <button type="button" className="k-dialog__close" onClick={onClose} aria-label="Close">×</button>
+          <button type="button" className="k-dialog__close" onClick={onClose} aria-label="Close"><XIcon /></button>
         </div>
         <div className="k-dialog__body">
           <dl className="k-kv" style={{ gap: "6px 14px" }}>
@@ -26,6 +28,6 @@ export function ProjectInfoModal({ paths, onClose }: ProjectInfoModalProps) {
           </dl>
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

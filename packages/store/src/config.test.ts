@@ -64,3 +64,15 @@ test("normalization preserves provider connections", () => {
   });
   expect(config.agents?.provider_connections?.map((connection) => connection.id)).toEqual(["minimax"]);
 });
+
+test("normalization preserves a profile's orchestration defaults", () => {
+  const config = normalizeConfig({
+    project_id: "demo", project_name: "Demo", repo_root: ".", default_branch: "main",
+    agents: {
+      default_profile: "lead",
+      profiles: [{ id: "lead", title: "Lead", adapter: "claude_code", orchestration: { max_subagents: 3, subagent_model: "claude-sonnet-5" } }],
+      prompt_packs: [],
+    },
+  });
+  expect(config.agents?.profiles[0]?.orchestration).toEqual({ max_subagents: 3, subagent_model: "claude-sonnet-5" });
+});

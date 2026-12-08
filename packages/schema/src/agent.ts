@@ -1,14 +1,27 @@
 import { z } from "zod";
+import { StructuredTransportKindSchema, TransportKindSchema } from "./session.js";
 
 /**
- * What backs a live agent.
- *
- * Every agent Konductor starts runs interactively in a tmux pane: Konductor types
- * into it, reads its screen, and the operator can attach to take over. `headless`
- * survives only so run history recorded by the retired one-shot pipe mode still
- * parses; nothing launches that way any more.
+ * What backs a live agent run. Alias of `TransportKindSchema` (see session.ts):
+ * structured transports deliver typed events; `tmux` is the takeover fallback;
+ * `headless` only parses history from the retired pipe mode.
  */
-export const AgentTransportSchema = z.enum(["tmux", "headless"]);
+export const AgentTransportSchema = TransportKindSchema;
+
+/**
+ * One structured transport an adapter supports, in preference order.
+ *
+ * `argv` overrides the binary invocation for stdio protocols (`codex app-server`,
+ * an ACP agent's `--acp`/`--experimental-acp` flag). `resume_args` is the
+ * interactive CLI argv used to take a structured session over in tmux;
+ * `{{session_id}}` is substituted with the harness session id.
+ */
+export const AdapterTransportSchema = z.object({
+  kind: StructuredTransportKindSchema,
+  argv: z.array(z.string()).default([]),
+  takeover_args: z.array(z.string()).nullable().default(null),
+  options: z.record(z.string(), z.unknown()).default({}),
+});
 
 /**
  * Lifecycle of a live agent, as observed from outside the process.
@@ -97,6 +110,16 @@ export const AdapterProviderSchema = z.object({
  */
 export const ModelFormatSchema = z.enum(["id", "provider/id"]);
 
+/**
+ * How a harness is told which model its own subagents should use. The brief
+ * always carries the orchestration limits; this is the harness-side hook, when
+ * the harness has one.
+ */
+export const AdapterSubagentsSchema = z.object({
+  /** Environment variable the harness reads for its subagent model. */
+  model_env: z.string().optional(),
+});
+
 const AgentAdapterManifestCurrentSchema = z.object({
   schema_version: z.enum(["0.4.0"]).default("0.4.0"),
   /** Stable id referenced by an agent profile's `adapter` field. */
@@ -124,6 +147,8 @@ const AgentAdapterManifestCurrentSchema = z.object({
    */
   providers: z.array(AdapterProviderSchema).min(1, "an adapter needs at least one provider"),
   model_format: ModelFormatSchema.default("id"),
+  /** Null when the harness declares no subagent model hook. */
+  subagents: AdapterSubagentsSchema.nullable().default(null),
   mcp: AdapterMcpSchema.default({ kind: "none" }),
   telemetry: AdapterTelemetrySchema.default({ kind: "none" }),
   /**
@@ -140,6 +165,11 @@ const AgentAdapterManifestCurrentSchema = z.object({
    * agent's input box stays on screen while it is mid-turn, so the presence of a
    * prompt is not evidence that it is free — a positive busy marker is.
    */
+  /**
+   * Structured transports in preference order. Empty means the adapter only runs
+   * through tmux.
+   */
+  transports: z.array(AdapterTransportSchema).default([]),
   screen: z
     .object({
       blocked: z.array(z.string()).default([]),
@@ -179,6 +209,7 @@ export const AgentHandleSchema = z.object({
 });
 
 export type AgentTransport = z.infer<typeof AgentTransportSchema>;
+export type AdapterTransport = z.infer<typeof AdapterTransportSchema>;
 export type AgentStatus = z.infer<typeof AgentStatusSchema>;
 export type AdapterMcp = z.infer<typeof AdapterMcpSchema>;
 export type AdapterTelemetry = z.infer<typeof AdapterTelemetrySchema>;
@@ -187,4 +218,5 @@ export type ModelOption = z.infer<typeof ModelOptionSchema>;
 export type AdapterProvider = z.infer<typeof AdapterProviderSchema>;
 export type ModelFormat = z.infer<typeof ModelFormatSchema>;
 export type AgentAdapterManifest = z.infer<typeof AgentAdapterManifestSchema>;
+export type AdapterSubagents = z.infer<typeof AdapterSubagentsSchema>;
 export type AgentHandle = z.infer<typeof AgentHandleSchema>;

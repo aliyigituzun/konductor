@@ -14,7 +14,7 @@ function snapshot(overrides: Partial<StatusSnapshot>): StatusSnapshot {
     features: [
       { id: "core", title: "Core", items: [
         { id: "login", title: "Login", status: "todo", phase_ids: ["mvp"] },
-        { id: "signup", title: "Signup", status: "in_progress" },
+        { id: "signup", title: "Signup", status: "needs_revision" },
       ] },
     ],
     issues: { blockers: [], decisions_needed: [], external_dependencies: [], risks: [] },
@@ -52,7 +52,7 @@ test("item status, phase, and text changes", () => {
 
 test("moving an item across categories is one edit", () => {
   const next = snapshot({ features: [
-    { id: "core", title: "Core", items: [{ id: "signup", title: "Signup", status: "in_progress" }] },
+    { id: "core", title: "Core", items: [{ id: "signup", title: "Signup", status: "needs_revision" }] },
     { id: "auth", title: "Auth", items: [{ id: "login", title: "Login", status: "todo", phase_ids: ["mvp"] }] },
   ] });
   expect(tags(snapshot({}), next)).toEqual([

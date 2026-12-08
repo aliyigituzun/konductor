@@ -7,6 +7,8 @@ truth for the product, architecture, implemented capabilities, and next work.
 
 Open another document only when its narrower detail is needed:
 
+- [KONDUCTOR_V2_IMPLEMENTATION.md](./KONDUCTOR_V2_IMPLEMENTATION.md) for the v2 plan
+  (sessions, transports, environments, remote instances, memory) not yet built
 - [CLI_IMPLEMENTATION.md](./CLI_IMPLEMENTATION.md) for command behavior
 - [DESIGN.md](./DESIGN.md) for dashboard behavior and visual rules
 - [STORAGE.md](./STORAGE.md) for SQLite ownership, migration, and backup details

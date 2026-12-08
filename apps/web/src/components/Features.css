@@ -36,7 +36,7 @@
   border: 1px solid var(--border-subtle);
   border-bottom: 2px solid var(--accent);
   background: var(--bg-panel);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--shadow-pop);
   color: var(--text-primary);
   font-size: 13px;
   font-weight: 600;
@@ -64,6 +64,21 @@
 .ft__phasebar > :last-child { align-self: center; margin-right: 8px; }
 .ft__card { display: grid; align-content: start; overflow: hidden; }
 .ft__card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 12px; }
+.ft__card-toggle {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.ft__card-toggle svg { display: block; margin: auto; transition: transform 140ms ease; }
+.ft__card-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.ft__card-toggle:hover { color: var(--text-primary); background: var(--bg-hover); }
+.ft__card-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ft__card-meta { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
 .ft__card-title { font-size: 15px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ft__card-title:hover { color: var(--accent); }
@@ -73,7 +88,7 @@
   align-items: flex-start;
   gap: 10px;
   min-height: 36px;
-  padding: 8px 16px;
+  padding: 8px 16px 8px 8px;
   border-top: 1px solid var(--border-subtle);
   border-left: 3px solid transparent;
   background: none;
@@ -83,7 +98,6 @@
   width: 100%;
 }
 .ft__item-main { display: flex; flex: 1; min-width: 0; align-items: flex-start; gap: 10px; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer; }
-.ft__item .k-glyph { margin-top: 1px; }
 .ft__item:hover { background: var(--bg-hover); }
 .ft__item--active { background: var(--bg-active); border-left-color: var(--accent); }
 .ft__item-title { flex: 1; min-width: 0; }
@@ -111,15 +125,19 @@
 .ft__item-edit:hover { background: var(--bg-active); color: var(--text-primary); }
 .ft__launcher { position: sticky; top: 24px; display: grid; gap: 20px; }
 .ft__selected { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--bg-panel); font-size: 14px; }
-.ft__selected .k-glyph { margin-top: 3px; }
-.ft__agent-context-trigger { display: grid; width: 19px; height: 19px; place-items: center; border: 1px solid var(--text-tertiary); border-radius: 50%; background: transparent; color: var(--text-secondary); font: 600 12px/1 var(--font-sans); cursor: pointer; }
-.ft__agent-context-trigger:hover { border-color: var(--accent); color: var(--accent); }
-.k-dialog.ft__agent-context-dialog { width: min(640px, 100%); height: auto; grid-template-rows: auto auto; }
-.ft__agent-context-body { display: grid; gap: 20px; max-height: min(600px, calc(100vh - 140px)); overflow-y: auto; }
-.ft__context-heading { margin: 0 0 8px; color: var(--text-secondary); font-size: 13px; font-weight: 600; }
+.k-dialog.ft__agent-context-dialog { width: min(760px, 100%); height: auto; grid-template-rows: auto auto; }
+.ft__agent-context-body { display: grid; gap: 16px; max-height: min(680px, calc(100vh - 140px)); overflow-y: auto; }
+.ft__agent-context-body .k-section { border-radius: var(--radius); }
+.ft__context-form { display: grid; gap: 12px; }
+.ft__context-form .k-textarea { min-height: 88px; }
+.ft__context-form-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
 .ft__context-list { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; }
 .ft__context-list li { display: grid; gap: 2px; padding: 9px 10px; border-left: 2px solid var(--border-subtle); background: var(--bg-panel-alt); font-size: 14px; }
 .ft__context-list span { color: var(--text-secondary); font-size: 13px; }
+.ft__unsaved-backdrop { z-index: 2; }
+.ft__unsaved-dialog { width: min(440px, 100%); height: auto; grid-template-rows: auto auto; }
+.ft__unsaved-body { display: grid; gap: 16px; }
+.ft__unsaved-body p { margin: 0; color: var(--text-secondary); }
 .ft__form, .ft__dialog-body { display: grid; gap: 14px; }
 .k-dialog.ft__name-dialog { height: auto; grid-template-rows: auto auto; }
 .k-dialog.ft__phases-dialog { width: min(580px, 100%); height: auto; grid-template-rows: auto auto; }

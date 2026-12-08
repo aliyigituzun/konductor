@@ -19,7 +19,9 @@ import { mergeSnapshot, type OtlpData } from "./adapter.js";
 
 const PORT = parseInt(process.env["OTEL_RECEIVER_PORT"] ?? "4318", 10);
 const PROJECT_DIR = process.env["KONDUCTOR_PROJECT_DIR"];
-const RUN_ID = process.env["KONDUCTOR_RUN_ID"] ?? null;
+// Attribution only for terminal runs; see otlpAppliesTo().
+const TMUX_RUN = !process.env["KONDUCTOR_TRANSPORT"] || process.env["KONDUCTOR_TRANSPORT"] === "tmux";
+const RUN_ID = TMUX_RUN ? process.env["KONDUCTOR_RUN_ID"] ?? null : null;
 const PROFILE_ID = process.env["KONDUCTOR_PROFILE_ID"] ?? null;
 const RUN_SOURCE = (process.env["KONDUCTOR_RUN_SOURCE"] as "dashboard" | "cli" | undefined) ?? undefined;
 

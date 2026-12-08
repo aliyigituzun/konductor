@@ -209,8 +209,8 @@ export function DocsPanel({ projectId }: DocsPanelProps) {
       <section className="docs__workspace">
         {!selected ? (
           <div className="docs__empty">
-            <h1>Project documentation</h1>
-            <p>Create a Markdown page for a runbook, a release note, or a game-world article.</p>
+            <h1>No page selected</h1>
+            <p>Open a page from the list or create one.</p>
           </div>
         ) : error ? <div className="docs__empty k-error">{error}</div>
           : content === null ? <div className="docs__empty">Loading page…</div>

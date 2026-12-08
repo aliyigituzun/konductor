@@ -1,17 +1,31 @@
 import { z } from "zod";
 import { AgentStatusSchema, AgentTransportSchema } from "./agent.js";
+import { RunKindSchema, TokenUsageSchema } from "./session.js";
 
 export const RunSourceSchema = z.enum(["dashboard", "cli"]);
 export const RunStatusSchema = z.enum(["queued", "running", "succeeded", "failed", "stopped"]);
 export const RunTaskStateSchema = z.enum(["started", "completed", "failed", "stopped"]);
 /** Delivery of the initial task brief is tracked independently of process liveness. */
 export const RunBootstrapStateSchema = z.enum(["starting", "awaiting_operator", "task_sent"]);
+/**
+ * How a launched agent is expected to work: alone, or as an orchestrator that
+ * delegates to subagents of its own harness within the recorded limits.
+ */
+export const LaunchModeSchema = z.enum(["single", "orchestrator"]);
+export const RunOrchestrationSchema = z.object({
+  /** Upper bound on subagents running at once, as told to the orchestrator. */
+  max_subagents: z.number().int().min(1),
+  /** Model the subagents should use; null when the harness default applies. */
+  subagent_model: z.string().nullable().default(null),
+});
 
 export const RunContextSchema = z.object({
   run_id: z.string(),
   profile_id: z.string(),
   feature_item_ids: z.array(z.string()).default([]),
   feature_item_id: z.string().nullable().optional(),
+  /** Every to-do selected for this run; the first one is mirrored in todo_id. */
+  todo_ids: z.array(z.string()).default([]),
   todo_id: z.string().nullable().optional(),
   source: RunSourceSchema,
 });
@@ -30,6 +44,15 @@ export const RunSummarySchema = z.object({
   /** Provider and model the agent was launched with; null when the harness default was used. */
   provider: z.string().nullable().default(null),
   model: z.string().nullable().default(null),
+  /** Orchestration limits the run was launched with; null for a single agent. */
+  orchestration: RunOrchestrationSchema.nullable().default(null),
+  /** Session this run is attached to; legacy runs are migrated to one session each. */
+  session_id: z.string().nullable().default(null),
+  /** Why the run was attached: launch, resume, fork, takeover, or handback. */
+  run_kind: RunKindSchema.default("launch"),
+  environment_id: z.string().nullable().default(null),
+  /** Exact usage from transport events; null for tmux runs. */
+  usage: TokenUsageSchema.nullable().default(null),
   /** Runs recorded before the pipe mode was retired carry "headless" here. */
   transport: AgentTransportSchema.default("headless"),
   /** tmux session, window and pane, when transport is "tmux". */
@@ -48,7 +71,9 @@ export const RunSummarySchema = z.object({
    * integrations. New callers should use feature_item_ids.
    */
   feature_item_id: z.string().nullable(),
-  /** To-do selected when this run was launched, if any. */
+  /** Every to-do selected for this run, in the operator's launch order. */
+  todo_ids: z.array(z.string()).default([]),
+  /** The first selected to-do, retained for older clients. New callers should use todo_ids. */
   todo_id: z.string().nullable().optional(),
   feature_item_title: z.string().nullable().optional(),
   /** Decision whose chosen option this run was launched to carry out. */
@@ -101,6 +126,8 @@ export type RunStatus = z.infer<typeof RunStatusSchema>;
 export type RunTaskState = z.infer<typeof RunTaskStateSchema>;
 export type RunBootstrapState = z.infer<typeof RunBootstrapStateSchema>;
 export type RunContext = z.infer<typeof RunContextSchema>;
+export type LaunchMode = z.infer<typeof LaunchModeSchema>;
+export type RunOrchestration = z.infer<typeof RunOrchestrationSchema>;
 export type RunSummary = z.infer<typeof RunSummarySchema>;
 export type HostState = z.infer<typeof HostStateSchema>;
 export type ProjectImportantPaths = z.infer<typeof ProjectImportantPathsSchema>;

@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { UserPermissionSetSchema } from "./permissions.js";
+import { EnvironmentProviderSettingsSchema } from "./environment.js";
+import { InstanceSettingsSchema } from "./instance.js";
 
 /** `host` has exactly one scope id, `local`: settings for this machine rather than a project. */
 export const ConfigurationScopeTypeSchema = z.enum(["project_space", "project", "host"]);
@@ -70,10 +72,64 @@ export const ScopeConfigurationSchema = z.object({
     docs_manager_enabled: true,
     customer_endpoint_enabled: true,
   }),
+  /** Meaningful on the `host`/`local` scope only: how this instance is exposed. */
+  instance: InstanceSettingsSchema.default({}),
+  /** Environment providers; credentials are host secret refs, never values. */
+  environments: EnvironmentProviderSettingsSchema.default({}),
   updated_at: z.string().datetime(),
 });
 
 export const AuthUserRoleSchema = z.enum(["admin", "member"]);
+
+/** Lowercase handle, unique within a Project Space: letters, digits, inner hyphens. */
+export const USERNAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/;
+
+function isTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const optionalText = (max: number) => z.string().trim().max(max).nullable().default(null);
+
+/**
+ * Everything a person says about themselves beyond the sign-in credential.
+ * `display_name` (on the user) is the short name shown across the dashboard;
+ * `full_name` is the long form, and `username` is the space-unique handle.
+ */
+export const AuthUserProfileSchema = z.object({
+  full_name: optionalText(120),
+  username: z.string().regex(USERNAME_PATTERN, "Usernames use 1–39 lowercase letters, digits, or inner hyphens.").nullable().default(null),
+  pronouns: optionalText(40),
+  job_title: optionalText(80),
+  bio: optionalText(500),
+  location: optionalText(80),
+  timezone: z.string().refine(isTimeZone, "Unknown IANA time zone.").nullable().default(null),
+});
+
+/** Where uploaded user media lives. Only `local` is implemented; `s3` is reserved. */
+export const MediaStorageKindSchema = z.enum(["local", "s3"]);
+export const AvatarContentTypeSchema = z.enum(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+export const AVATAR_MAX_BYTES = 2 * 1024 * 1024;
+
+/** Pointer to an uploaded profile picture; the bytes stay in media storage. */
+export const AuthUserAvatarSchema = z.object({
+  storage: MediaStorageKindSchema,
+  key: z.string().min(1),
+  content_type: AvatarContentTypeSchema,
+  size_bytes: z.number().int().positive().max(AVATAR_MAX_BYTES),
+  sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  updated_at: z.string().datetime(),
+});
+
+/** A user's own GitHub account. Public data only; the token stays in host secrets. */
+export const UserGitHubAccountSchema = GitHubConnectionSchema.extend({
+  id: z.number().int().nullable().default(null),
+  html_url: z.string().url().nullable().default(null),
+});
 
 /**
  * Members carry per-project permission sets; administrators have full access and
@@ -87,6 +143,9 @@ export const AuthUserSchema = z.object({
   display_name: z.string().min(1),
   email: z.string().email(),
   role: AuthUserRoleSchema,
+  profile: AuthUserProfileSchema.default({}),
+  avatar: AuthUserAvatarSchema.nullable().default(null),
+  github: UserGitHubAccountSchema.nullable().default(null),
   permission_sets: z.array(UserPermissionSetSchema).default([]),
   /** Personal phase shortcuts used by the to-do workspace. */
   pinned_todo_phase_ids: z.array(z.string()).default([]),
@@ -112,4 +171,9 @@ export type PortSettings = z.infer<typeof PortSettingsSchema>;
 export type ScopeConfiguration = z.infer<typeof ScopeConfigurationSchema>;
 export type AuthUserRole = z.infer<typeof AuthUserRoleSchema>;
 export type AuthUser = z.infer<typeof AuthUserSchema>;
+export type AuthUserProfile = z.infer<typeof AuthUserProfileSchema>;
+export type AuthUserAvatar = z.infer<typeof AuthUserAvatarSchema>;
+export type AvatarContentType = z.infer<typeof AvatarContentTypeSchema>;
+export type MediaStorageKind = z.infer<typeof MediaStorageKindSchema>;
+export type UserGitHubAccount = z.infer<typeof UserGitHubAccountSchema>;
 export type ConfigurationState = z.infer<typeof ConfigurationStateSchema>;

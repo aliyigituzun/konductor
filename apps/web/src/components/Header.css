@@ -37,7 +37,7 @@ a.hdr__crumb:hover { color: var(--text-primary); }
 }
 .hdr__tab:hover { color: var(--text-primary); background: var(--bg-hover); }
 .hdr__tab--active { color: var(--text-primary); border-bottom-color: var(--accent); }
-.hdr__right { display: flex; justify-content: flex-end; }
+.hdr__right { display: flex; justify-content: flex-end; align-items: center; gap: 6px; }
 
 @media (max-width: 839px) {
   .hdr {
@@ -60,3 +60,6 @@ a.hdr__crumb:hover { color: var(--text-primary); }
   }
   .hdr__tabs::-webkit-scrollbar { display: none; }
 }
+.hdr__me { padding: 2px; border: none; background: none; border-radius: 50%; cursor: pointer; display: inline-flex; }
+.hdr__me:hover { background: var(--bg-hover); }
+.hdr__me:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

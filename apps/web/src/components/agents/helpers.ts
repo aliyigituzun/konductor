@@ -27,7 +27,14 @@ export type ProfileDraft = {
   worktree: boolean;
   default_mcp: boolean;
   default_working_dir: "project_root" | "current";
+  /** Orchestrator-tab defaults; the count is kept as typed until saved. */
+  max_subagents: string;
+  /** Blank means subagents run on the orchestrator's model. */
+  subagent_model: string;
 };
+
+export const MAX_SUBAGENTS_LIMIT = 32;
+export const DEFAULT_MAX_SUBAGENTS = 4;
 
 export type PromptPackDraft = {
   title: string;
@@ -93,6 +100,8 @@ export function defaultProfileDraft(adapter = "claude_code", provider = ""): Pro
     worktree: false,
     default_mcp: true,
     default_working_dir: "project_root",
+    max_subagents: String(DEFAULT_MAX_SUBAGENTS),
+    subagent_model: "",
   };
 }
 
@@ -119,6 +128,11 @@ export function buildNextProfile(draft: ProfileDraft, profiles: AgentProfile[]):
 
   const id = uniqueId(profiles.map((profile) => profile.id), title, `${draft.adapter}-profile`);
 
+  const maxSubagents = draft.max_subagents.trim() ? Number(draft.max_subagents) : DEFAULT_MAX_SUBAGENTS;
+  if (!Number.isInteger(maxSubagents) || maxSubagents < 1 || maxSubagents > MAX_SUBAGENTS_LIMIT) {
+    throw new Error(`Max subagents must be 1–${MAX_SUBAGENTS_LIMIT}.`);
+  }
+
   // Blank overrides are omitted so the adapter manifest's own defaults win.
   return {
     id,
@@ -133,6 +147,10 @@ export function buildNextProfile(draft: ProfileDraft, profiles: AgentProfile[]):
     default_mcp: draft.default_mcp,
     default_working_dir: draft.default_working_dir,
     default_env: {},
+    orchestration: {
+      max_subagents: maxSubagents,
+      ...(draft.subagent_model.trim() ? { subagent_model: draft.subagent_model.trim() } : {}),
+    },
   };
 }
 

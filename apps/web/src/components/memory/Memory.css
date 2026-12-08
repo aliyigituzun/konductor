@@ -1,0 +1,36 @@
+/* Project memory: digest on top, filterable entry list below. */
+.mem { display: grid; gap: 20px; align-content: start; }
+.mem__unavailable { padding: 16px; }
+.mem__empty { padding: 10px 16px; }
+.mem__digest-meta { font-weight: 400; }
+.mem__result { margin: 12px 16px 0; }
+.mem__md { font-size: 14px; max-width: 100ch; }
+.mem__md > :first-child { margin-top: 0; }
+.mem__md > :last-child { margin-bottom: 0; }
+.prose.mem__md h1, .prose.mem__md h2 { font-size: 15px; margin: 14px 0 6px; padding-bottom: 4px; }
+.prose.mem__md h3 { font-size: 14px; margin: 12px 0 4px; }
+.mem__source { font-size: 13px; margin-top: 8px; }
+
+.mem__toolbar { flex-wrap: wrap; padding-top: 6px; padding-bottom: 6px; }
+.mem__toolbar .mem__search { width: 220px; min-height: 30px; }
+.mem__toolbar .mem__kind { width: auto; min-height: 30px; }
+.mem__toolbar .mem__tags { width: 140px; min-height: 30px; }
+
+.mem__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border-subtle); }
+.mem__row:last-child { border-bottom: none; }
+.mem__row--inactive { opacity: 0.65; }
+.mem__main { display: grid; gap: 4px; min-width: 0; }
+.mem__headline { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.mem__body { margin: 0; font-size: 14px; color: var(--text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.mem__meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--text-tertiary); }
+.mem__tag { border: none; cursor: pointer; font: inherit; font-size: 12px; }
+.mem__tag:hover { color: var(--text-primary); }
+.mem__actions { display: flex; gap: 6px; align-items: flex-start; }
+.mem__kind-tag { text-transform: capitalize; flex: none; }
+.mem__kind-tag--convention { background: var(--accent-bg); color: var(--accent); }
+.mem__kind-tag--gotcha { background: var(--warning-bg); color: var(--warning); }
+.mem__kind-tag--decision { background: var(--success-bg); color: var(--success); }
+
+.k-dialog.mem__dialog { width: min(640px, 100%); }
+.mem__form { display: grid; gap: 12px; }
+.mem__textarea { min-height: 160px; }

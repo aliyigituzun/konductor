@@ -156,6 +156,13 @@ test("managed docs list nested pages and only write Markdown inside docs", async
 
 test("agents workspace updates validate profiles, persist config, and issue internal tokens", async () => {
   await worker(`
+    // normalizeConfig no longer seeds a profile; give the project the one konductor init would write.
+    const seeded = await store.readConfig(repo);
+    await store.writeConfig(repo, { ...seeded, agents: { ...seeded.agents, default_profile: "claude-default", profiles: [{
+      id: "claude-default", title: "Claude Code", adapter: "claude_code", provider: "anthropic", args: [], worktree: false,
+      default_mcp: true, default_working_dir: "project_root", default_env: {},
+    }] } });
+
     const before = await call("GET", "/api/project/demo/agents");
     expect(before.status).toBe(200);
     expect(before.json.config.agents.profiles.map((p) => p.id)).toEqual(["claude-default"]);
@@ -223,7 +230,7 @@ test("feature routes create categories, phases, and items with collision-safe id
     const item = status.features[0].items[0];
     expect(item).toMatchObject({ id: "login", status: "todo", description: "SSO", phase_ids: ["mvp", "phase-two"] });
     expect(status.todos.find((todo) => todo.feature_item_id === "login")).toMatchObject({ title: "Login", status: "todo", related_feature_item_ids: ["login"] });
-    await call("POST", "/api/project/demo/features", { title: "No to-do", category_id: "core", status: "in_progress", create_todo: false });
+    await call("POST", "/api/project/demo/features", { title: "No to-do", category_id: "core", status: "needs_revision", create_todo: false });
     status = await store.readStatus(repo);
     expect(status.todos.some((todo) => todo.feature_item_id === "no-to-do")).toBe(false);
     expect(status.feature_phases.map((p) => p.id)).toEqual(["mvp", "phase-two"]);
@@ -247,8 +254,10 @@ test("feature routes create categories, phases, and items with collision-safe id
     const rephased = await call("PUT", "/api/project/demo/features/login/phases", { phase_ids: ["phase-two"] });
     expect(rephased.json).toEqual({ feature_item_id: "login", phase_ids: ["phase-two"] });
     expect((await call("PUT", "/api/project/demo/features/ghost/phases", { phase_ids: [] })).status).toBe(404);
+    const updated = await call("PUT", "/api/project/demo/features/login", { phase_ids: ["polish"] });
+    expect(updated.json).toEqual({ feature_item_id: "login", category_id: "core" });
     status = await store.readStatus(repo);
-    expect(status.features[0].items[0].phase_ids).toEqual(["phase-two"]);
+    expect(status.features[0].items[0].phase_ids).toEqual(["polish"]);
 
     const updates = await store.readUpdates(repo);
     expect(updates.map((u) => u.kind + ":" + u.subject + ":" + u.action + ":" + u.message)).toEqual([
@@ -262,11 +271,12 @@ test("feature routes create categories, phases, and items with collision-safe id
       'brief:feature:created:Added feature phase "Polish".',
       'brief:feature:deleted:Removed feature phase "MVP".',
       'brief:feature:edited:Moved feature "Login" to Build.',
+      'brief:feature:edited:Feature "Login" updated',
     ]);
     expect(updates.find((u) => u.feature_item_id === "login").message).toContain('"Login"');
 
     const agentTodo = await call("POST", "/api/project/demo/todos", {
-      title: "Review logs", status: "in_progress", related_feature_item_ids: ["login"], creates_feature: false,
+      title: "Review logs", status: "needs_revision", related_feature_item_ids: ["login"], related_phase_ids: ["phase-two"], creates_feature: false,
     });
     expect(agentTodo.json).toEqual({ todo_id: "review-logs", feature_item_id: null });
     const assetBucket = await store.createAssetBucket(repo, { title: "Brand" });
@@ -280,24 +290,26 @@ test("feature routes create categories, phases, and items with collision-safe id
     const pairedTodo = await call("POST", "/api/project/demo/todos", {
       title: "Harden login", status: "blocked", category_id: "core", related_feature_item_ids: ["login"],
     });
-    expect(pairedTodo.json.feature_item_id).toBe("harden-login");
+    expect(pairedTodo.json.feature_item_id).toBeNull();
     status = await store.readStatus(repo);
-    expect(status.todos.find((todo) => todo.id === "review-logs")).toMatchObject({ status: "in_progress", related_feature_item_ids: ["login"], creates_feature: false });
+    expect(status.todos.find((todo) => todo.id === "review-logs")).toMatchObject({ status: "needs_revision", related_feature_item_ids: ["login"], related_phase_ids: ["phase-two"], creates_feature: false });
     expect(status.todos.find((todo) => todo.id === "place-logo")).toMatchObject({ related_asset_ids: [asset.id] });
-    expect(status.todos.find((todo) => todo.id === "harden-login")).toMatchObject({ status: "blocked", feature_item_id: "harden-login" });
-    expect(status.features[0].items.find((item) => item.id === "harden-login")).toMatchObject({ status: "blocked" });
+    expect(status.todos.find((todo) => todo.id === "harden-login")).toMatchObject({ status: "blocked", feature_item_id: null, creates_feature: false });
+    expect(status.features[0].items.find((item) => item.id === "login")).toMatchObject({ status: "needs_revision" });
 
-    await call("PUT", "/api/project/demo/todos/review-logs", { status: "blocked" });
+    await call("PUT", "/api/project/demo/todos/review-logs", { title: "Review server logs", description: "Check before release", status: "blocked", related_phase_ids: ["polish"] });
+    status = await store.readStatus(repo);
+    expect(status.todos.find((todo) => todo.id === "review-logs")).toMatchObject({ title: "Review server logs", description: "Check before release", related_phase_ids: ["polish"] });
     await call("PUT", "/api/project/demo/todos/review-logs", { imminent: true });
     await call("PUT", "/api/project/demo/todos/review-logs", { status: "done" });
     const todoUpdates = (await store.readUpdates(repo)).filter((u) => u.subject === "todo").map((u) => u.action + ":" + u.message);
     expect(todoUpdates).toEqual([
       'created:To-do added "Review logs"',
       'created:To-do added "Place logo"',
-      'created:To-do added "Harden login" → Feature added "Harden login"',
+      'created:To-do added "Harden login"',
       'failure:To-do "Review logs" marked blocked',
-      'edited:To-do "Review logs" updated',
-      'success:To-do "Review logs" marked done',
+      'edited:To-do "Review server logs" updated',
+      'success:To-do "Review server logs" marked done',
     ]);
   `);
 });
@@ -473,6 +485,61 @@ test("asset routes manage settings, categories, items, variations, and serve man
   `);
 });
 
+test("asset requests create placeholder assets backed by hidden to-dos with phases", async () => {
+  await worker(`
+    expect((await call("POST", "/api/project/demo/assets/items", { name: "x" })).json.code).toBe("ASSET_FIELDS_REQUIRED");
+    expect((await call("POST", "/api/project/demo/assets/items", { bucket_id: "uncategorized", name: "Ghost", request: { phase_ids: ["nope"] } })).json.code).toBe("PHASE_NOT_FOUND");
+    expect((await call("GET", "/api/project/demo/assets")).json.library.assets).toEqual([]);
+
+    const requested = await call("POST", "/api/project/demo/assets/items", {
+      bucket_id: "uncategorized", name: "Launch banner", request: { note: "1200x630, dark variant", phase_ids: ["mvp"] },
+    });
+    expect(requested.status).toBe(201);
+    expect(requested.json.variations).toEqual([]);
+    expect(requested.json.request).toMatchObject({ kind: "asset_request", requested_asset_id: requested.json.id, related_phase_ids: ["mvp"], description: "1200x630, dark variant", status: "todo" });
+    const assetId = requested.json.id;
+
+    let workspace = (await call("GET", "/api/project/demo/assets")).json;
+    expect(workspace.requests.map((todo) => todo.requested_asset_id)).toEqual([assetId]);
+    let status = await store.readStatus(repo);
+    expect(status.todos.find((todo) => todo.requested_asset_id === assetId)).toMatchObject({ kind: "asset_request", title: "Asset request: Launch banner", related_asset_ids: [assetId] });
+    expect((await call("POST", "/api/project/demo/assets/items/" + assetId + "/request", {})).status).toBe(400);
+    expect((await call("POST", "/api/project/demo/assets/items/missing/request", {})).status).toBe(404);
+
+    // An operator upload answers the request; an agent upload would not.
+    const upload = await call("POST", "/api/project/demo/assets/items/" + assetId + "/variations", {
+      file_name: "banner.png", media_type: "image/png", content_base64: Buffer.from("PNG").toString("base64"),
+    });
+    expect(upload.status).toBe(201);
+    workspace = (await call("GET", "/api/project/demo/assets")).json;
+    expect(workspace.requests).toEqual([]);
+    status = await store.readStatus(repo);
+    expect(status.todos.find((todo) => todo.requested_asset_id === assetId).status).toBe("done");
+    expect((await call("POST", "/api/project/demo/assets/items/" + assetId + "/request/resolve")).status).toBe(404);
+
+    // Existing assets with files can be requested again and resolved explicitly.
+    const again = await call("POST", "/api/project/demo/assets/items/" + assetId + "/request", { note: "Needs a light variant" });
+    expect(again.status).toBe(201);
+    expect(again.json).toMatchObject({ kind: "asset_request", requested_asset_id: assetId, description: "Needs a light variant" });
+    expect((await call("GET", "/api/project/demo/assets")).json.requests).toHaveLength(1);
+    const resolved = await call("POST", "/api/project/demo/assets/items/" + assetId + "/request/resolve");
+    expect(resolved.json).toMatchObject({ id: again.json.id, status: "done" });
+    expect((await call("GET", "/api/project/demo/assets")).json.requests).toEqual([]);
+
+    const todoUpdates = (await store.readUpdates(repo)).filter((u) => u.subject === "todo").map((u) => u.action + ":" + u.message);
+    expect(todoUpdates).toEqual([
+      'created:Asset requested "Launch banner"',
+      'success:Asset request: Launch banner resolved by upload',
+      'created:Asset requested "Launch banner"',
+      'success:Asset request "Launch banner" resolved',
+    ]);
+
+    await call("POST", "/api/project/demo/assets/items/" + assetId + "/request", {});
+    expect((await call("DELETE", "/api/project/demo/assets/items/" + assetId)).json).toEqual({ deleted: assetId });
+    expect((await store.readStatus(repo)).todos.filter((todo) => todo.kind === "asset_request")).toEqual([]);
+  `);
+});
+
 test("configuration routes validate scopes and drive theme, users, auth, and remote settings", async () => {
   await worker(`
     expect((await call("GET", "/api/config/team/demo")).json.code).toBe("CONFIG_SCOPE_INVALID");
@@ -594,6 +661,96 @@ test("configuration routes validate scopes and drive theme, users, auth, and rem
   `);
 });
 
+test("users carry names, profile details, a profile picture, and their own GitHub account", async () => {
+  await worker(`
+    const base = "/api/config/project_space/team";
+    const owner = await call("POST", base + "/auth/users", {
+      display_name: "Ada", email: "ada@example.test", password: "correct horse battery staple",
+      profile: { full_name: "Ada Lovelace", username: "Ada" },
+    });
+    expect(owner.status).toBe(201);
+    expect(owner.json.users[0]).toMatchObject({ profile: { full_name: "Ada Lovelace", username: "ada", bio: null }, avatar: null, github: null });
+    const clash = await call("POST", base + "/auth/users", {
+      display_name: "Other", email: "other@example.test", password: "correct horse battery staple", profile: { username: "ada" },
+    });
+    expect(clash.json.code).toBe("AUTH_USER_INVALID");
+    const member = await call("POST", base + "/auth/users", {
+      display_name: "Grace", email: "grace@example.test", password: "correct horse battery staple",
+    });
+    const graceId = member.json.users.find((user) => user.email === "grace@example.test").id;
+
+    // "me" routes need a session even while the dashboard is open.
+    expect((await call("PATCH", "/api/auth/me/profile", { display_name: "x" })).status).toBe(401);
+
+    // Administrators edit a member's profile within their space only.
+    const edited = await call("PATCH", base + "/auth/users/" + graceId + "/profile", { profile: { job_title: "Rear Admiral", username: "ada" } });
+    expect(edited.json.code).toBe("USERNAME_TAKEN");
+    const okEdit = await call("PATCH", base + "/auth/users/" + graceId + "/profile", { display_name: "Grace H.", profile: { job_title: "Rear Admiral" } });
+    expect(okEdit.json.users.find((user) => user.id === graceId)).toMatchObject({ display_name: "Grace H.", profile: { job_title: "Rear Admiral" } });
+    expect((await call("PATCH", "/api/config/project_space/elsewhere/auth/users/" + graceId + "/profile", { display_name: "Nope" })).status).toBe(404);
+
+    expect((await call("PUT", base + "/auth", { enabled: true })).status).toBe(200);
+    expect((await call("POST", "/api/auth/login", { email: "ada@example.test", password: "correct horse battery staple" })).status).toBe(200);
+
+    const badZone = await call("PATCH", "/api/auth/me/profile", { profile: { timezone: "Mars/Olympus" } });
+    expect(badZone.json.code).toBe("PROFILE_INVALID");
+    const unknown = await call("PATCH", "/api/auth/me/profile", { profile: { shoe_size: "9" } });
+    expect(unknown.json.code).toBe("PROFILE_INVALID");
+    const me = await call("PATCH", "/api/auth/me/profile", {
+      display_name: "Ada L.", profile: { pronouns: "she/her", timezone: "Europe/London", bio: "  Notes on the engine.  ", full_name: "" },
+    });
+    expect(me.status).toBe(200);
+    expect(me.json.user).toMatchObject({ display_name: "Ada L.", profile: { pronouns: "she/her", timezone: "Europe/London", bio: "Notes on the engine.", full_name: null, username: "ada" } });
+
+    const upload = async (bytes, type = "image/png") => {
+      const res = await router.handle(new Request("http://localhost/api/auth/me/avatar", { method: "PUT", body: bytes, headers: { cookie, "Content-Type": type } }));
+      return { status: res.status, json: await res.json() };
+    };
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+    const svg = new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>");
+    expect((await upload(svg, "image/svg+xml")).json.code).toBe("AVATAR_TYPE_UNSUPPORTED");
+    expect((await upload(new Uint8Array(2 * 1024 * 1024 + 1))).status).toBe(413);
+    const uploaded = await upload(png);
+    expect(uploaded.status).toBe(200);
+    expect(uploaded.json.user.avatar).toMatchObject({ storage: "local", content_type: "image/png", size_bytes: 12 });
+    const firstKey = uploaded.json.user.avatar.key;
+    expect(existsSync(join(process.env.KONDUCTOR_HOME, "media", ...firstKey.split("/")))).toBe(true);
+
+    const adaId = uploaded.json.user.id;
+    const served = await router.handle(new Request("http://localhost/api/auth/users/" + adaId + "/avatar", { headers: { cookie } }));
+    expect(served.status).toBe(200);
+    expect(served.headers.get("content-type")).toBe("image/png");
+    expect(served.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(new Uint8Array(await served.arrayBuffer())).toEqual(png);
+
+    // Replacing removes the old object; removing clears the pointer and the file.
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9]);
+    const replaced = await upload(jpeg);
+    expect(replaced.json.user.avatar.content_type).toBe("image/jpeg");
+    expect(existsSync(join(process.env.KONDUCTOR_HOME, "media", ...firstKey.split("/")))).toBe(false);
+    const removed = await call("DELETE", "/api/auth/me/avatar");
+    expect(removed.json.user.avatar).toBeNull();
+    expect((await call("GET", "/api/auth/users/" + adaId + "/avatar")).status).toBe(404);
+
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = async (_url, options) => options.headers.Authorization === "Bearer bad"
+      ? new Response("{}", { status: 401 })
+      : new Response(JSON.stringify({ login: "ada", id: 42, name: "Ada", avatar_url: "https://avatars.example.test/ada", html_url: "https://github.com/ada" }), { status: 200 });
+    expect((await call("POST", "/api/auth/me/github", { token: "bad" })).json.code).toBe("GITHUB_TOKEN_INVALID");
+    const linked = await call("POST", "/api/auth/me/github", { token: "github_pat_user" });
+    globalThis.fetch = originalFetch;
+    expect(linked.status).toBe(201);
+    expect(linked.json.user.github).toMatchObject({ login: "ada", id: 42, html_url: "https://github.com/ada" });
+    expect(linked.text).not.toContain("github_pat_user");
+    expect(await store.readProviderSecret("user-" + adaId, "github")).toBe("github_pat_user");
+    const session = await call("GET", "/api/auth/session");
+    expect(session.json.principal.user.github.login).toBe("ada");
+    const unlinked = await call("DELETE", "/api/auth/me/github");
+    expect(unlinked.json.user.github).toBeNull();
+    expect(await store.readProviderSecret("user-" + adaId, "github")).toBeNull();
+  `);
+});
+
 test("token routes issue, list per scope, validate grants, and revoke external tokens", async () => {
   await worker(`
     expect((await call("POST", "/api/config/project/demo/tokens", { name: "x" })).json.code).toBe("TOKEN_FIELDS_REQUIRED");
@@ -645,6 +802,8 @@ test("run routes fall back to stored history when the host is unreachable", asyn
       "claude_code", "codex", "gemini_cli", "opencode", "pi",
     ]);
     expect(adapters.json.adapters.find((item) => item.id === "pi").providers.length).toBeGreaterThan(1);
+    expect(adapters.json.adapters.find((item) => item.id === "claude_code").subagents).toEqual({ model_env: "CLAUDE_CODE_SUBAGENT_MODEL" });
+    expect(adapters.json.adapters.find((item) => item.id === "codex").subagents).toBeNull();
 
     const run = {
       schema_version: "0.3.0", id: "run-1", project_id: "demo", repo_path: repo,

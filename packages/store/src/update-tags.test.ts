@@ -32,7 +32,7 @@ test("infers subject and action from legacy message shapes", () => {
     ['Feature removed "Login" from Core', "feature", "deleted"],
     ['Feature "Login" marked done.', "feature", "success"],
     ['Feature "Login" blocked.', "feature", "failure"],
-    ['Feature "Login" marked in progress.', "feature", "edited"],
+    ['Feature "Login" marked needs revision.', "feature", "edited"],
     ['Renamed feature phase "V2" to "Version 2".', "feature", "edited"],
     ['Review link "Homepage" revoked.', "review", "deleted"],
     ['Change request "Move the CTA" marked resolved.', "review", "success"],
@@ -58,8 +58,10 @@ test("migration backfills tags on existing rows and reconstructs feature history
   const paths = repoLocal(dir);
   await mkdir(join(paths.database, ".."), { recursive: true });
   const db = new Database(paths.database, { create: true, strict: true });
+  // The tables a real version-6 database carries that later migrations touch.
   db.exec(`
     CREATE TABLE imports (source TEXT PRIMARY KEY);
+    CREATE TABLE runs (id TEXT PRIMARY KEY, repo_path TEXT NOT NULL, started_at INTEGER NOT NULL, body TEXT NOT NULL CHECK(json_valid(body)));
     CREATE TABLE updates (sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, body TEXT NOT NULL CHECK(json_valid(body)));
     PRAGMA user_version = 6;
   `);
@@ -75,7 +77,7 @@ test("migration backfills tags on existing rows and reconstructs feature history
     ["b", "agent", undefined],
     ["c", undefined, undefined],
   ]);
-  expect(new Database(paths.database).query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(8);
+  expect(new Database(paths.database).query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(11);
 });
 
 test("appendUpdate tags untagged agent notes at write time", async () => {

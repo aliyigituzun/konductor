@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { formatApiError, searchProjectFiles, type ProjectFileEntry } from "../../lib/registry.js";
+import { ModalBackdrop } from "../ModalBackdrop.js";
+import { SearchIcon, XIcon } from "../icons.js";
 
 interface FileSearchDialogProps {
   projectId: string;
@@ -57,28 +59,21 @@ export function FileSearchDialog({ projectId, onClose, onSelect }: FileSearchDia
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [projectId, query]);
 
-  useEffect(() => {
-    function onKeyDown(event: KeyboardEvent) {
-      if (event.key === "Escape") onClose();
-    }
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   const documents = files.filter((file) => isDocument(file.path));
   const otherFiles = files.filter((file) => !isDocument(file.path));
 
   return (
-    <div className="k-backdrop" onMouseDown={onClose}>
-      <section className="k-dialog fs" role="dialog" aria-modal="true" aria-labelledby="file-search-title" onMouseDown={(event) => event.stopPropagation()}>
+    <ModalBackdrop onClose={onClose}>
+      <section className="k-dialog fs" role="dialog" aria-modal="true" aria-labelledby="file-search-title">
         <header className="k-dialog__header">
           <span id="file-search-title">Search project files</span>
           <span className="k-spacer" />
-          <button type="button" className="k-dialog__close" onClick={onClose} aria-label="Close search">×</button>
+          <button type="button" className="k-dialog__close" onClick={onClose} aria-label="Close search"><XIcon /></button>
         </header>
         <div className="fs__body">
           <label className="fs__input-wrap">
-            <span className="fs__magnifier" aria-hidden="true">⌕</span>
+            <SearchIcon className="fs__magnifier" />
             <input ref={inputRef} className="k-input fs__input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by file name or path" aria-label="Search project files" />
           </label>
           <div className="fs__results" aria-live="polite">
@@ -93,6 +88,6 @@ export function FileSearchDialog({ projectId, onClose, onSelect }: FileSearchDia
           </div>
         </div>
       </section>
-    </div>
+    </ModalBackdrop>
   );
 }

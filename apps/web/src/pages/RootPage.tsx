@@ -10,6 +10,8 @@ import {
 import type { ProjectSpaceSummary } from "../lib/types.js";
 import { relativeTime } from "../styles/ui.js";
 import "./RootPage.css";
+import { ModalBackdrop } from "../components/ModalBackdrop.js";
+import { XIcon } from "../components/icons.js";
 
 export function RootPage() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
@@ -175,11 +177,11 @@ function NewSpaceDialog({ onClose, onCreated }: { onClose: () => void; onCreated
   const valid = name.trim() && adminName.trim() && email.trim() && password.length >= 12;
 
   return (
-    <div className="k-backdrop" onClick={onClose}>
-      <section className="k-dialog root-console__dialog" role="dialog" aria-modal="true" onClick={(event) => event.stopPropagation()}>
+    <ModalBackdrop onClose={onClose}>
+      <section className="k-dialog root-console__dialog" role="dialog" aria-modal="true">
         <header className="k-dialog__header">
           New project space
-          <button type="button" className="k-dialog__close" onClick={onClose} aria-label="Close">×</button>
+          <button type="button" className="k-dialog__close" onClick={onClose} aria-label="Close"><XIcon /></button>
         </header>
         <form className="k-dialog__body root-console__form" onSubmit={(event) => { void submit(event); }}>
           <div className="k-field">
@@ -206,6 +208,6 @@ function NewSpaceDialog({ onClose, onCreated }: { onClose: () => void; onCreated
           </div>
         </form>
       </section>
-    </div>
+    </ModalBackdrop>
   );
 }

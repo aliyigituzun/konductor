@@ -1,17 +1,17 @@
 import { join } from "node:path";
-import { existsSync } from "node:fs";
 import { readFile, writeFile, unlink } from "node:fs/promises";
-import { fmt, header } from "../ui/format.js";
+import { fmt } from "../ui/format.js";
 import { GLOBAL_DIR, globalRegistry } from "@konductor/store";
-import { ensureHostRunning } from "./host-client.js";
+import { webDir } from "./host-client.js";
 import { withOpenFileLimit } from "./process-limits.js";
 
-const WEB_DIR = join(import.meta.dir, "../../../../apps/web");
-const PID_FILE = join(GLOBAL_DIR, "dashboard.pid");
+export const DASHBOARD_PID_FILE = join(GLOBAL_DIR, "dashboard.pid");
+export const DASHBOARD_LOG_FILE = join(GLOBAL_DIR, "dashboard.log");
+export const DEV_DASHBOARD_URL = "http://localhost:5173";
 
-async function readPid(): Promise<number | null> {
+export async function readDashboardPid(): Promise<number | null> {
   try {
-    const raw = await readFile(PID_FILE, "utf-8");
+    const raw = await readFile(DASHBOARD_PID_FILE, "utf-8");
     const pid = parseInt(raw.trim(), 10);
     return isNaN(pid) ? null : pid;
   } catch {
@@ -19,7 +19,7 @@ async function readPid(): Promise<number | null> {
   }
 }
 
-function isRunning(pid: number): boolean {
+export function isPidRunning(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -28,91 +28,54 @@ function isRunning(pid: number): boolean {
   }
 }
 
+export async function runningDashboardPid(): Promise<number | null> {
+  const pid = await readDashboardPid();
+  return pid && isPidRunning(pid) ? pid : null;
+}
+
+/** Stop the Vite dashboard from its pid file; the file is removed either way. */
+export async function stopDashboard(): Promise<{ pid: number | null; wasRunning: boolean }> {
+  const pid = await readDashboardPid();
+  let wasRunning = false;
+  if (pid && isPidRunning(pid)) {
+    // Vite runs detached in its own process group; signal the group so its
+    // children go too, and fall back to the pid alone.
+    try { process.kill(-pid, "SIGTERM"); } catch { /* not a group leader */ }
+    try { process.kill(pid, "SIGTERM"); } catch { /* already gone */ }
+    wasRunning = true;
+  }
+  await unlink(DASHBOARD_PID_FILE).catch(() => {});
+  return { pid, wasRunning };
+}
+
+/** Spawn the Vite dev server for the dashboard, detached or attached. */
+export async function startDashboardDev(options: { foreground: boolean }): Promise<Bun.Subprocess> {
+  const spawnEnv = { ...process.env, KONDUCTOR_REGISTRY: globalRegistry() };
+  const proc = Bun.spawn(withOpenFileLimit(["bun", "run", "dev"]), {
+    cwd: webDir(),
+    env: spawnEnv,
+    stdin: "ignore",
+    stdout: options.foreground ? "inherit" : Bun.file(DASHBOARD_LOG_FILE),
+    stderr: options.foreground ? "inherit" : Bun.file(DASHBOARD_LOG_FILE),
+    detached: !options.foreground,
+  });
+  await writeFile(DASHBOARD_PID_FILE, String(proc.pid), "utf-8");
+  if (!options.foreground) proc.unref();
+  return proc;
+}
+
+/** Deprecated alias: `konductor dashboard [--background|-b] [--stop]`. */
 export async function runDashboard(args: string[]): Promise<void> {
+  const { runStart, deprecated } = await import("./start.js");
+  if (args.includes("--stop")) {
+    deprecated("konductor dashboard --stop", "konductor stop");
+    const { pid, wasRunning } = await stopDashboard();
+    console.log(wasRunning
+      ? `${fmt.green("✓")} Dashboard stopped (pid ${pid})\n`
+      : `${fmt.yellow("!")} No dashboard process found.`);
+    return;
+  }
   const background = args.includes("--background") || args.includes("-b");
-  const stop = args.includes("--stop");
-
-  if (stop) {
-    const pid = await readPid();
-    if (!pid || !isRunning(pid)) {
-      console.log(`${fmt.yellow("!")} No dashboard process found.`);
-      try { await unlink(PID_FILE); } catch { /* already gone */ }
-      return;
-    }
-    process.kill(pid, "SIGTERM");
-    await unlink(PID_FILE).catch(() => {});
-    console.log(`${fmt.green("✓")} Dashboard stopped (pid ${pid})\n`);
-    return;
-  }
-
-  console.log(header("konductor dashboard"));
-
-  try {
-    await ensureHostRunning(process.cwd());
-  } catch (error) {
-    console.error(`${fmt.red("✗")} Could not start Konductor host.`);
-    console.error(`  ${fmt.dim(error instanceof Error ? error.message : String(error))}`);
-    process.exit(1);
-  }
-
-  if (!existsSync(WEB_DIR)) {
-    console.error(
-      `${fmt.red("✗")} Dashboard app not found at ${WEB_DIR}.\n` +
-        `  Run ${fmt.bold("bun install")} from the repo root first.`
-    );
-    process.exit(1);
-  }
-
-  // Warn if already running in background
-  const existingPid = await readPid();
-  if (existingPid && isRunning(existingPid)) {
-    console.log(`${fmt.yellow("!")} Dashboard already running (pid ${existingPid}) at http://localhost:5173`);
-    console.log(`  Run ${fmt.bold("konductor dashboard --stop")} to stop it.\n`);
-    return;
-  }
-
-  const registryPath = globalRegistry();
-  console.log(`${fmt.dim("registry:")}  ${registryPath}`);
-
-  const spawnEnv = { ...process.env, KONDUCTOR_REGISTRY: registryPath };
-
-  if (background) {
-    // Detach the Vite process so it outlives this CLI invocation
-    const proc = Bun.spawn(withOpenFileLimit(["bun", "run", "dev"]), {
-      cwd: WEB_DIR,
-      env: spawnEnv,
-      stdout: Bun.file(join(process.env["HOME"] ?? "~", ".konductor", "dashboard.log")),
-      stderr: Bun.file(join(process.env["HOME"] ?? "~", ".konductor", "dashboard.log")),
-      detached: true,
-    });
-    await writeFile(PID_FILE, String(proc.pid), "utf-8");
-    proc.unref();
-
-    // Give Vite a moment to bind before opening the browser
-    await Bun.sleep(1500);
-    const url = "http://localhost:5173";
-    console.log(`${fmt.green("✓")} Dashboard started in background (pid ${proc.pid})`);
-    console.log(`  ${fmt.cyan(url)}`);
-    console.log(`  logs: ~/.konductor/dashboard.log`);
-    console.log(`  stop: ${fmt.bold("konductor dashboard --stop")}\n`);
-    Bun.spawn(["open", url], { stdout: "ignore", stderr: "ignore" });
-  } else {
-    console.log(`${fmt.dim("starting Vite dev server...")}\n`);
-    const proc = Bun.spawn(withOpenFileLimit(["bun", "run", "dev"]), {
-      cwd: WEB_DIR,
-      env: spawnEnv,
-      stdout: "inherit",
-      stderr: "inherit",
-    });
-
-    setTimeout(() => {
-      const url = "http://localhost:5173";
-      console.log(`\n${fmt.green("✓")} Opening ${fmt.cyan(url)}\n`);
-      const opener =
-        process.platform === "darwin" ? "open" : process.platform === "win32" ? "start" : "xdg-open";
-      Bun.spawn([opener, url], { stdout: "ignore", stderr: "ignore" });
-    }, 2000);
-
-    await proc.exited;
-  }
+  deprecated("konductor dashboard", background ? "konductor start --dev" : "konductor start --dev --foreground");
+  await runStart(["--dev", ...(background ? [] : ["--foreground"])]);
 }

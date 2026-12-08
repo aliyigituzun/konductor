@@ -33,6 +33,8 @@ describe("resolveMcpRunContext", () => {
       profile_id: null,
       feature_item_ids: [],
       feature_item_id: null,
+      todo_ids: [],
+      todo_id: null,
       source: "cli",
     });
   });
@@ -43,12 +45,16 @@ describe("resolveMcpRunContext", () => {
       KONDUCTOR_PROFILE_ID: "claude-default",
       KONDUCTOR_FEATURE_ITEM_ID: "dashboard-updates-feed",
       KONDUCTOR_FEATURE_ITEM_IDS: "dashboard-updates-feed,activity-feed",
+      KONDUCTOR_TODO_ID: "wire-feed",
+      KONDUCTOR_TODO_IDS: "wire-feed,paginate-feed",
       KONDUCTOR_RUN_SOURCE: "dashboard",
     })).toEqual({
       run_id: "run-123",
       profile_id: "claude-default",
       feature_item_ids: ["dashboard-updates-feed", "activity-feed"],
       feature_item_id: "dashboard-updates-feed",
+      todo_ids: ["wire-feed", "paginate-feed"],
+      todo_id: "wire-feed",
       source: "dashboard",
     });
   });
@@ -70,6 +76,8 @@ describe("bindMcpRunContext", () => {
     profile_id: "spoofed-profile",
     feature_item_ids: ["feature-123", "feature-456"],
     feature_item_id: "feature-123",
+    todo_ids: ["todo-1"],
+    todo_id: "todo-1",
     source: "dashboard" as const,
   };
 
@@ -79,6 +87,8 @@ describe("bindMcpRunContext", () => {
       profile_id: null,
       feature_item_ids: [],
       feature_item_id: null,
+      todo_ids: [],
+      todo_id: null,
       source: "cli",
     });
   });

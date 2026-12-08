@@ -4,6 +4,7 @@ import { dirname } from "node:path";
 import { UpdateEntrySchema } from "@konductor/schema";
 import { inferUpdateTags } from "./update-tags.js";
 import { backfillUpdates } from "./update-backfill.js";
+import { backfillRunSessions } from "./session-backfill.js";
 
 /** Connections are scoped to an operation, so repo deletion and test cleanup never
  * leave cached connections pointing at unlinked databases. Callbacks must be sync. */
@@ -15,7 +16,7 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA foreign_keys = ON");
     const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-    if (version > 10) throw new Error(`Unsupported Konductor database version ${version}: ${path}`);
+    if (version > 11) throw new Error(`Unsupported Konductor database version ${version}: ${path}`);
     if (version < 1) db.transaction(() => {
       db.exec(`
         CREATE TABLE IF NOT EXISTS imports (source TEXT PRIMARY KEY);
@@ -209,6 +210,72 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
         for (const featureItemId of new Set(ids)) insert.run(row.id, featureItemId);
       }
       db.exec("PRAGMA user_version = 10");
+    }).immediate();
+    // v2 sessions, event log, environments and project memory. The ladder runs on
+    // both the host and every project database, so all tables exist in both; only
+    // the host database holds sessions/events/environments rows and only project
+    // databases hold memory rows. Every existing run becomes one session.
+    if (version < 11) db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS sessions (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body))
+        );
+        CREATE INDEX IF NOT EXISTS sessions_project_updated ON sessions(project_id, updated_at DESC);
+        CREATE TABLE IF NOT EXISTS session_events (
+          session_id TEXT NOT NULL,
+          seq INTEGER NOT NULL,
+          run_id TEXT,
+          at INTEGER NOT NULL,
+          type TEXT NOT NULL,
+          payload TEXT NOT NULL CHECK(json_valid(payload)),
+          PRIMARY KEY(session_id, seq)
+        ) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS session_events_type ON session_events(session_id, type);
+        CREATE INDEX IF NOT EXISTS runs_session ON runs(json_extract(body, '$.session_id'));
+        CREATE TABLE IF NOT EXISTS environments (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body))
+        );
+        CREATE INDEX IF NOT EXISTS environments_project ON environments(project_id);
+        CREATE TABLE IF NOT EXISTS memory_entries (
+          sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+          id TEXT NOT NULL UNIQUE,
+          project_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          updated_at INTEGER NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body))
+        );
+        CREATE INDEX IF NOT EXISTS memory_entries_project_status
+          ON memory_entries(project_id, status, updated_at DESC);
+        CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(title, body, tags);
+        CREATE TRIGGER IF NOT EXISTS memory_fts_insert AFTER INSERT ON memory_entries BEGIN
+          INSERT INTO memory_fts(rowid, title, body, tags) VALUES (
+            new.sequence, json_extract(new.body, '$.title'), json_extract(new.body, '$.body'),
+            (SELECT group_concat(value, ' ') FROM json_each(new.body, '$.tags')));
+        END;
+        CREATE TRIGGER IF NOT EXISTS memory_fts_update AFTER UPDATE ON memory_entries BEGIN
+          DELETE FROM memory_fts WHERE rowid = old.sequence;
+          INSERT INTO memory_fts(rowid, title, body, tags) VALUES (
+            new.sequence, json_extract(new.body, '$.title'), json_extract(new.body, '$.body'),
+            (SELECT group_concat(value, ' ') FROM json_each(new.body, '$.tags')));
+        END;
+        CREATE TRIGGER IF NOT EXISTS memory_fts_delete AFTER DELETE ON memory_entries BEGIN
+          DELETE FROM memory_fts WHERE rowid = old.sequence;
+        END;
+        CREATE TABLE IF NOT EXISTS memory_digests (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body)),
+          UNIQUE(project_id, version)
+        );
+      `);
+      backfillRunSessions(db);
+      db.exec("PRAGMA user_version = 11");
     }).immediate();
     return work(db);
   } finally {

@@ -3,6 +3,7 @@ import { registerFeatureRoutes } from "./routes/features.js";
 import { registerDecisionRoutes } from "./routes/decisions.js";
 import { registerProjectRoutes } from "./routes/projects.js";
 import { registerRunRoutes } from "./routes/runs.js";
+import { registerSessionRoutes } from "./routes/sessions.js";
 import { registerAssetRoutes } from "./routes/assets.js";
 import { registerFileRoutes } from "./routes/files.js";
 import { registerConfigurationRoutes } from "./routes/configuration.js";
@@ -10,12 +11,15 @@ import { registerReviewRoutes } from "./routes/reviews.js";
 import { registerTodoRoutes } from "./routes/todos.js";
 import { registerAuthRoutes } from "./routes/auth.js";
 import { registerRootRoutes } from "./routes/root.js";
+import { registerInstanceRoutes } from "./routes/instance.js";
 import { authorizeRequest } from "./auth/guard.js";
 
 export * from "./router.js";
 export * from "./host-client.js";
+export * from "./sessions-shared.js";
 export { SESSION_COOKIE, readCookie } from "./auth/cookies.js";
 export { isPublicRoute, requiredPermission } from "./auth/policy.js";
+export { PEER_ADDRESS_HEADER, instanceInfo, isLoopbackRequest } from "./routes/instance.js";
 
 /**
  * The dashboard's backend, as one route table, mounted by both the Vite dev server
@@ -28,7 +32,9 @@ export function createApiRouter(): Router {
   const router = new Router().protect(authorizeRequest);
   registerAuthRoutes(router);
   registerRootRoutes(router);
+  registerInstanceRoutes(router);
   registerRunRoutes(router);
+  registerSessionRoutes(router);
   registerFeatureRoutes(router);
   registerTodoRoutes(router);
   registerDecisionRoutes(router);

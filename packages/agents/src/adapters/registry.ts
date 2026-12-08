@@ -122,8 +122,11 @@ export type AdapterCatalogEntry = {
   launch: string;
   providers: AgentAdapterManifest["providers"];
   model_format: AgentAdapterManifest["model_format"];
+  subagents: AgentAdapterManifest["subagents"];
   mcp: AgentAdapterManifest["mcp"]["kind"];
   telemetry: AgentAdapterManifest["telemetry"]["kind"];
+  /** Structured transports the manifest declares, in preference order. */
+  transports: AgentAdapterManifest["transports"];
   setup: Awaited<ReturnType<typeof adapterSetupStatus>>;
   installed: boolean;
   path: string | null;
@@ -182,8 +185,10 @@ export async function adapterCatalog(repoPath?: string): Promise<AdapterCatalog>
         launch: [manifest.binary, ...manifest.launch.args].join(" "),
         providers: manifest.providers,
         model_format: manifest.model_format,
+        subagents: manifest.subagents,
         mcp: manifest.mcp.kind,
         telemetry: manifest.telemetry.kind,
+        transports: manifest.transports,
         setup,
         ...detection,
         installed: effectiveBinary !== null,

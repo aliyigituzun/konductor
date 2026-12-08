@@ -97,6 +97,7 @@ describe("buildNextProfile", () => {
       default_mcp: true,
       default_working_dir: "project_root",
       default_env: {},
+      orchestration: { max_subagents: 4 },
     });
     expect("model" in built).toBe(false);
     expect("provider" in built).toBe(false);
@@ -106,6 +107,13 @@ describe("buildNextProfile", () => {
   test("keeps explicit overrides", () => {
     const draft = { ...defaultProfileDraft("codex"), title: "Fast", provider: "openai", provider_connection_id: "openai-work", model: "gpt-5", binary: "/opt/codex", worktree: true };
     expect(buildNextProfile(draft, [])).toMatchObject({ provider: "openai", provider_connection_id: "openai-work", model: "gpt-5", binary: "/opt/codex", worktree: true });
+  });
+
+  test("records orchestration defaults and rejects an out-of-range count", () => {
+    const draft = { ...defaultProfileDraft("claude_code"), title: "Lead", max_subagents: "6", subagent_model: " claude-sonnet-5 " };
+    expect(buildNextProfile(draft, []).orchestration).toEqual({ max_subagents: 6, subagent_model: "claude-sonnet-5" });
+    expect(() => buildNextProfile({ ...draft, max_subagents: "0" }, [])).toThrow("Max subagents");
+    expect(() => buildNextProfile({ ...draft, max_subagents: "2.5" }, [])).toThrow("Max subagents");
   });
 });
 

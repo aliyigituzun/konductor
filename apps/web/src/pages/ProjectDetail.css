@@ -11,7 +11,7 @@
 .st__anchor { scroll-margin-top: 24px; }
 
 .stnav { display: grid; gap: 2px; position: sticky; top: 0; }
-.stnav__title { font-size: 12px; font-weight: 600; color: var(--text-tertiary); padding: 0 12px 8px; letter-spacing: 0.02em; }
+.stnav__title { font-size: 12px; font-weight: 600; color: var(--text-tertiary); padding: 0 12px 8px; }
 .stnav__item {
   height: 36px;
   display: flex;

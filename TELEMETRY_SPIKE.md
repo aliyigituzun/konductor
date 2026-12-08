@@ -1,5 +1,12 @@
 # Konductor Telemetry Validation
 
+> Applies to tmux runs only. Structured transports report usage, tool, and file
+> activity as session events with exact per-run attribution (IMPLEMENTATION.md,
+> "Agent Runs"); the host gives those harnesses no OTLP variables, `konductor mcp
+> serve` starts no receiver for them (`KONDUCTOR_TRANSPORT`), and the receiver
+> attributes data to a run only when it is a tmux run. Token panels should prefer
+> a session's or run's `usage` over OTLP snapshots.
+
 ## Purpose
 
 Verify which telemetry signals are available for each supported agent adapter and

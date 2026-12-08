@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import type { Decision, KonductorConfig, StatusSnapshot } from "../../lib/types.js";
 import { DecisionDialog } from "./DecisionDialog.js";
 import "./Decisions.css";
+import { CheckCircleFillIcon, QuestionIcon } from "../icons.js";
 
 interface FeatureDecisionsProps {
   projectId: string;
@@ -31,11 +32,11 @@ export function FeatureDecisions({ projectId, featureItemId, decisions, snap, co
           return (
             <button key={decision.id} type="button" className="dc__feature-decision" onClick={() => setOpenId(decision.id)}>
               <span className="k-glyph" style={{ color: decision.status === "resolved" ? "var(--success)" : "var(--warning)" }}>
-                {decision.status === "resolved" ? "✓" : "?"}
+                {decision.status === "resolved" ? <CheckCircleFillIcon /> : <QuestionIcon />}
               </span>
               <span className="dc__feature-decision-title">{decision.title}</span>
               <span className="dc__feature-decision-outcome k-truncate">
-                {decision.status === "resolved" ? `→ ${decision.outcome?.answer?.split("\n")[0] ?? chosen?.title ?? decision.outcome?.option_id}` : "awaiting decision"}
+                {decision.status === "resolved" ? decision.outcome?.answer?.split("\n")[0] ?? chosen?.title ?? decision.outcome?.option_id : "Undecided"}
               </span>
             </button>
           );

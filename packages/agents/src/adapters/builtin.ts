@@ -29,6 +29,12 @@ const MANIFESTS: unknown[] = [
     detect: ["--version"],
     launch: { args: ["--model", "{{model}}"] },
     resume: { args: ["--resume", "{{session_id}}"] },
+    // Structured transport: the Claude Agent SDK drives the CLI (verified against
+    // @anthropic-ai/claude-agent-sdk 0.3.x). Takeover reopens the same session
+    // interactively with the verified `--resume` flag.
+    transports: [
+      { kind: "claude_agent_sdk", argv: [], takeover_args: ["--resume", "{{session_id}}"], options: {} },
+    ],
     providers: [
       {
         id: "anthropic",
@@ -42,6 +48,9 @@ const MANIFESTS: unknown[] = [
       },
     ],
     model_format: "id",
+    // Claude Code reads its subagent model from this variable; the other built-ins
+    // have no verified hook, so their orchestration limits travel in the brief only.
+    subagents: { model_env: "CLAUDE_CODE_SUBAGENT_MODEL" },
     mcp: { kind: "mcp_json" },
     telemetry: { kind: "otel_env" },
     submit_key: "\r",
@@ -77,6 +86,12 @@ const MANIFESTS: unknown[] = [
     detect: ["--version"],
     launch: { args: ["--model", "{{model}}"] },
     resume: { args: ["resume", "{{session_id}}"] },
+    // `codex app-server` (JSON-RPC over stdio) verified against the openai/codex
+    // app-server protocol schema; `codex resume <id>` is from published docs and
+    // not run against the binary.
+    transports: [
+      { kind: "codex_app_server", argv: ["app-server"], takeover_args: ["resume", "{{session_id}}"], options: {} },
+    ],
     providers: [
       {
         id: "openai",
@@ -111,6 +126,17 @@ const MANIFESTS: unknown[] = [
     detect: ["--version"],
     launch: { args: ["--model", "{{model}}"] },
     resume: null,
+    // ACP mode is `--acp` per the Gemini CLI docs (older releases used
+    // `--experimental-acp`). Unverified against the binary, as is `--resume <id>`
+    // for takeover.
+    transports: [
+      {
+        kind: "acp",
+        argv: ["--acp", "--model", "{{model}}"],
+        takeover_args: ["--resume", "{{session_id}}"],
+        options: {},
+      },
+    ],
     providers: [
       {
         id: "google",
@@ -234,6 +260,12 @@ const MANIFESTS: unknown[] = [
     detect: ["--version"],
     launch: { args: ["--model", "{{model}}"] },
     resume: { args: ["--session", "{{session_id}}"] },
+    // `opencode acp` and `--session <id>` verified against `opencode --help`
+    // (local install). The ACP subcommand takes no model flag; the agent uses its
+    // configured default model.
+    transports: [
+      { kind: "acp", argv: ["acp"], takeover_args: ["--session", "{{session_id}}"], options: {} },
+    ],
     providers: [
       {
         id: "anthropic",

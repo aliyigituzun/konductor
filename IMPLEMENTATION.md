@@ -46,6 +46,17 @@ Implemented now:
   manager, customer endpoint) that Configuration › Features can change afterward;
   disabling one hides its dashboard tab everywhere instead of leaving an unused tab
   visible.
+- Per-project feature toggles: `konductor.config.json`'s `features` block
+  (`wiki_enabled`, `assets_enabled`, `reviews_enabled`) narrows the host-wide flags
+  above to a single project, editable from that project's Configuration › Features
+  tab. A project's tab only shows when both the host flag and the project's own
+  toggle allow it, so different projects and Project Spaces can carry different
+  feature sets even though onboarding asks for these once, host-wide.
+- Learning project: `konductor setup` scaffolds a small sample project (once, at
+  `~/konductor-learning-project`) with seeded status phases/features/to-dos, a
+  sample asset bucket, and wiki/assets/reviews all turned on, so a fresh install has
+  something to look at immediately. The wiki content itself is a placeholder file
+  until Konductor's dedicated wiki content type ships.
 
 Not implemented:
 
@@ -96,11 +107,23 @@ under `harnesses/<adapter-id>/runtime` without replacing system installations.
 
 ### Runtime pieces
 
-- `konductor host` runs the process supervisor and HTTP API.
-- `konductor agent` asks that host to create and supervise a tmux-backed harness.
-- `konductor mcp serve` exposes project/run context, status/update mutation tools,
-  and decision tools (list, create, resolve); it exposes asset tools only for enabled
-  project and agent-profile combinations.
+- `konductor start` runs the host (process supervisor and HTTP API), then the
+  dashboard (served by the host from a current `apps/web/dist`, otherwise the Vite
+  dev server), then opens it; `--headless` runs only the host and disables its idle
+  shutdown; `konductor stop` stops both; `start --status` reports them. `host` and
+  `dashboard` remain as deprecated aliases.
+- `konductor agent` and `konductor session` ask that host to create and supervise
+  sessions: a harness driven through a structured transport (or tmux) inside an
+  environment.
+- MCP tools live in `packages/mcp`: one registry (`src/tools/*`, one module per tool
+  family) written against a `Backend` interface (`src/types.ts`). `LocalBackend`
+  reads and writes the checkout and host SQLite; `RemoteBackend` sends the same calls
+  to a host's `/agent/v1/*` API. The tools cover project/run context, status/update
+  writes, to-dos, decisions, assets (gated by the project's asset policy), and project
+  memory. `konductor mcp serve` connects the registry to stdio, locally or (with
+  `--host <url>` / `--remote <name>`) against a remote host; the host serves it over
+  Streamable HTTP at `/mcp`. `konductor mcp config` prints per-adapter blocks for
+  that endpoint.
 - The dashboard reads project data and calls the host for live operations.
 - `konductor preview` and `konductor ports` manage preview instances and the ports
   they may use.
@@ -125,6 +148,37 @@ environment or a protected token file. Only an internal token matching the injec
 profile may carry run/profile attribution; external credentials cannot claim injected
 run, feature, or agent-profile identity.
 
+The host exposes the same tools to agents on other machines through two
+token-authenticated surfaces that never use dashboard cookies: the agent API under
+`/agent/v1/*` (`GET /session` and `/projects/:id/session` for identity and project
+resolution; per project `config`, `context`, `status` GET/PUT, `updates`, `todos`,
+`decisions` and `…/resolve`, `assets…`, `memory…`; route table in
+`packages/mcp/src/agent-api.ts`, each route bound to a tool's capability) and
+Streamable HTTP MCP at `/mcp`. Every request re-authenticates the bearer for the
+project and capability, applies the asset policy, takes from an in-memory per-token
+bucket (default 60 writes and 600 reads a minute, `KONDUCTOR_AGENT_RATE_LIMIT`), and
+is audited as `mcp.<tool>`. Bodies are capped at 1 MB, or the 25 MB asset limit in
+base64 for uploads. Run context comes from the token alone: an internal token keeps
+its agent profile, an external one gets none, and request headers are ignored. A
+token granted on one project needs no project id. `/mcp` keeps one session per token
+(a new initialize closes the previous one), rejects a request whose bearer does not
+match the session's, closes the session once its token is revoked or expires, and
+drops sessions idle for an hour; sessions are in memory only.
+
+The host's native CLI routes (`/agents`, `/runs/…`, `/projects/:id/runs|agents|…`,
+`/previews…`, `/adapters`, `/health`) stay open on a local loopback host. They are
+guarded when the host binds a non-loopback address, or the instance is in server mode
+with authentication enabled (`nativeGuardRequired`, `packages/host/src/
+guard-policy.ts`). A guarded route accepts the host-local key (a mode-600 secret at
+`secrets/host/host-local.key` that the host creates and same-machine processes send:
+the CLI, the dashboard API's proxy), a dashboard session with `runs:read` for reads,
+or a bearer token whose grant covers the addressed project, run, agent, or preview
+with `runs.read`, `runs.launch`, `runs.message`, or `runs.stop`. Unauthenticated
+`/health` returns only `{ ok: true }`. `konductor start --bind` refuses a non-loopback
+address until authentication is enabled in some scope, and warns when TLS
+termination is not recorded. The host stamps `x-konductor-peer-address` from the
+socket (dropping any client copy); so does the Vite dev middleware.
+
 ### Dashboard sessions and authorization
 
 Local users (`AuthUser` in `packages/schema`) belong to a Project Space and sign in
@@ -146,6 +200,28 @@ origin. Roles expand to dashboard permissions (`AUTH_ROLE_PERMISSIONS`); today b
 `admin` and `member` expand to the full set, so the enforcement path is exercised
 while no capability is withheld yet.
 
+Beyond the email/password credential, a user record carries a **profile**: the
+short `display_name` shown across the dashboard, plus optional `full_name`, a
+space-unique lowercase `username`, pronouns, title, location, IANA time zone, and
+bio (`AuthUserProfileSchema`). Signed-in users edit their own through
+`PATCH /api/auth/me/profile`; administrators edit members of their space through
+`PATCH /api/config/project_space/:id/auth/users/:userId/profile`.
+
+**Profile pictures** are uploaded as a raw body to `PUT /api/auth/me/avatar` (PNG,
+JPEG, WebP, or GIF, at most 2 MB, type detected from the bytes; SVG is refused) and
+served from `GET /api/auth/users/:userId/avatar` to users of the same space. Bytes
+go through the `MediaStorage` adapter in `packages/store/src/media-storage.ts`;
+only the local adapter is implemented. `KONDUCTOR_MEDIA_STORAGE=s3` selects a stub
+that fails every call until an S3 adapter is written.
+
+Each user can link their **own GitHub account** (`POST`/`DELETE /api/auth/me/github`)
+with a personal access token. Konductor verifies it against GitHub, keeps the token
+in host secrets, and stores only the public account on the user. This is separate
+from the scope-level GitHub integration, and nothing uses either token yet. The
+dashboard shows the uploaded picture first, then the GitHub avatar, then initials.
+The profile surfaces need a session, so they are only available once authentication
+is enabled.
+
 Administrators create users from the Project Space configuration. A `member`
 carries **permission sets**: each set names a selection from the fine-grained
 `UserPermissionSchema` catalog (`packages/schema/src/permissions.ts`; assets, remote
@@ -157,9 +233,9 @@ not yet enforced: route guards still use the coarse `AuthPermissionSchema` above
 and binding the catalog to those guards is the next step. The host's terminal WebSocket honours the same
 session, in development through the Vite proxy and in production directly.
 
-This is not a claim that Konductor is ready to bind a host to a public interface. The
-host remains loopback-only, its native (non-`/api`) routes serve the CLI without a
-session, and remote transport and invitation flows must still be added.
+A host can now be bound to a network address behind sign-in, with its native routes
+token-guarded (see "Access identities and permissions"); invitation flows and the
+enforcement of member permission sets are still to come.
 
 ### Root route
 
@@ -179,24 +255,163 @@ ones, and creating one also creates its first admin (`AuthUser`, scope `project_
 in the same call. This does not yet namespace project registration itself — see
 "Project Profiles" and "Next Work" below.
 
+### Instances: server setup and remotes
+
+An instance is one host process and its `KONDUCTOR_HOME`. `InstanceSettingsSchema`
+(`packages/schema/src/instance.ts`) is stored on the `host`/`local` configuration
+scope as `instance` (mode `local`|`server`, `public_url`, bind host/port, `tls`,
+`default_environment`, `configured_at`); environment provider settings sit beside it
+as `environments` (`EnvironmentProviderSettingsSchema`), holding only secret refs.
+`packages/store/src/instance.ts` owns them: `readInstanceSettings`,
+`writeInstanceSettings`, `isInstanceConfigured`, `applyServerSetup`, host secrets
+(`writeSecret`/`readSecret` → mode-600 files under `secrets/host/`, refs like
+`host/e2b-api-key`), and the client remotes file (`<KONDUCTOR_HOME>/remotes.json`,
+tokens in `secrets/remotes/<name>`) with `addRemote`, `removeRemote`, `useRemote`,
+`listRemotes`, and `resolveRemote(name?)` (argument, else `KONDUCTOR_REMOTE`, else
+`current`).
+
+Server setup runs the same steps from `konductor setup --server` and
+`POST /api/instance/setup`: root key; public URL and bind; optional sign-in with the
+first admin (skipping keeps the bind on loopback); default environment and sandbox
+credentials; service unit and proxy snippets (CLI only); next steps. Each step is
+idempotent. The endpoint is public in the policy table but checks its own guard: a
+root session or a signed-in admin at any time; otherwise only a direct loopback
+request (loopback Host, no forwarding headers, and a loopback
+`x-konductor-peer-address` when the serving adapter supplies one) while the instance
+is unconfigured, or while authentication is still off. When it creates the admin it
+also signs the browser in. `GET /api/instance` (public) returns `InstanceInfoSchema`.
+
+Members connect with `konductor connect <url>`: it validates `/api/instance`, signs
+in, and calls `POST /api/auth/cli-token`, which mints a personal external token for
+the signed-in user granted on every registered project (`administrator` for admins,
+`operator` for members) and returns it once. The dashboard wizard offers the
+"On a server for my team" path only while `/api/instance` reports unconfigured;
+members of a configured server skip onboarding.
+
 ## Agent Runs
 
-An agent profile selects an adapter, provider, model, environment, and default
-working directory. The adapter manifest supplies the executable, launch/resume
-arguments, MCP format, telemetry support, and screen-status patterns. Provider and
-model validation happens at launch.
+Agent work is organised as **sessions**. A session (`SessionSchema`) is the durable
+unit: project, profile, adapter, transport, environment, title, owner and
+visibility, the harness's own session id, and an append-only event log in host
+SQLite. A **run** (`RunSummarySchema`) is one attachment of a transport to a session:
+`launch`, `resume`, `fork`, `takeover`, or `handback` (`run_kind`). Legacy v1 runs
+were migrated to one session each (`ses_run_<runId>`).
 
-For each run, the host:
+### Launch
 
-1. resolves the profile, optional feature, prompt packs, overrides, and worktree;
-2. creates a run summary and a tmux window/pane;
-3. injects run metadata into the harness environment;
-4. samples the pane to classify working, idle, blocked, or dead state;
-5. persists terminal logs and final run status.
+The session supervisor (`packages/host/src/sessions/`) owns every launch, from the
+dashboard (`POST /api/projects/:id/sessions`, or the v1 `/api/project/:id/runs`), the
+CLI (`konductor agent start`), and consolidation. For each launch it:
 
-The dashboard and CLI can inspect, message, stop, or attach to live agents. Run
-records are retained separately from live tmux state, so a host restart can re-adopt
-surviving windows and finalize missing ones.
+1. resolves the profile, adapter, provider/model, selected to-dos and features,
+   prompt packs, decision hand-off, and orchestration exactly as v1 did
+   (`launch-plan.ts`; same validation codes). To-dos lead the brief; features are
+   context. Every brief also carries a "Project Memory" block (below);
+2. picks the environment kind: launch request, else profile `environment`, else the
+   instance's `default_environment` once the instance is configured, else
+   `worktree` when the request or profile asks for one, else `local`. Remote kinds
+   (`e2b`, `daytona`, `modal`, `managed`) are refused with `PUBLIC_URL_REQUIRED`
+   when the instance has no `public_url`;
+3. provisions the environment through `@konductor/environments` and persists its
+   record (`environments.ts`);
+4. selects the transport: launch request or profile pin, else the manifest's
+   structured transports in order, else `tmux`. `managed` environments always use
+   `managed_agents`;
+5. creates the session and run, injects `KONDUCTOR_*` attribution (run, session,
+   profile, slug, features, to-dos, decision, source, launch mode, internal token)
+   and gives the harness Konductor's MCP server: stdio `konductor mcp serve` for
+   `local`/`worktree`, the same inside `docker` pointed at the host, and
+   `<public_url>/mcp` with the internal token for remote kinds;
+6. starts the transport and pumps its events into the log in small batches
+   (consecutive text deltas of one message coalesced), folding them into session
+   status and the run's `agent_status` (`StatusTracker`). `run.ended` finalizes the
+   run (status, exit code, `ended_at`, milestones, the "succeeded but never wrote
+   status" warning) and leaves the session `done`, `failed`, or `suspended`.
+
+tmux remains a transport: adapters without a structured transport, a profile
+pinned to `tmux`, and takeovers run in a pane. That path keeps v1's isolated harness
+config for MCP, the task-file brief with a one-line kickoff sent once the input box
+is up, screen-pattern status, and OTLP telemetry.
+
+An orchestrator launch carries a maximum subagent count and a subagent model, both
+defaulting from the profile's `orchestration` block. Subagents are the harness's own
+(same adapter and provider); the subagent model is validated against the manifest,
+the brief gains an "Orchestration" block, and the harness environment gets
+`KONDUCTOR_LAUNCH_MODE`, `KONDUCTOR_MAX_SUBAGENTS`, `KONDUCTOR_SUBAGENT_MODEL`, and
+the manifest's `subagents.model_env` when declared. The run stores `orchestration`.
+
+### Operating a session
+
+- **Message, interrupt, permissions, stop**: messages go to the live transport; a
+  message to a detached session resumes it with that message. Permission requests
+  are `permission.requested` events; the operator's answer is recorded on
+  `permission.resolved` with who answered. Open requests are cancelled when a run
+  ends.
+- **Resume**: a new run on the same session. Structured transports resume the
+  harness by its session id with the session's usage as `usage_baseline`, so usage
+  events stay per-run deltas; the environment is reattached or re-provisioned.
+- **Fork at seq N**: a new session with `forked_from`, reading the parent's events up
+  to N before its own, in its own environment of the same kind. A fork at the end
+  of the log uses the harness's native fork when the transport supports it;
+  otherwise the new harness is primed with a transcript built from events ≤ N.
+- **Takeover and hand-back**: takeover waits for a turn boundary (or interrupts),
+  stops the structured run, appends `transport.handoff`, and starts the harness's
+  interactive CLI on the same harness session in a tmux pane inside the
+  environment (`run_kind: takeover`). Hand-back stops the pane, appends the reverse
+  hand-off, and resumes the structured transport (`run_kind: handback`). Remote CLI
+  takeover uses the host's `/runs/:id/attach` WebSocket (keystrokes in, screen out).
+- **Archive** stops the session and destroys its environment (a dirty worktree is
+  kept and the refusal logged). Environments without a host checkout are suspended
+  after `idle_suspend_minutes` with nothing attached.
+- **Host restart**: tmux panes that survived are re-adopted and dead ones
+  finalized; a structured run's harness died with the host, so its session becomes
+  `suspended` with an error event and is resumed on demand. Environments that
+  survive restarts are reattached lazily on resume. On a clean shutdown tmux runs
+  stop and structured sessions detach as `suspended`.
+
+The v1 surfaces are mapped onto sessions: `/agents` and the slug routes (send, read,
+explain, respond, stop) address live runs of any transport; `read` on a structured
+session returns recent transcript lines and `respond` answers its oldest open
+permission request. `/runs/:id` and the run history are unchanged.
+
+### Live stream and APIs
+
+The host streams a session at `/sessions/:id/stream?after=<seq>` and, for the
+dashboard, at the same path under `/api`: catch-up pages of `{ events }`, then live
+batches, plus `{ session }` whenever the record changes. It honours the dashboard
+session cookie like the terminal stream. The dashboard API (`packages/api/src/routes/sessions.ts`)
+serves sessions, events, blobs, memory, and environments from the store and forwards
+anything that drives a harness to the host. Private sessions are visible to their
+owner and admins once authentication is enabled. Agents reach sessions through
+`/agent/v1/projects/:id/sessions` and the read-only MCP tools `session_list` and
+`session_events`; they see project-visible sessions and their own.
+
+## Project Memory
+
+Project memory is a per-project store of facts, conventions, decisions, gotchas,
+and preferences (`MemoryEntrySchema`) in the project's `state.sqlite`, searchable
+through FTS5. Settings live in `konductor.config.json` under `memory`
+(`MemorySettingsSchema`).
+
+- **Agents** use `memory_search`, `memory_get`, and `memory_write` (token
+  capabilities `memory.read` and `memory.write`; contributors have both);
+  `memory_forget` needs `memory.manage` (operators). Reads and writes during a run
+  are logged on the session as `memory.accessed` events.
+- **Every brief** carries a "Project Memory" block: pinned entries the digest does
+  not cover, then the latest digest, capped at `digest_max_chars`, and the workflow
+  tells the agent to search before rediscovering and to record durable findings.
+- **Operators** browse, add, edit, pin, and archive entries in the dashboard and
+  with `konductor memory`.
+- **Consolidation** (`packages/host/src/memory/consolidation.ts`) runs per project
+  when `consolidate_every_hours` has passed or `consolidate_after_writes` entries
+  were written since the last digest, and on demand. It archives expired entries
+  and merges exact duplicates, then either writes a deterministic digest (pinned
+  first, then by kind, confidence, and recency, capped) or, when
+  `consolidation_profile_id` is set, launches a Konductor-owned session ("Memory
+  consolidation", project-visible, local environment, `ask` permissions with every
+  non-memory tool denied automatically) under a short-lived identity that alone may
+  call `memory_write_digest`. Consolidation never deletes and never touches pinned
+  entries; digests are versioned.
 
 ## Preview Instances and Customer Reviews
 
@@ -235,8 +450,13 @@ inspection. A project has these tabs:
 - Features: feature categories, multi-phase feature filtering, feature-bound launches,
   and the decisions linked to each feature.
 - Agents: harness-first launch, profiles, prompt packs, skills, active fleet, and
-  completed work.
-- Assets: optional managed asset workspace.
+  completed work. A launch can take several to-dos and features; choosing a phase
+  pre-selects its open to-dos and unfinished features, which the operator then
+  adjusts. A Single agent / Orchestrator selector switches the launch mode; the
+  orchestrator tab adds max subagents and subagent model, seeded from the profile.
+- To-dos: the operational queue (imminent, per phase, unscheduled) with a second
+  view for asset requests, which are hidden from the main queue.
+- Assets: optional managed asset workspace, including asset requests.
 - Reviews: preview instances per branch, review links, and customer change requests.
 - Docs: a Markdown-first project wiki rooted in `docs/`, with visual editing and
   rendered preview. See [WIKI_DOCS_IMPLEMENTATION.md](./WIKI_DOCS_IMPLEMENTATION.md)
@@ -298,9 +518,20 @@ the existing library intact.
   enabled agents.
 - Managed copies stay under `.konductor/assets/files`; source paths and served files
   are constrained to project-managed roots. Uploads are capped at 25 MB.
+- An asset may exist without files. An **asset request** marks an asset (empty or
+  not) as still needed: it is a to-do with `kind: "asset_request"` and
+  `requested_asset_id`, optionally placed in feature phases, so it schedules and
+  launches like other work and appears in an agent's brief with the asset's routes.
+  The library never stores request state; an asset is requested while an open
+  request to-do names it, and at most one may be open per asset. An operator upload
+  to the asset resolves the request; agent uploads (which start pending) do not, and
+  the operator can resolve explicitly. Deleting the asset deletes its request
+  to-dos. Agents raise requests with the `request_asset` MCP tool and see open
+  requests in `get_asset_context`.
 
 Implemented operator APIs cover settings, folders (create, move, settings, metadata,
-recursive delete), items (create, move, metadata, delete), variations, and content.
+recursive delete), items (create with or without an upload, move, metadata, delete),
+requests (raise, resolve), variations, and content.
 Asset submissions, approval decisions, generated asset previews, external analytics,
 and public asset APIs are deliberately deferred; customer review of running branches
 lives in the Reviews tab, not in the asset library.
@@ -321,12 +552,19 @@ screens.
 
 ## Next Work
 
+Konductor v2's remaining items are in [KONDUCTOR_V2_IMPLEMENTATION.md](./KONDUCTOR_V2_IMPLEMENTATION.md);
+sessions, structured transports, environments, and project memory are built and
+described above.
+
 1. Stabilize and verify adapter invocation behavior, especially unverified adapters.
 2. Turn Project Profiles from a browser prototype into explicit persisted registry
    namespaces, with safe migration and CLI/API support.
 3. Build an asset submission and operator-approval workflow; harden customer review
    links (rate limiting, per-viewer identity) before exposing a host publicly.
 4. Improve terminal mirroring within the explicit operator-control model.
-5. Complete shared-host deployment: narrow member permissions, apply the token
-   authorizer to the host's native routes, then add user/invitation ownership, remote
-   transport, host-owned file APIs, and a deliberate multi-machine storage design.
+5. Complete shared-host deployment: narrow member permissions (enforce permission
+   sets; filter the native list routes `/agents` and `/previews` to a token's
+   projects), then add user/invitation ownership, host-owned file APIs, the dashboard
+   Remote tab's MCP endpoint display, and a deliberate multi-machine storage design.
+   The native-route token guard, the agent API, `/mcp`, and remote `mcp serve` are
+   built.

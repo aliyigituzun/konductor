@@ -2,9 +2,10 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { createAssetBucket, createDecision, createManagedAsset, createTodo, resolveDecision, writeStatus } from "@konductor/store";
+import { createAssetBucket, createAssetRequest, createDecision, createManagedAsset, createTodo, resolveDecision, writeStatus } from "@konductor/store";
 import type { AgentProfile } from "@konductor/schema";
-import { composePrompt, resolveDecisionContext, resolveFeatureContext, resolveTodoContext } from "./prompt.js";
+import { composePrompt, memoryBlock, resolveDecisionContext, resolveFeatureContext, resolveTodoContext } from "./prompt.js";
+import type { MemoryDigest, MemoryEntry } from "@konductor/schema";
 
 let repo: string;
 beforeEach(async () => {
@@ -59,7 +60,8 @@ test("a feature brief lists its related decisions with outcomes", async () => {
   await resolveDecision(repo, "session", { option_id: "tokens", rationale: "Mobile.", resolved_by: "dashboard", created_feature_item_ids: ["refresh"] });
   const context = await resolveFeatureContext(repo, "login");
   expect(context.feature_item_title).toBe("Login");
-  expect(context.feature_block).toContain("### Related decisions");
+  expect(context.feature_block).toContain("### Login");
+  expect(context.feature_block).toContain("Related decisions:");
   expect(context.feature_block).toContain("- [resolved] Session storage → Bearer tokens (Mobile.)");
   expect(context.feature_block).toContain("- [open] Rate limiting: Per user or per token?");
 });
@@ -80,27 +82,96 @@ test("a decision hand-off block names the chosen option, rejected options, and f
 
 test("the composed brief carries feature, decision, and run metadata", async () => {
   await resolveDecision(repo, "session", { option_id: "cookies", resolved_by: "dashboard" });
-  const { text, feature_item_title } = await composePrompt(repo, "Do it", [], ["login"], null, "session", "run-1", "demo", profile, "Claude Code", "dashboard", true);
+  const { text, feature_item_title } = await composePrompt(repo, "Do it", [], ["login"], [], "session", "run-1", "demo", profile, "Claude Code", "dashboard", true);
   expect(feature_item_title).toBe("Login");
-  const order = ["## Selected Feature Item", "## Decision Hand-off", "## Required Workflow", "## Operator Prompt", "Do it", "feature_item_ids: login", "decision_id: session"]
+  const order = ["## Feature Context", "### Login", "## Decision Hand-off", "## Required Workflow", "## Operator Prompt", "Do it", "feature_item_ids: login", "decision_id: session"]
     .map((marker) => text.indexOf(marker));
   expect(order.every((index) => index >= 0)).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
 });
 
+test("an orchestrator brief states its limits before the workflow; a single brief has none", async () => {
+  const { text } = await composePrompt(repo, "Split it", [], [], [], null, "run-o", "demo", profile, "Claude Code", "dashboard", true, { max_subagents: 3, subagent_model: "claude-sonnet-5" });
+  expect(text.indexOf("## Orchestration")).toBeLessThan(text.indexOf("## Required Workflow"));
+  expect(text).toContain("at most 3 running at once");
+  expect(text).toContain("`claude-sonnet-5`");
+  expect(text).toContain("Subagents must not write to Konductor");
+  expect(text).toContain("mode: orchestrator");
+  expect(text).toContain("max_subagents: 3");
+
+  const single = await composePrompt(repo, "Do it", [], [], [], null, "run-s", "demo", profile, "Claude Code", "dashboard", true);
+  expect(single.text).not.toContain("## Orchestration");
+  expect(single.text).toContain("mode: single");
+});
+
 test("a multi-feature brief includes each selected feature", async () => {
-  const { text } = await composePrompt(repo, "Do both", [], ["login", "refresh"], null, null, "run-2", "demo", profile, "Claude Code", "dashboard", true);
-  expect(text).toContain("Title: Login");
-  expect(text).toContain("Title: Token refresh");
+  const { text } = await composePrompt(repo, "Do both", [], ["login", "refresh"], [], null, "run-2", "demo", profile, "Claude Code", "dashboard", true);
+  expect(text).toContain("### Login");
+  expect(text).toContain("### Token refresh");
   expect(text).toContain("feature_item_ids: login, refresh");
+});
+
+test("to-dos lead the brief and features are framed as context", async () => {
+  await createTodo(repo, { id: "review", title: "Review", status: "todo", related_feature_item_ids: ["login"], related_asset_ids: [], creates_feature: false, imminent: false });
+  await createTodo(repo, { id: "refresh-flow", title: "Refresh flow", status: "needs_revision", related_feature_item_ids: ["refresh"], related_asset_ids: [], creates_feature: false, imminent: false });
+  const { text } = await composePrompt(repo, "Ship it", [], ["login", "refresh"], ["review", "refresh-flow"], null, "run-3", "demo", profile, "Claude Code", "dashboard", true);
+  const order = ["## Selected To-dos", "### Review", "### Refresh flow", "## Feature Context", "context for the selected to-dos, not a task list", "### Login", "## Required Workflow", "Work through the selected to-dos", "todo_ids: review, refresh-flow", "feature_item_ids: login, refresh"]
+    .map((marker) => text.indexOf(marker));
+  expect(order.every((index) => index >= 0)).toBe(true);
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
+  expect(text).toContain("update_todo with status done to close it");
 });
 
 test("a to-do brief includes its related feature and managed asset content routes", async () => {
   await createTodo(repo, { id: "review", title: "Review", status: "todo", related_feature_item_ids: ["login"], related_asset_ids: ["logo"], creates_feature: false, imminent: false });
   const bucket = await createAssetBucket(repo, { title: "Brand" });
   await createManagedAsset(repo, { bucket_id: bucket.id, name: "Logo", upload: { file_name: "logo.txt", content_base64: "eA==" } }, { kind: "user" });
-  const block = await resolveTodoContext(repo, "demo", "review");
+  const block = await resolveTodoContext(repo, "demo", ["review"]);
   expect(block).toContain("## Selected To-do");
+  expect(block).toContain("### Review");
   expect(block).toContain("Login (Core)");
   expect(block).toContain("Logo [logo]");
+  expect(await resolveTodoContext(repo, "demo", ["ghost"])).toContain("was not found");
+  expect(await resolveTodoContext(repo, "demo", [])).toBe("");
+});
+
+test("an asset-request to-do brief tells the agent to upload a variation and close the to-do", async () => {
+  const bucket = await createAssetBucket(repo, { title: "Brand" });
+  const asset = await createManagedAsset(repo, { bucket_id: bucket.id, name: "Favicon" }, { kind: "user" });
+  const request = await createAssetRequest(repo, { asset_id: asset.id, asset_name: asset.name, note: "32px, transparent" });
+  const block = await resolveTodoContext(repo, "demo", [request.id]);
+  expect(block).toContain("### Asset request: Favicon");
+  expect(block).toContain("Kind: asset request");
+  expect(block).toContain("add_asset_variation");
+  expect(block).toContain("Description: 32px, transparent");
+  expect(block).toContain(`Favicon [${asset.id}]`);
+  expect(block).toContain("No variations uploaded yet.");
+});
+
+function memoryEntry(id: string, overrides: Partial<MemoryEntry> = {}): MemoryEntry {
+  const now = new Date().toISOString();
+  return {
+    id, project_id: "demo", scope: "project", kind: "convention", title: `Title ${id}`, body: `Body ${id}`, tags: [],
+    confidence: 0.7, pinned: true, status: "active", supersedes: [], expires_at: null,
+    source: { session_id: null, run_id: null, author: "op" }, created_at: now, updated_at: now, ...overrides,
+  } as MemoryEntry;
+}
+
+test("the memory block puts pinned entries before the digest and stays under the cap", () => {
+  const digest = { id: "dig", project_id: "demo", version: 3, body: "### Facts\n- The API lives in packages/api.", entry_ids: ["covered"], session_id: null, created_at: new Date().toISOString() } as MemoryDigest;
+  const block = memoryBlock(digest, [memoryEntry("pin"), memoryEntry("covered")], 6000);
+  expect(block.startsWith("## Project Memory")).toBe(true);
+  expect(block).toContain("memory_search");
+  expect(block.indexOf("Title pin")).toBeLessThan(block.indexOf("### Digest (v3)"));
+  // An entry the digest already covers is not repeated.
+  expect(block).not.toContain("Title covered");
+  expect(memoryBlock(digest, [memoryEntry("pin", { body: "x".repeat(10_000) })], 500).length).toBeLessThanOrEqual(500);
+  expect(memoryBlock(null, [], 6000)).toBe("");
+});
+
+test("every brief tells the agent about project memory and carries the block", async () => {
+  const { text } = await composePrompt(repo, "Do it", [], [], [], null, "run-m", "demo", profile, "Claude Code", "dashboard", true, null, "## Project Memory\n- remember this");
+  expect(text).toContain("## Project Memory");
+  expect(text).toContain("memory_write");
+  expect(text.indexOf("## Project Memory")).toBeLessThan(text.indexOf("## Operator Prompt"));
 });

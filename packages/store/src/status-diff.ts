@@ -5,7 +5,7 @@ export type UpdateDraft = Omit<UpdateEntry, "id" | "at" | "agent">;
 
 const STATUS_LABEL: Record<FeatureItem["status"], string> = {
   todo: "to-do",
-  in_progress: "in progress",
+  needs_revision: "needs revision",
   done: "done",
   blocked: "blocked",
 };

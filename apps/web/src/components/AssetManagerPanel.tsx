@@ -10,6 +10,8 @@ import {
   formatApiError,
   moveAssetCategory,
   moveManagedAssetRequest,
+  requestManagedAsset,
+  resolveAssetRequest,
   saveAssetSettings,
   setAssetVariationUsage,
   updateAssetCategoryMetadata,
@@ -19,8 +21,12 @@ import {
   uploadManagedAsset,
   type AssetWorkspaceData,
 } from "../lib/registry.js";
-import type { AgentProfile, AssetBucket, AssetBucketColor, AssetMetadata, AssetVariation, ManagedAsset } from "../lib/types.js";
+import type { AgentProfile, AssetBucket, AssetBucketColor, AssetMetadata, AssetVariation, FeaturePhase, ManagedAsset, TodoItem } from "../lib/types.js";
+import { ContextPickerField } from "./agents/ContextPickerField.js";
 import "./AssetManager.css";
+import { ModalBackdrop } from "./ModalBackdrop.js";
+import { formatBytes } from "../styles/ui.js";
+import { ChevronRightIcon, FileDirectoryFillIcon, PauseIcon, PlayIcon, PlusIcon, XIcon } from "./icons.js";
 
 const UNCATEGORIZED_BUCKET_ID = "uncategorized";
 
@@ -70,30 +76,19 @@ const emptyMetadata = (): AssetMetadata => ({
 });
 
 function FormDialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <ModalBackdrop onClose={onClose}>
       <section className="k-dialog" style={{ width: "min(520px, 100%)" }} role="dialog" aria-modal="true" aria-label={title}>
         <div className="k-dialog__header">
           {title}
           <span className="k-spacer" />
-          <button type="button" className="k-dialog__close" aria-label="Close" onClick={onClose}>×</button>
+          <button type="button" className="k-dialog__close" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="k-dialog__body" style={{ display: "grid", gap: 10 }}>{children}</div>
       </section>
-    </div>
+    </ModalBackdrop>
   );
-}
-
-function formatBytes(value: number): string {
-  if (value < 1024) return `${value} B`;
-  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
-  return `${(value / 1024 / 1024).toFixed(1)} MB`;
 }
 
 function fileToBase64(file: File): Promise<string> {
@@ -146,7 +141,7 @@ function VideoPreview({ src, label, large, interactive }: { src: string; label: 
   return (
     <div className="am__media">
       <video ref={video} src={src} muted playsInline loop={large} controls={large && interactive} preload="metadata" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
-      {interactive && !large ? <button type="button" className="k-btn k-btn--sm am__media-btn" onClick={(event) => void toggle(event)} aria-label={`${playing ? "Pause" : "Play"} ${label}`}>{playing ? "❚❚" : "▶"}</button> : null}
+      {interactive && !large ? <button type="button" className="k-btn k-btn--sm am__media-btn" onClick={(event) => void toggle(event)} aria-label={`${playing ? "Pause" : "Play"} ${label}`}>{playing ? <PauseIcon /> : <PlayIcon />}</button> : null}
     </div>
   );
 }
@@ -164,7 +159,7 @@ function AudioPreview({ src, label, interactive }: { src: string; label: string;
     <div className="am__tile">
       <strong>AUDIO</strong>
       <audio ref={audio} src={src} preload="metadata" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
-      {interactive ? <button type="button" className="k-btn k-btn--sm" onClick={(event) => void toggle(event)} aria-label={`${playing ? "Pause" : "Play"} ${label}`}>{playing ? "❚❚" : "▶"}</button> : null}
+      {interactive ? <button type="button" className="k-btn k-btn--sm" onClick={(event) => void toggle(event)} aria-label={`${playing ? "Pause" : "Play"} ${label}`}>{playing ? <PauseIcon /> : <PlayIcon />}</button> : null}
     </div>
   );
 }
@@ -223,8 +218,8 @@ function DocumentPreview({ src, kind }: { src: string; kind: "text" | "markdown"
   return <div className="am__doc"><pre>{content || "(empty)"}</pre></div>;
 }
 
-function AssetPreview({ projectId, asset, variation, large = false, interactive = true }: { projectId: string; asset: ManagedAsset; variation: AssetVariation | undefined; large?: boolean; interactive?: boolean }) {
-  if (!variation) return <div className="am__tile"><span>EMPTY</span></div>;
+function AssetPreview({ projectId, asset, variation, large = false, interactive = true, requested = false }: { projectId: string; asset: ManagedAsset; variation: AssetVariation | undefined; large?: boolean; interactive?: boolean; requested?: boolean }) {
+  if (!variation) return <div className={`am__tile${requested ? " am__tile--requested" : ""}`}><span>{requested ? "REQUESTED" : "EMPTY"}</span></div>;
   const source = previewUrl(projectId, asset.id, variation.id);
   const label = `${asset.name}: ${variation.name}`;
   if (variation.media_type.startsWith("image/")) return <img src={source} alt={label} style={large ? { objectFit: "contain" } : undefined} />;
@@ -237,30 +232,36 @@ function AssetPreview({ projectId, asset, variation, large = false, interactive 
   return <div className="am__tile"><strong style={{ fontSize: large ? 28 : 16 }}>{extension}</strong></div>;
 }
 
-function AssetDetailDialog({ projectId, asset, busy, onClose, onSetUsed, onDeleteVariation, onDeleteAsset }: { projectId: string; asset: ManagedAsset; busy: boolean; onClose: () => void; onSetUsed: (variationId: string, used: boolean) => void; onDeleteVariation: (variation: AssetVariation) => void; onDeleteAsset: () => void }) {
+function AssetDetailDialog({ projectId, asset, request, phases, busy, onClose, onSetUsed, onDeleteVariation, onDeleteAsset, onRequest, onResolveRequest, onUpload }: { projectId: string; asset: ManagedAsset; request: TodoItem | null; phases: FeaturePhase[]; busy: boolean; onClose: () => void; onSetUsed: (variationId: string, used: boolean) => void; onDeleteVariation: (variation: AssetVariation) => void; onDeleteAsset: () => void; onRequest: () => void; onResolveRequest: () => void; onUpload: (assetId: string, file: File, name: string, used: boolean) => Promise<boolean> }) {
   const [variationId, setVariationId] = useState(() => primaryVariation(asset)?.id ?? "");
   const variation = asset.variations.find((item) => item.id === variationId) ?? primaryVariation(asset);
 
   useEffect(() => { setVariationId(primaryVariation(asset)?.id ?? ""); }, [asset.id]);
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <ModalBackdrop onClose={onClose}>
       <section className="k-dialog am__detail" role="dialog" aria-modal="true" aria-label={asset.name}>
-        <div className="am__detail-preview"><AssetPreview projectId={projectId} asset={asset} variation={variation} large /></div>
+        <div className="am__detail-preview"><AssetPreview projectId={projectId} asset={asset} variation={variation} large requested={Boolean(request)} /></div>
         <div className="am__detail-side">
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <strong className="k-truncate" style={{ fontSize: 13 }}>{asset.name}</strong>
             <span className="k-spacer" />
-            <button type="button" className="k-dialog__close" aria-label="Close" onClick={onClose}>×</button>
+            <button type="button" className="k-dialog__close" aria-label="Close" onClick={onClose}><XIcon /></button>
           </div>
           {asset.metadata.description ? <p className="k-note">{asset.metadata.description}</p> : null}
+          {request ? (
+            <div className="am__request">
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <span className="k-tag k-tag--accent">Requested</span>
+                <span className="k-faint k-truncate">{request.related_phase_ids.length ? request.related_phase_ids.map((id) => phases.find((phase) => phase.id === id)?.title ?? id).join(", ") : "No phase"}</span>
+              </div>
+              {request.description ? <p className="k-note">{request.description}</p> : null}
+              <span className="k-faint">Uploading a file resolves it.</span>
+            </div>
+          ) : null}
           <div style={{ display: "grid", gap: 4 }}>
             <span className="k-label">Variations</span>
+            {asset.variations.length === 0 ? <span className="k-faint">No variations yet</span> : null}
             {asset.variations.map((item) => (
               <button key={item.id} type="button" className={`am__vchoice${item.id === variation?.id ? " am__vchoice--active" : ""}`} onClick={() => setVariationId(item.id)}>
                 <span className="am__vthumb"><AssetPreview projectId={projectId} asset={asset} variation={item} interactive={false} /></span>
@@ -276,11 +277,15 @@ function AssetDetailDialog({ projectId, asset, busy, onClose, onSetUsed, onDelet
                 <button type="button" className="k-btn k-btn--sm k-btn--danger" disabled={busy} onClick={() => onDeleteVariation(variation)}>Delete variation</button>
               </>
             ) : null}
+            {request
+              ? <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={onResolveRequest}>Resolve request</button>
+              : <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={onRequest}>Request asset</button>}
             <button type="button" className="k-btn k-btn--sm k-btn--danger" disabled={busy} onClick={onDeleteAsset}>Delete asset</button>
           </div>
+          <VariationUploader asset={asset} busy={busy} onUpload={onUpload} />
         </div>
       </section>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -404,14 +409,10 @@ function FolderSelect({ value, options, includeRoot, invalid, onChange, autoFocu
 }
 
 function FolderIcon({ color = "gray" }: { color?: AssetBucketColor }) {
-  return (
-    <svg className="am__folder-icon" style={{ color: folderColorValue(color) }} viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-      <path fill="currentColor" d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75Z" />
-    </svg>
-  );
+  return <FileDirectoryFillIcon className="am__folder-icon" fill={folderColorValue(color)} />;
 }
 
-export function AssetManagerPanel({ projectId, profiles }: { projectId: string; profiles: AgentProfile[] }) {
+export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: string; profiles: AgentProfile[]; phases: FeaturePhase[] }) {
   const [data, setData] = useState<AssetWorkspaceData | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -429,6 +430,14 @@ export function AssetManagerPanel({ projectId, profiles }: { projectId: string; 
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [folderModalOpen, setFolderModalOpen] = useState(false);
   const [uploadModalOpen, setUploadModalOpen] = useState(false);
+  // A request is raised for a new placeholder asset or for an existing one.
+  const [requestTarget, setRequestTarget] = useState<{ kind: "new" } | { kind: "existing"; asset: ManagedAsset } | null>(null);
+  const [requestFolder, setRequestFolder] = useState(UNCATEGORIZED_BUCKET_ID);
+  const [requestName, setRequestName] = useState("");
+  const [requestNote, setRequestNote] = useState("");
+  const [requestPhaseIds, setRequestPhaseIds] = useState<string[]>([]);
+  const [requestFiles, setRequestFiles] = useState<File[]>([]);
+  const [requestAttempted, setRequestAttempted] = useState(false);
   const [editingFolder, setEditingFolder] = useState(false);
   const [moveTarget, setMoveTarget] = useState<{ kind: "asset"; asset: ManagedAsset } | { kind: "folder"; folder: AssetBucket } | null>(null);
   const [moveDestination, setMoveDestination] = useState(UNCATEGORIZED_BUCKET_ID);
@@ -454,6 +463,7 @@ export function AssetManagerPanel({ projectId, profiles }: { projectId: string; 
   const settings = data.settings;
   const buckets = data.library.buckets;
   const selectedAsset = selectedAssetId ? data.library.assets.find((asset) => asset.id === selectedAssetId) ?? null : null;
+  const requestByAsset = new Map((data.requests ?? []).flatMap((todo) => todo.requested_asset_id ? [[todo.requested_asset_id, todo] as const] : []));
   const updateSettings = (patch: Partial<typeof settings>) => mutate(async () => { setData(await saveAssetSettings(projectId, { ...settings, ...patch })); });
 
   if (!settings.enabled) {
@@ -516,6 +526,42 @@ export function AssetManagerPanel({ projectId, profiles }: { projectId: string; 
     if (uploaded) setUploadModalOpen(false);
   };
 
+  const openRequest = (target: NonNullable<typeof requestTarget>) => {
+    setError(null);
+    setRequestFolder(target.kind === "existing" ? target.asset.bucket_id : currentBucketId);
+    setRequestName(target.kind === "existing" ? target.asset.name : "");
+    setRequestNote("");
+    setRequestPhaseIds([]);
+    setRequestFiles([]);
+    setRequestAttempted(false);
+    setRequestTarget(target);
+  };
+  const submitRequest = async () => {
+    if (!requestTarget) return;
+    const done = await mutate(async () => {
+      setRequestAttempted(true);
+      const request = { note: requestNote.trim(), phase_ids: requestPhaseIds };
+      if (requestTarget.kind === "existing") {
+        await requestManagedAsset(projectId, requestTarget.asset.id, request);
+        return;
+      }
+      if (!requestFolder || !requestName.trim()) throw new Error(`Missing ${[!requestFolder ? "folder" : null, !requestName.trim() ? "name" : null].filter(Boolean).join(", ")}.`);
+      const [first, ...rest] = requestFiles;
+      // Operator uploads resolve an open request, so every attached file lands
+      // before the request is raised; a file-less request is one call.
+      const created = await uploadManagedAsset(projectId, {
+        bucket_id: requestFolder,
+        name: requestName.trim(),
+        metadata: emptyMetadata(),
+        ...(first ? { upload: { file_name: first.name, media_type: first.type, content_base64: await fileToBase64(first), variation_name: first.name, used: false } } : { request }),
+      });
+      if (!first) return;
+      for (const file of rest) await uploadAssetVariation(projectId, created.id, { file_name: file.name, media_type: file.type, content_base64: await fileToBase64(file), variation_name: file.name, used: false });
+      await requestManagedAsset(projectId, created.id, request);
+    });
+    if (done) setRequestTarget(null);
+  };
+
   const createFolder = async () => {
     const created = await mutate(async () => {
       await createAssetCategory(projectId, { title: folderTitle, parent_id: activeFolderId, preset: settings.preset, instruction: folderInstruction, prevent_agent_uploads: folderPreventAgentUploads, metadata: emptyMetadata() });
@@ -575,7 +621,7 @@ export function AssetManagerPanel({ projectId, profiles }: { projectId: string; 
             {activeFolderId ? <button type="button" className="am__crumb" onClick={() => setActiveFolderId(null)}>Assets</button> : <span className="am__crumb am__crumb--current">Assets</span>}
             {trail.map((folder, index) => (
               <span key={folder.id} className="am__crumb-seg">
-                <span className="am__crumb-sep" aria-hidden="true">›</span>
+                <ChevronRightIcon className="am__crumb-sep" size={12} />
                 {index === trail.length - 1
                   ? <span className="am__crumb am__crumb--current" aria-current="location">{folder.title}</span>
                   : <button type="button" className="am__crumb" onClick={() => setActiveFolderId(folder.id)}>{folder.title}</button>}
@@ -588,8 +634,9 @@ export function AssetManagerPanel({ projectId, profiles }: { projectId: string; 
             <button type="button" className={`k-seg__btn${libraryView === "grid" ? " k-seg__btn--active" : ""}`} aria-pressed={libraryView === "grid"} onClick={() => setLibraryView("grid")}>Grid</button>
             <button type="button" className={`k-seg__btn${libraryView === "list" ? " k-seg__btn--active" : ""}`} aria-pressed={libraryView === "list"} onClick={() => setLibraryView("list")}>List</button>
           </div>
-          <button type="button" className="k-btn k-btn--sm" onClick={() => { setError(null); setFolderModalOpen(true); }}>+ Folder</button>
-          <button type="button" className="k-btn k-btn--sm" onClick={openUpload}>+ Upload</button>
+          <button type="button" className="k-btn k-btn--sm" onClick={() => { setError(null); setFolderModalOpen(true); }}><PlusIcon />Folder</button>
+          <button type="button" className="k-btn k-btn--sm" onClick={openUpload}><PlusIcon />Upload</button>
+          <button type="button" className="k-btn k-btn--sm" onClick={() => openRequest({ kind: "new" })}><PlusIcon />Request</button>
           <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => void updateSettings({ enabled: false })}>Disable</button>
         </div>
 
@@ -625,10 +672,12 @@ export function AssetManagerPanel({ projectId, profiles }: { projectId: string; 
                 <div className="am__grid">
                   {folderAssets.map((asset) => {
                     const variation = primaryVariation(asset);
+                    const requested = requestByAsset.has(asset.id);
                     return (
                       <article key={asset.id} className="am__card">
                         <div className="am__thumb" role="button" tabIndex={0} aria-label={`Open ${asset.name}`} onClick={() => setSelectedAssetId(asset.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setSelectedAssetId(asset.id); }}>
-                          <AssetPreview projectId={projectId} asset={asset} variation={variation} />
+                          <AssetPreview projectId={projectId} asset={asset} variation={variation} requested={requested} />
+                          {requested && variation ? <span className="k-tag k-tag--accent am__thumb-tag">Requested</span> : null}
                         </div>
                         <div className="am__card-foot">
                           <button type="button" className="am__card-body" onClick={() => setSelectedAssetId(asset.id)}>
@@ -661,6 +710,7 @@ export function AssetManagerPanel({ projectId, profiles }: { projectId: string; 
                 <article key={asset.id} className="am__asset">
                   <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                     <strong>{asset.name}</strong>
+                    {requestByAsset.has(asset.id) ? <span className="k-tag k-tag--accent">Requested</span> : null}
                     <span className="k-faint">{asset.variations.length} var · {new Date(asset.updated_at).toLocaleString()}</span>
                     <span className="k-spacer" />
                     <button type="button" className="k-btn k-btn--sm" onClick={() => setSelectedAssetId(asset.id)}>Open</button>
@@ -688,7 +738,7 @@ export function AssetManagerPanel({ projectId, profiles }: { projectId: string; 
         </div>
       </section>
 
-      <button type="button" className="k-btn k-btn--primary am__fab" aria-label="Upload asset" title="Upload asset" onClick={openUpload}>+</button>
+      <button type="button" className="k-btn k-btn--primary am__fab" aria-label="Upload asset" title="Upload asset" onClick={openUpload}><PlusIcon size={24} /></button>
 
       {folderModalOpen ? (
         <FormDialog title="New folder" onClose={() => setFolderModalOpen(false)}>
@@ -730,6 +780,40 @@ export function AssetManagerPanel({ projectId, profiles }: { projectId: string; 
         </FormDialog>
       ) : null}
 
+      {requestTarget ? (
+        <FormDialog title={requestTarget.kind === "existing" ? `Request "${requestTarget.asset.name}"` : "Request asset"} onClose={() => setRequestTarget(null)}>
+          {requestTarget.kind === "new" ? (
+            <div className="k-field-grid">
+              <div className="k-field">
+                <label className="k-label">Folder</label>
+                <FolderSelect value={requestFolder} options={allOptions} includeRoot invalid={requestAttempted && !requestFolder} onChange={setRequestFolder} />
+              </div>
+              <div className="k-field">
+                <label className="k-label">Name</label>
+                <input className="k-input" style={requestAttempted && !requestName.trim() ? { borderColor: "var(--danger)" } : undefined} value={requestName} onChange={(event) => setRequestName(event.target.value)} placeholder="Checkout hero" autoFocus />
+              </div>
+            </div>
+          ) : null}
+          <div className="k-field">
+            <label className="k-label">Note</label>
+            <textarea className="k-textarea" style={{ minHeight: 64 }} value={requestNote} onChange={(event) => setRequestNote(event.target.value)} placeholder="What is needed" autoFocus={requestTarget.kind === "existing"} />
+          </div>
+          <ContextPickerField label="Phases" addLabel="Add phase" searchLabel="Search phases" options={phases.map((phase) => ({ id: phase.id, title: phase.title }))} selected={requestPhaseIds} onChange={setRequestPhaseIds} />
+          {requestTarget.kind === "new" ? (
+            <div className="k-field">
+              <label className="k-label">Files</label>
+              <input className="k-input" type="file" multiple onChange={(event) => setRequestFiles(Array.from(event.target.files ?? []))} />
+              <span className="k-faint">Optional. Attached files stay requested until resolved.</span>
+            </div>
+          ) : null}
+          {error ? <p className="k-error">{error}</p> : null}
+          <div className="k-actions" style={{ justifyContent: "flex-end" }}>
+            <button type="button" className="k-btn" onClick={() => setRequestTarget(null)}>Cancel</button>
+            <button type="button" className="k-btn k-btn--primary" disabled={busy || (requestTarget.kind === "new" && !requestName.trim())} onClick={() => void submitRequest()}>Request</button>
+          </div>
+        </FormDialog>
+      ) : null}
+
       {moveTarget ? (
         <FormDialog title={moveTarget.kind === "asset" ? `Move "${moveTarget.asset.name}"` : `Move "${moveTarget.folder.title}"`} onClose={() => setMoveTarget(null)}>
           <div className="k-field">
@@ -748,8 +832,13 @@ export function AssetManagerPanel({ projectId, profiles }: { projectId: string; 
         <AssetDetailDialog
           projectId={projectId}
           asset={selectedAsset}
+          request={requestByAsset.get(selectedAsset.id) ?? null}
+          phases={phases}
           busy={busy}
           onClose={() => setSelectedAssetId(null)}
+          onRequest={() => openRequest({ kind: "existing", asset: selectedAsset })}
+          onResolveRequest={() => void mutate(async () => { await resolveAssetRequest(projectId, selectedAsset.id); })}
+          onUpload={(assetId, file, name, used) => mutate(async () => { await uploadAssetVariation(projectId, assetId, { file_name: file.name, media_type: file.type, content_base64: await fileToBase64(file), variation_name: name || file.name, used }); })}
           onSetUsed={(variationId, used) => void mutate(() => setAssetVariationUsage(projectId, selectedAsset.id, variationId, used))}
           onDeleteVariation={(variation) => { if (window.confirm(`Delete variation "${variation.name}"?`)) void mutate(() => deleteAssetVariationRequest(projectId, selectedAsset.id, variation.id)); }}
           onDeleteAsset={() => { if (window.confirm(`Delete "${selectedAsset.name}" and all variations?`)) void mutate(() => deleteManagedAssetRequest(projectId, selectedAsset.id)); }}

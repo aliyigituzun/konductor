@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import type { LaunchContextOption } from "./LaunchContextField.js";
+import { useMemo, useState } from "react";
 import "./Agents.css";
+import { ModalBackdrop } from "../ModalBackdrop.js";
+import { XIcon } from "../icons.js";
+
+export interface LaunchContextOption { id: string; title: string; detail?: string; }
 
 interface ContextPickerFieldProps {
   label: string;
@@ -9,6 +12,8 @@ interface ContextPickerFieldProps {
   options: LaunchContextOption[];
   selected: string[];
   onChange: (ids: string[]) => void;
+  /** Shown under the chips while something is selected. */
+  hint?: string;
 }
 
 /**
@@ -16,7 +21,7 @@ interface ContextPickerFieldProps {
  * and an "Add" button that opens a searchable checklist. Used wherever a form
  * links several features or assets.
  */
-export function ContextPickerField({ label, addLabel, searchLabel, options, selected, onChange }: ContextPickerFieldProps) {
+export function ContextPickerField({ label, addLabel, searchLabel, options, selected, onChange, hint }: ContextPickerFieldProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   const chosen = selected
@@ -29,12 +34,6 @@ export function ContextPickerField({ label, addLabel, searchLabel, options, sele
     return [...matches.filter((option) => selected.includes(option.id)), ...matches.filter((option) => !selected.includes(option.id))];
   }, [options, query, selected]);
 
-  useEffect(() => {
-    if (!open) return;
-    const keydown = (event: KeyboardEvent) => { if (event.key === "Escape") setOpen(false); };
-    window.addEventListener("keydown", keydown);
-    return () => window.removeEventListener("keydown", keydown);
-  }, [open]);
 
   if (options.length === 0) return null;
   const toggle = (id: string) => onChange(selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]);
@@ -46,20 +45,21 @@ export function ContextPickerField({ label, addLabel, searchLabel, options, sele
         {chosen.map((option) => (
           <span key={option.id} className="packs__chip" title={option.title}>
             <span className="packs__chip-title">{option.title}</span>
-            <button type="button" className="packs__chip-remove" aria-label={`Remove ${option.title}`} onClick={() => toggle(option.id)}>×</button>
+            <button type="button" className="packs__chip-remove" aria-label={`Remove ${option.title}`} onClick={() => toggle(option.id)}><XIcon size={12} /></button>
           </span>
         ))}
         <button type="button" className="k-btn k-btn--sm" onClick={() => setOpen(true)}>{chosen.length === 0 ? addLabel : "Add"}</button>
       </div>
+      {hint && chosen.length > 0 ? <span className="k-note">{hint}</span> : null}
       {open ? (
-        <div className="k-backdrop" role="presentation" onMouseDown={() => setOpen(false)}>
-          <div role="dialog" aria-modal="true" aria-label={label} className="k-dialog packs__dialog" onMouseDown={(event) => event.stopPropagation()}>
+        <ModalBackdrop onClose={() => setOpen(false)}>
+          <div role="dialog" aria-modal="true" aria-label={label} className="k-dialog packs__dialog">
             <div className="k-dialog__header">
               <span>{label}</span>
               <span className="k-section__count">{selected.length}/{options.length}</span>
               <span className="k-spacer" />
               {selected.length > 0 ? <button type="button" className="k-btn k-btn--ghost k-btn--sm" onClick={() => onChange([])}>Clear</button> : null}
-              <button type="button" aria-label="Close" className="k-dialog__close" onClick={() => setOpen(false)}>×</button>
+              <button type="button" aria-label="Close" className="k-dialog__close" onClick={() => setOpen(false)}><XIcon /></button>
             </div>
             <div className="packs__search">
               <input className="k-input" placeholder={searchLabel} aria-label={searchLabel} autoFocus value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -88,7 +88,7 @@ export function ContextPickerField({ label, addLabel, searchLabel, options, sele
               <button type="button" className="k-btn k-btn--primary k-btn--sm" onClick={() => setOpen(false)}>Done</button>
             </div>
           </div>
-        </div>
+        </ModalBackdrop>
       ) : null}
     </div>
   );

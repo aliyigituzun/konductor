@@ -4,6 +4,8 @@ import { ApiError, readAgentScreen, type FleetAgent } from "../../lib/registry.j
 import { agentStatusColor } from "../../styles/ui.js";
 import { CopyButton } from "./CopyButton.js";
 import { fleetModelLabel } from "./FleetPanel.js";
+import { ModalBackdrop } from "../ModalBackdrop.js";
+import { XIcon } from "../icons.js";
 
 /** How often the pane is re-read while the dialog is open. */
 const SCREEN_POLL_MS = 1000;
@@ -16,6 +18,10 @@ interface TerminalDialogProps {
   onStop: (slug: string) => Promise<void>;
   onClose: () => void;
   busy: boolean;
+  /** The run was just started (a takeover) and may not be in the fleet yet. */
+  pending?: boolean;
+  /** Attach command to show while the fleet has not reported the agent. */
+  attachCommand?: string | null;
 }
 
 /**
@@ -26,19 +32,12 @@ interface TerminalDialogProps {
  * the CLI uses. Anything beyond typing a message — answering a menu with arrow
  * keys, say — is what the attach command above the screen is for.
  */
-export function TerminalDialog({ agent, slug, onSend, onStop, onClose, busy }: TerminalDialogProps) {
+export function TerminalDialog({ agent, slug, onSend, onStop, onClose, busy, pending = false, attachCommand = null }: TerminalDialogProps) {
   const [screen, setScreen] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
   const [draft, setDraft] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
 
   useEffect(() => {
     let cancelled = false;
@@ -73,16 +72,16 @@ export function TerminalDialog({ agent, slug, onSend, onStop, onClose, busy }: T
     inputRef.current?.focus();
   };
 
-  const finished = gone || agent === null;
+  const finished = !pending && (gone || agent === null);
+  const attach = agent?.attach_command ?? (finished ? null : attachCommand);
 
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={onClose}>
+    <ModalBackdrop onClose={onClose}>
       <div
         role="dialog"
         aria-modal="true"
         aria-labelledby="terminal-dialog-title"
         className="k-dialog term"
-        onMouseDown={(event) => event.stopPropagation()}
       >
         <div className="k-dialog__header">
           <span id="terminal-dialog-title" style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
@@ -93,22 +92,22 @@ export function TerminalDialog({ agent, slug, onSend, onStop, onClose, busy }: T
                 <span className="k-row__meta k-truncate">{agent.adapter_title} · {fleetModelLabel(agent)}</span>
               </>
             ) : (
-              <span className="k-pill" style={{ color: "var(--text-tertiary)" }}>finished</span>
+              <span className="k-pill" style={{ color: "var(--text-tertiary)" }}>{finished ? "finished" : "starting"}</span>
             )}
           </span>
           <span className="k-spacer" />
           {agent ? (
             <button type="button" className="k-btn k-btn--sm k-btn--danger" disabled={busy} onClick={() => void onStop(slug)}>Stop</button>
           ) : null}
-          <button type="button" aria-label="Close" className="k-dialog__close" onClick={onClose}>×</button>
+          <button type="button" aria-label="Close" className="k-dialog__close" onClick={onClose}><XIcon /></button>
         </div>
 
         <div className="term__attach">
-          {agent ? (
+          {attach ? (
             <>
-              <span className="fleet__attach-label">attach</span>
-              <code className="fleet__attach-cmd">{agent.attach_command}</code>
-              <CopyButton text={agent.attach_command} />
+              <span className="fleet__attach-label">Attach</span>
+              <code className="fleet__attach-cmd">{attach}</code>
+              <CopyButton text={attach} />
             </>
           ) : (
             <span className="k-faint">The tmux window is closed; there is nothing to attach to.</span>
@@ -152,6 +151,6 @@ export function TerminalDialog({ agent, slug, onSend, onStop, onClose, busy }: T
           )}
         </div>
       </div>
-    </div>
+    </ModalBackdrop>
   );
 }

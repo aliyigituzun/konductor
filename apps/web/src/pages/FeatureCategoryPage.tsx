@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { AppContext } from "../AppContext.js";
 import { ProjectInfoModal } from "../components/ProjectInfoModal.js";
 import { StatusStrip } from "../components/StatusStrip.js";
@@ -14,14 +14,15 @@ import {
   fetchProject,
   formatApiError,
   startProjectRun,
+  deleteProjectFeature,
   updateProjectFeature,
   updateProjectFeaturePhases,
   type HostHealth,
   type ProjectData,
 } from "../lib/registry.js";
-import { itemStatusColor, itemStatusGlyph } from "../styles/ui.js";
 import type { FeatureItem, KonductorConfig } from "../lib/types.js";
 import "../components/Features.css";
+import { ArrowLeftIcon, ItemStatusIcon, LawIcon, PencilIcon } from "../components/icons.js";
 
 type ViewMode = "list" | "tree";
 
@@ -31,6 +32,7 @@ function firstPromptPackIds(config: KonductorConfig | null): string[] {
 
 export function FeatureCategoryPage() {
   const { id, categoryId } = useParams<{ id: string; categoryId: string }>();
+  const location = useLocation();
   const { setProjectName } = useContext(AppContext);
 
   const [data, setData] = useState<ProjectData | null>(null);
@@ -186,10 +188,12 @@ export function FeatureCategoryPage() {
   if (error) return <p className="k-error" style={{ padding: 16 }}>{error}</p>;
   if (!data) return <p className="k-error" style={{ padding: 16 }}>Project not found.</p>;
   if (!category) {
+    const backParams = new URLSearchParams(location.search);
+    backParams.set("tab", "features");
     return (
       <div className="k-page">
         <p className="k-error">Category not found.</p>
-        <Link className="k-link" to={`/project/${id}?tab=features`}>Back to features</Link>
+        <Link className="k-link" to={`/project/${id}?${backParams.toString()}`}>Back to features</Link>
       </div>
     );
   }
@@ -197,6 +201,9 @@ export function FeatureCategoryPage() {
   const doneCount = items.filter((item) => item.status === "done").length;
   const phases = data.status?.feature_phases ?? [];
   const activeRuns = data.runs.filter((run) => run.status === "running" || run.status === "queued").length;
+  const backParams = new URLSearchParams(location.search);
+  backParams.set("tab", "features");
+  const backToFeatures = `/project/${id}?${backParams.toString()}`;
 
   return (
     <div className="k-page--fill">
@@ -218,7 +225,7 @@ export function FeatureCategoryPage() {
       )}
 
       <div className="k-toolbar">
-        <Link className="k-btn k-btn--ghost k-btn--sm" to={`/project/${id}?tab=features`}>‹ Features</Link>
+        <Link className="k-btn k-btn--ghost k-btn--sm" to={backToFeatures}><ArrowLeftIcon />Features</Link>
         <span className="k-toolbar__title">{category.title}</span>
         <span className="k-faint k-num">{doneCount}/{items.length}</span>
         <AgentStatusIndicator activeAgents={hostHealth?.running_runs.length ?? 0} hostHealth={hostHealth} hasError={Boolean(launchError || createError)} />
@@ -244,7 +251,7 @@ export function FeatureCategoryPage() {
                 onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setSelectedItemId(item.id); } }}
               >
                 <span className="fc__feature-title">
-                  <span className="k-glyph" style={{ color: itemStatusColor(item.status) }}>{itemStatusGlyph(item.status)}</span>
+                  <ItemStatusIcon status={item.status} />
                   <span className="k-truncate ft__item-title">{item.title}</span>
                   <button
                     type="button"
@@ -253,7 +260,7 @@ export function FeatureCategoryPage() {
                     title="Edit feature"
                     onClick={(event) => { event.stopPropagation(); setEditingItem(item); }}
                   >
-                    ✎
+                    <PencilIcon />
                   </button>
                 </span>
                 {item.description ? <span className="fc__feature-desc">{item.description}</span> : null}
@@ -261,7 +268,7 @@ export function FeatureCategoryPage() {
                   const linked = decisionsForFeature(data.decisions, item.id);
                   if (linked.length === 0) return null;
                   const open = linked.some((decision) => decision.status === "open");
-                  return <span className={`dc__count${open ? " dc__count--open" : ""}`}>◆ {linked.length} decision{linked.length === 1 ? "" : "s"}</span>;
+                  return <span className={`dc__count${open ? " dc__count--open" : ""}`}><LawIcon size={12} /> {linked.length} decision{linked.length === 1 ? "" : "s"}</span>;
                 })()}
               </div>
             ))
@@ -276,7 +283,7 @@ export function FeatureCategoryPage() {
                   onClick={() => setSelectedItemId(item.id)}
                 >
                   <span className="fc__tree-branch">{index === items.length - 1 ? "└─" : "├─"}</span>
-                  <span style={{ color: itemStatusColor(item.status) }}>{itemStatusGlyph(item.status)}</span>
+                  <ItemStatusIcon status={item.status} />
                   <span>{item.title}</span>
                 </button>
               ))}
@@ -288,7 +295,7 @@ export function FeatureCategoryPage() {
           {selectedItem ? (
             <section className="k-section">
               <div className="k-section__header">
-                <span className="k-glyph" style={{ color: itemStatusColor(selectedItem.status) }}>{itemStatusGlyph(selectedItem.status)}</span>
+                <ItemStatusIcon status={selectedItem.status} />
                 <span className="k-truncate" style={{ color: "var(--text-primary)" }}>{selectedItem.title}</span>
                 <span className="k-section__count">{selectedItem.status.replace("_", " ")}</span>
               </div>
@@ -381,9 +388,15 @@ export function FeatureCategoryPage() {
           item={editingItem}
           categoryId={category.id}
           categories={data.status?.features ?? []}
+          phases={data.status?.feature_phases ?? []}
           onClose={() => setEditingItem(null)}
           onSave={async (payload) => {
             await updateProjectFeature(id, editingItem.id, payload);
+            await refreshProject();
+            setEditingItem(null);
+          }}
+          onDelete={async () => {
+            await deleteProjectFeature(id, editingItem.id);
             await refreshProject();
             setEditingItem(null);
           }}

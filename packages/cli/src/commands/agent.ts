@@ -11,9 +11,11 @@ type AgentRow = {
   adapter_title: string;
   provider: string | null;
   model: string | null;
-  session_name: string;
-  window_id: string;
-  pane_id: string;
+  session_id?: string;
+  transport?: string;
+  session_name: string | null;
+  window_id: string | null;
+  pane_id: string | null;
   attach_command: string;
   agent_status: string;
   reason: string;
@@ -29,6 +31,7 @@ function usage(): never {
   console.error("  konductor agent start [--profile <id>] [--slug <name>] [--model <id>] [--provider <id>]");
   console.error("                        (--task <text> | --task-file <path>)");
   console.error("                        [--packs <a,b>] [--feature <id>] [--worktree]");
+  console.error("                        [--orchestrate [--max-subagents <n>] [--subagent-model <id>]]");
   console.error("  konductor agent list");
   console.error("  konductor agent send <slug> <message>");
   console.error("  konductor agent read <slug> [--scrollback] [--lines <n>]");
@@ -102,6 +105,7 @@ async function start(cwd: string, args: string[]): Promise<void> {
     process.exit(1);
   }
   const packs = parseFlag(args, "--packs");
+  const maxSubagents = parseFlag(args, "--max-subagents");
   const body = {
     profile_id: parseFlag(args, "--profile"),
     prompt,
@@ -111,6 +115,13 @@ async function start(cwd: string, args: string[]): Promise<void> {
     provider: parseFlag(args, "--provider"),
     model: parseFlag(args, "--model"),
     worktree: args.includes("--worktree") ? true : undefined,
+    ...(args.includes("--orchestrate")
+      ? {
+        mode: "orchestrator" as const,
+        max_subagents: maxSubagents !== undefined ? Number(maxSubagents) : undefined,
+        subagent_model: parseFlag(args, "--subagent-model"),
+      }
+      : {}),
     source: "cli" as const,
   };
 
@@ -121,6 +132,8 @@ async function start(cwd: string, args: string[]): Promise<void> {
   });
   const run = await hostJson<{
     id: string;
+    session_id?: string | null;
+    transport?: string;
     slug: string;
     adapter_id: string;
     provider: string | null;
@@ -133,14 +146,16 @@ async function start(cwd: string, args: string[]): Promise<void> {
   }>(res, "Could not start agent");
 
   console.log(`${fmt.green("✓")} Agent ${fmt.bold(run.slug)} started`);
+  if (run.session_id) console.log(`  ${fmt.dim("session:")}  ${run.session_id}`);
   console.log(`  ${fmt.dim("run id:")}   ${run.id}`);
+  if (run.transport) console.log(`  ${fmt.dim("transport:")} ${run.transport}`);
   console.log(`  ${fmt.dim("harness:")}  ${run.adapter_id} · ${run.provider ?? "default"} · ${run.model ?? "default model"}`);
   if (run.pane_id) console.log(`  ${fmt.dim("tmux:")}     ${run.session_name} window ${run.window_id} pane ${run.pane_id}`);
   if (run.working_directory) console.log(`  ${fmt.dim("cwd:")}      ${run.working_directory}`);
   if (run.branch) console.log(`  ${fmt.dim("branch:")}   ${run.branch}`);
   console.log();
   console.log(`  ${fmt.dim("watch:")}     konductor agent read ${run.slug}`);
-  console.log(`  ${fmt.dim("take over:")} konductor agent attach ${run.slug}`);
+  console.log(`  ${fmt.dim("take over:")} ${run.transport && run.transport !== "tmux" && run.session_id ? `konductor session attach ${run.session_id}` : `konductor agent attach ${run.slug}`}`);
   if (run.session_name && run.window_id) {
     console.log(`  ${fmt.dim("or:")}        ${attachCommand(run.session_name, run.window_id)}`);
   }
@@ -163,11 +178,11 @@ async function list(cwd: string): Promise<void> {
         agent.adapter_id,
         agent.model ? `${agent.provider ?? ""}/${agent.model}`.replace(/^\//, "") : fmt.dim(agent.provider ?? "default"),
         statusColor(agent.agent_status),
-        `${agent.window_id} ${fmt.dim(agent.pane_id)}`,
+        agent.window_id ? `${agent.window_id} ${fmt.dim(agent.pane_id ?? "")}` : fmt.dim(agent.transport ?? "-"),
         agent.branch ?? "-",
         agent.feature_item_title ?? fmt.dim("direct task"),
       ]),
-      ["agent", "adapter", "model", "status", "tmux", "branch", "task"],
+      ["agent", "adapter", "model", "status", "pane", "branch", "task"],
     ),
   );
   console.log();
@@ -268,6 +283,11 @@ async function attach(cwd: string, args: string[]): Promise<void> {
   if (slug) {
     const res = await hostFetch(cwd, `/agents/${encodeURIComponent(slug)}`);
     const agent = await hostJson<AgentRow>(res, `Could not find "${slug}"`);
+    if (!agent.window_id || !agent.session_name) {
+      // A structured session has no pane until it is taken over.
+      const { runSession } = await import("./session.js");
+      return runSession(["attach", agent.session_id ?? slug]);
+    }
     argv = ["tmux", "attach-session", "-t", `=${agent.session_name}`, ";", "select-window", "-t", agent.window_id];
     target = `${agent.session_name} window ${agent.window_id} (${slug})`;
   }

@@ -23,6 +23,12 @@ const RULES: Rule[] = [
   { test: /^\/api\/config\//, read: "config:read", write: "config:write" },
   { test: /^\/api\/host\//, read: "runs:read", write: "runs:manage" },
   { test: /^\/api\/(agents|agent|run)(\/|$)/, read: "runs:read", write: "runs:manage" },
+  // Sessions and their environments drive harnesses, like runs.
+  { test: /^\/api\/(sessions|environments)(\/|$)/, read: "runs:read", write: "runs:manage" },
+  { test: /^\/api\/projects\/[^/]+\/(sessions|environments)(\/|$)/, read: "runs:read", write: "runs:manage" },
+  // Consolidation launches a session.
+  { test: /^\/api\/projects\/[^/]+\/memory\/consolidate$/, read: "projects:read", write: "runs:manage" },
+  { test: /^\/api\/projects\/[^/]+\/memory(\/|$)/, read: "projects:read", write: "projects:write" },
   { test: /^\/api\/project\/[^/]+\/(runs|agents|adapters|skills|telemetry)(\/|$)/, read: "runs:read", write: "runs:manage" },
   { test: /^\/api\/project\/[^/]+\/(files|file|docs|doc)(\/|$)/, read: "files:read", write: "files:write" },
   { test: /^\/api\/project\/[^/]+\/assets(\/|$)/, read: "assets:read", write: "assets:write" },
@@ -39,6 +45,9 @@ const PUBLIC_ROUTES: RegExp[] = [
   // `/api/root/*` is a separate, self-contained auth system (a single shared key,
   // not a dashboard session); each handler checks its own root cookie directly.
   /^\/api\/root\//,
+  // Instance info reveals nothing sensitive. Setup checks its own guard (loopback
+  // before configuration, root session, or an admin session) in the handler.
+  /^\/api\/instance(\/setup)?$/,
 ];
 
 export function isPublicRoute(pathname: string): boolean {

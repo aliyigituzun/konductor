@@ -4,7 +4,7 @@
 
 ```bash
 konductor init
-konductor host start
+konductor start
 konductor agent start --slug blockers --task "Review the current blockers and propose next changes"
 konductor agent list
 konductor agent read blockers
@@ -12,9 +12,50 @@ konductor agent attach blockers
 ```
 
 `init` creates `konductor.config.json`, adapter MCP configuration, initial status,
-runtime directories, and a registry entry. `host start` runs the supervisor. Agents
-run in separate tmux panes; use `read` for a snapshot, `send` for a follow-up, and
-`attach` to take over the actual terminal.
+runtime directories, and a registry entry. `start` runs the host (the supervisor),
+then the dashboard, and opens it; `konductor start --headless` runs only the host,
+`konductor start --status` shows what is running, and `konductor stop` stops both.
+`konductor host …` and `konductor dashboard` still work for now and point at the new
+commands.
+
+Every launch is a session. Harnesses with a structured transport (Claude Code
+through the Claude Agent SDK, Codex app-server, ACP agents) report messages, tool
+calls, permission requests, and exact token usage as events; others run in a tmux
+pane. `agent start` prints the session id. Use `read` for a snapshot, `send` for a
+follow-up, and `attach` to take over in a terminal:
+
+```bash
+konductor session list
+konductor session tail <session> --follow
+konductor session send <session> "also update the docs"
+konductor session attach <session>     # interactive harness in tmux; detach with Ctrl-b d
+konductor session handback <session>   # back to the structured transport
+konductor session resume <session> --prompt "continue with the tests"
+konductor session fork <session> --seq 42 --title "Try the other approach"
+konductor session archive <session>    # stops it and removes its environment
+```
+
+A session resumes where it stopped, including after a host restart (it comes back
+`suspended`). A fork starts from any point of the log in its own checkout.
+
+## Project memory
+
+Agents search and record project knowledge with the `memory_*` MCP tools, and every
+brief starts with the pinned entries and the latest digest. Operators manage it too:
+
+```bash
+konductor memory list
+konductor memory search "dev server"
+konductor memory add --kind gotcha --title "Dev port" --body "The web app runs on 5173."
+konductor memory pin <entry>
+konductor memory consolidate
+```
+
+Consolidation runs on its own (daily, or after 25 new entries; see `memory` in
+`konductor.config.json`). It archives expired entries, merges duplicates, and
+writes a new digest; set `memory.consolidation_profile_id` to have an agent review
+the entries and write the digest instead. It never deletes and never touches pinned
+entries.
 
 ## Launch options
 
@@ -28,6 +69,12 @@ konductor agent start \
   --worktree \
   --task-file <brief.md>
 ```
+
+Where a session runs is its environment: `local` (the project checkout), `worktree`
+(its own git worktree, also `--worktree`), `docker`, or a remote sandbox (`e2b`,
+`daytona`, `modal`) or Claude Managed Agents. Pick one per profile (`environment`)
+or per launch in the dashboard; remote kinds need a server instance with a public
+URL. `konductor env providers` shows what this host can provision.
 
 An agent profile selects the harness, provider, and model. Konductor discovers
 built-in, user, and project adapter manifests across Anthropic, OpenAI, Google, and
@@ -65,14 +112,15 @@ The dashboard opens a portfolio and per-project tabs:
   optionally hand the chosen option to an agent with further instructions.
 - Features: feature categories, multi-select phase filtering, feature-scoped launches,
   and each feature's linked decisions with their outcomes.
-- Agents: direct launches, agent configuration, tmux fleet, and completed tasks.
+- Agents: direct launches, agent configuration, sessions, and completed tasks.
 - Assets: optional folder/asset/variation library for enabled agent profiles.
 - Reviews: start a preview of any branch, mint customer review links, and triage the
   change requests customers submit.
 - Project Details: file browser and reader for project documentation and source files.
 
-The dashboard terminal mirrors a pane and can send messages, but `konductor agent
-attach <slug>` remains the way to take over an agent terminal.
+The dashboard terminal mirrors a pane and can send messages, but `konductor session
+attach <session>` (or `agent attach <slug>`) remains the way to take over an agent
+terminal.
 
 To try the decisions flow on a fresh project, `bun run seed:decisions [repoPath]`
 inserts sample open and resolved decisions; re-running it is a no-op.
@@ -155,8 +203,8 @@ attribution remain precise.
 Use `konductor tokens list`, `tokens revoke <id>`, and `tokens audit` for lifecycle
 and inspection. External plaintext tokens are displayed only at creation. Custom
 roles accept repeatable `--permission` flags; run `konductor tokens help` for the
-capability list. The host is still loopback-only—these credentials prepare remote
-collaboration but do not enable a public remote MCP or dashboard endpoint.
+capability list. The same tokens work for agents on other machines; see
+"Remote agents" below.
 
 Asset management is disabled by default. Enable it in the Assets tab, choose the
 agent profiles that may receive asset context, then create folders and assets.
@@ -192,6 +240,104 @@ submits change requests, which appear under **Change requests** with a status yo
 control. From the CLI, `konductor preview start --branch <name>`, `preview list`, and
 `preview stop <id>` do the same, and `konductor ports` manages the range and
 reservations.
+
+## Running Konductor on a server
+
+Use this when a team shares one Konductor on a machine it can reach.
+
+```sh
+konductor setup --server
+```
+
+Setup asks for, in order: the public URL members open, the bind address, whether to
+turn on sign-in and create the first admin, the default environment agents run in,
+optional sandbox credentials (E2B, Daytona, Modal, Anthropic), and whether to write a
+`systemd` (Linux) or `launchd` (macOS) service that runs `konductor start --headless`.
+It prints the root key once, Caddy and nginx reverse-proxy snippets for TLS, and the
+next steps. Re-running it is safe.
+
+Every prompt has a flag, so provisioning scripts can run it unattended:
+
+```sh
+konductor setup --server --yes \
+  --public-url https://konductor.example.com --bind 127.0.0.1:4096 \
+  --admin-email admin@example.com --admin-name Admin \
+  --admin-password-file /root/konductor-admin-password \
+  --default-environment docker --e2b-key-file /root/e2b.key --service systemd
+```
+
+`--service` writes the unit under `<KONDUCTOR_HOME>/service/` and prints the commands
+to enable it; with `--yes` on the matching platform it also installs and starts it.
+Sandbox keys are stored as mode-600 files under `<KONDUCTOR_HOME>/secrets/host/`;
+configuration keeps only their refs.
+
+Skipping the admin keeps sign-in off, and the host then only listens on 127.0.0.1.
+Reach it over an SSH tunnel: `ssh -N -L 4096:127.0.0.1:4096 you@server`, then open
+`http://127.0.0.1:4096`.
+
+The same setup is available in the dashboard's first-run wizard: choose **On a server
+for my team**. It is offered only while the instance is unconfigured, and the setup
+endpoint accepts it only from a browser on the server itself (loopback, no proxy), a
+root session, or a signed-in admin.
+
+## Connecting from your machine
+
+- **Browser**: open the public URL and sign in. Nothing to install.
+- **CLI**: `konductor connect https://konductor.example.com` checks the instance,
+  asks for your email and password, and creates a personal access token for this
+  machine (granted on the server's projects at your account's role). The token is
+  stored mode-600 under `<KONDUCTOR_HOME>/secrets/remotes/`; the remote itself is
+  recorded in `<KONDUCTOR_HOME>/remotes.json`. Use `--token-file <path>` (or
+  `--token`) to paste an existing token instead, `--name` to pick the remote name,
+  and `--no-use` to keep the current remote.
+- `konductor remote list`, `remote use <name>`, and `remote remove <name>` manage
+  saved remotes. `KONDUCTOR_REMOTE=<name>` selects one for a single command.
+- **MCP**: agents reach the server at `<public URL>/mcp` with a token.
+
+## Remote agents
+
+An agent that does not run on the Konductor host still gets the full tool set. Every
+call is checked on the host against the token's project grant and capabilities,
+audited, and rate limited (60 writes a minute per token by default;
+`KONDUCTOR_AGENT_RATE_LIMIT` changes it, `0` turns it off). Run context always comes
+from the token, never from the agent's environment.
+
+**Direct HTTP (no Konductor install on the agent's machine).** Point the agent at
+`<host URL>/mcp` and give it a token. Print ready-made blocks for each agent:
+
+```sh
+konductor mcp config --remote team            # after `konductor connect`
+konductor mcp config --host https://konductor.example.com --project my-app
+```
+
+The blocks read the token from `KONDUCTOR_ACCESS_TOKEN`; export it in the agent's
+environment. A token granted on one project needs no `--project`.
+
+**Through the local CLI (stdio).** If the agent's machine has Konductor installed:
+
+```sh
+konductor mcp serve --remote team
+KONDUCTOR_ACCESS_TOKEN_FILE=~/.konductor-token konductor mcp serve --host https://konductor.example.com
+```
+
+Uploading assets from a remote agent sends the file from the agent's working
+directory to the host.
+
+**SSH tunnel instead of exposing the host.** Keep the host on loopback and forward
+its port; `/mcp` and the agent API ride along:
+
+```sh
+ssh -N -L 4096:127.0.0.1:4096 you@server
+konductor mcp config --host http://127.0.0.1:4096
+```
+
+**Binding the host to the network.** `konductor start --bind 0.0.0.0` is refused
+until sign-in is enabled (Configuration, or `konductor setup --server`). On such a
+host, and on a server-mode instance with sign-in, the CLI-only routes (agents, runs,
+previews) require a token, a signed-in session, or the host's own local key, so
+commands on the server itself keep working. Terminate TLS in front of the host (a
+reverse proxy or tunnel) and record it with `KONDUCTOR_TLS_TERMINATED=1` or
+`konductor setup --server --tls terminated_upstream`; otherwise `start` warns.
 
 ## Data and documents
 

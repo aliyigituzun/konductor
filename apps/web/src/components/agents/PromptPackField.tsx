@@ -2,6 +2,7 @@ import { useState } from "react";
 import type { PromptPack } from "../../lib/types.js";
 import { PromptPackPicker } from "./PromptPackPicker.js";
 import "./Agents.css";
+import { XIcon } from "../icons.js";
 
 interface PromptPackFieldProps {
   packs: PromptPack[];
@@ -31,7 +32,7 @@ export function PromptPackField({ packs, selected, onChange }: PromptPackFieldPr
               aria-label={`Remove ${pack.title}`}
               onClick={() => onChange(selected.filter((id) => id !== pack.id))}
             >
-              ×
+              <XIcon size={12} />
             </button>
           </span>
         ))}

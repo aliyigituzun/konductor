@@ -7,10 +7,12 @@ import {
   fetchConfiguration,
   fetchConfigurationTokens,
   fetchHostPortSettings,
+  fetchProjectFeatureFlags,
   fetchRegistry,
   formatApiError,
   saveHostFeatureFlags,
   saveHostPortSettings,
+  saveProjectFeatureFlags,
   revokeConfigurationToken,
   saveAuthenticationEnabled,
   saveConfigurationUserPermissionSets,
@@ -24,6 +26,7 @@ import type {
   ConfigurationState,
   FeatureFlags,
   PortSettings,
+  ProjectFeatureFlags,
   Registry,
   RemoteAccessSettings,
   ThemePreference,
@@ -32,9 +35,15 @@ import type {
 } from "../lib/types.js";
 import { useAuth } from "../AuthContext.js";
 import { PermissionSetsEditor, permissionSetErrors, summarizePermissionSets } from "./PermissionSetsEditor.js";
+import { UserAvatar } from "./UserAvatar.js";
 import "./ConfigurationDialog.css";
+import { ModalBackdrop } from "./ModalBackdrop.js";
+import { XIcon } from "./icons.js";
+import { EnvironmentsSettings, ServerConnectInfo } from "./EnvironmentsSettings.js";
+import { fetchInstanceInfo } from "../lib/instance.js";
+import type { InstanceInfo } from "@konductor/schema";
 
-type ConfigurationTab = "general" | "integrations" | "remote" | "ports" | "features" | "tokens" | "auth";
+export type ConfigurationTab = "general" | "integrations" | "remote" | "ports" | "environments" | "features" | "project_features" | "tokens" | "auth";
 
 /** Remote access, ports, features, and authentication are Project Space concerns; a project only sees its own settings. */
 const TABS: Array<{ id: ConfigurationTab; label: string; note: string; scopes: ConfigurationScopeType[] }> = [
@@ -42,7 +51,9 @@ const TABS: Array<{ id: ConfigurationTab; label: string; note: string; scopes: C
   { id: "integrations", label: "Integrations", note: "Connected services", scopes: ["project", "project_space", "host"] },
   { id: "remote", label: "Remote", note: "Port forwarding", scopes: ["project_space", "host"] },
   { id: "ports", label: "Ports", note: "Host machine", scopes: ["project_space", "host"] },
+  { id: "environments", label: "Environments", note: "Host machine", scopes: ["project_space", "host"] },
   { id: "features", label: "Features", note: "Dashboard tabs", scopes: ["host"] },
+  { id: "project_features", label: "Features", note: "Wiki, assets, reviews", scopes: ["project"] },
   { id: "tokens", label: "Access tokens", note: "Agent credentials", scopes: ["project", "project_space", "host"] },
   { id: "auth", label: "Authentication", note: "Users and access", scopes: ["project_space", "host"] },
 ];
@@ -51,6 +62,13 @@ const FEATURE_TOGGLES: Array<{ key: keyof FeatureFlags; title: string; help: str
   { key: "asset_manager_enabled", title: "Asset manager", help: "Shows the Assets tab on every project." },
   { key: "docs_manager_enabled", title: "Docs / wiki manager", help: "Shows the Project Details tab on every project." },
   { key: "customer_endpoint_enabled", title: "Customer endpoint", help: "Shows the Reviews tab and enables customer review links." },
+];
+
+/** This project's own wiki/assets/reviews toggles, narrower than the host-wide flags above. */
+const PROJECT_FEATURE_TOGGLES: Array<{ key: keyof ProjectFeatureFlags; title: string; help: string }> = [
+  { key: "wiki_enabled", title: "Wiki", help: "Shows the Project Details tab for this project." },
+  { key: "assets_enabled", title: "Asset manager", help: "Shows the Assets tab for this project." },
+  { key: "reviews_enabled", title: "Reviews", help: "Shows the Reviews tab and allows customer review links for this project." },
 ];
 
 const TOKEN_ROLE_HELP: Record<Exclude<TokenRole, "custom">, string> = {
@@ -124,6 +142,9 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
   const [githubToken, setGithubToken] = useState("");
   // Port reservations belong to the machine, not the scope, so they load and save separately.
   const [ports, setPorts] = useState<PortSettings | null>(null);
+  // Project features live in that project's konductor.config.json, not the scope's ConfigurationState.
+  const [projectFeatures, setProjectFeatures] = useState<ProjectFeatureFlags | null>(null);
+  const [instance, setInstance] = useState<InstanceInfo | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -133,6 +154,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
     setIssuedToken(null);
     setTokenProjects(scope.projectIds);
     setEditingUserId(null);
+    setProjectFeatures(null);
     let cancelled = false;
     void Promise.all([
       fetchConfiguration(scope),
@@ -149,6 +171,14 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
     }).catch((nextError: unknown) => {
       if (!cancelled) setError(formatApiError(nextError));
     });
+    void fetchInstanceInfo().then((next) => { if (!cancelled) setInstance(next); });
+    if (scope.type === "project") {
+      void fetchProjectFeatureFlags(scope.id).then((next) => {
+        if (!cancelled) setProjectFeatures(next);
+      }).catch((nextError: unknown) => {
+        if (!cancelled) setError(formatApiError(nextError));
+      });
+    }
     return () => { cancelled = true; };
   }, [open, scope.type, scope.id, scope.projectIds.join(","), initialTab]);
 
@@ -205,6 +235,22 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
     try {
       const saved = await saveHostFeatureFlags({ ...state.settings.features, [key]: checked });
       setState({ ...state, settings: { ...state.settings, features: saved } });
+      setMessage("Feature settings saved.");
+    } catch (nextError) {
+      setError(formatApiError(nextError));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveProjectFeatureFlag(key: keyof ProjectFeatureFlags, checked: boolean) {
+    if (!projectFeatures || scope.type !== "project") return;
+    setBusy(true);
+    setError(null);
+    setMessage(null);
+    try {
+      const saved = await saveProjectFeatureFlags(scope.id, { ...projectFeatures, [key]: checked });
+      setProjectFeatures(saved);
       setMessage("Feature settings saved.");
     } catch (nextError) {
       setError(formatApiError(nextError));
@@ -305,7 +351,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
   const editingSetErrors = permissionSetErrors(editingSets, projects);
 
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+    <ModalBackdrop locked={busy} onClose={onClose}>
       <section className="k-dialog cfg" role="dialog" aria-modal="true" aria-labelledby="configuration-title">
         <header className="k-dialog__header cfg__header">
           <div className="cfg__title">
@@ -313,7 +359,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
             <span className="cfg__scope">{scope.type === "project" ? "Project" : "Project space"}: {scope.label}</span>
           </div>
           <span className="k-spacer" />
-          <button type="button" className="k-dialog__close" onClick={onClose} aria-label="Close">×</button>
+          <button type="button" className="k-dialog__close" onClick={onClose} aria-label="Close"><XIcon /></button>
         </header>
 
         <div className="cfg__body">
@@ -340,7 +386,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
               <div className="cfg__stack">
                 <div>
                   <h2 className="cfg__heading">Appearance</h2>
-                  <p className="cfg__intro">Choose how this configuration scope renders on this device.</p>
+                  <p className="cfg__intro">Theme for this device.</p>
                 </div>
                 <div className="cfg__theme-grid" role="radiogroup" aria-label="Theme">
                   {(["system", "light", "dark"] as ThemePreference[]).map((option) => (
@@ -366,7 +412,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
               <div className="cfg__stack">
                 <div>
                   <h2 className="cfg__heading">Integrations</h2>
-                  <p className="cfg__intro">Connect services that Konductor can use for this {scope.type === "project" ? "project" : "project space"}.</p>
+                  <p className="cfg__intro">Services available to this {scope.type === "project" ? "project" : "project space"}.</p>
                 </div>
                 <section className="cfg__integration">
                   <div className="cfg__integration-mark" aria-hidden="true">GH</div>
@@ -391,11 +437,23 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
               </div>
             ) : null}
 
-            {state && tab === "remote" ? (
+            {state && tab === "remote" && instance?.mode === "server" ? (
               <div className="cfg__stack">
                 <div>
                   <h2 className="cfg__heading">Remote access</h2>
-                  <p className="cfg__intro">Prepare an SSH reverse tunnel without exposing Konductor directly to the network.</p>
+                  <p className="cfg__intro">{instance.public_url ?? "No public URL set"}</p>
+                </div>
+                <ServerConnectInfo instance={instance} onSetUpAuthentication={() => { setTab("auth"); setMessage(null); setError(null); }} />
+              </div>
+            ) : null}
+
+            {tab === "environments" ? <EnvironmentsSettings /> : null}
+
+            {state && tab === "remote" && instance?.mode !== "server" ? (
+              <div className="cfg__stack">
+                <div>
+                  <h2 className="cfg__heading">Remote access</h2>
+                  <p className="cfg__intro">SSH reverse tunnel. Konductor stays off the public network.</p>
                 </div>
                 <div className="k-callout k-callout--warning">
                   Scaffold only. Konductor stores this plan but does not start or supervise the tunnel yet.
@@ -431,8 +489,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
                 <div>
                   <h2 className="cfg__heading">Ports</h2>
                   <p className="cfg__intro">
-                    Machine-wide, shared by every project and Project Profile on this host. Preview instances take the first free
-                    port from the preview range and never touch a reserved port.
+                    Shared by every project on this host. Previews use the first free port in range and skip reserved ports.
                   </p>
                 </div>
                 {!ports ? <p className="k-loading">Loading port settings…</p> : (
@@ -481,7 +538,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
               <div className="cfg__stack">
                 <div>
                   <h2 className="cfg__heading">Features</h2>
-                  <p className="cfg__intro">Turn off a feature to hide its tab everywhere in the dashboard instead of leaving it visible but unused.</p>
+                  <p className="cfg__intro">Turned-off features are hidden across the dashboard.</p>
                 </div>
                 {FEATURE_TOGGLES.map((toggle) => (
                   <label className="cfg__toggle-row" key={toggle.key}>
@@ -497,11 +554,33 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
               </div>
             ) : null}
 
+            {state && tab === "project_features" ? (
+              <div className="cfg__stack">
+                <div>
+                  <h2 className="cfg__heading">Features</h2>
+                  <p className="cfg__intro">
+                    Applies to this project only. Host-wide switches live in host configuration.
+                  </p>
+                </div>
+                {!projectFeatures ? <p className="k-loading">Loading feature settings…</p> : PROJECT_FEATURE_TOGGLES.map((toggle) => (
+                  <label className="cfg__toggle-row" key={toggle.key}>
+                    <span><strong>{toggle.title}</strong><small>{toggle.help}</small></span>
+                    <input
+                      type="checkbox"
+                      checked={projectFeatures[toggle.key]}
+                      disabled={busy}
+                      onChange={(event) => void saveProjectFeatureFlag(toggle.key, event.target.checked)}
+                    />
+                  </label>
+                ))}
+              </div>
+            ) : null}
+
             {state && tab === "tokens" ? (
               <div className="cfg__stack">
                 <div>
                   <h2 className="cfg__heading">Access tokens</h2>
-                  <p className="cfg__intro">Create credentials for external agents and choose exactly which projects accept each token.</p>
+                  <p className="cfg__intro">Credentials for external agents, scoped to the projects you choose.</p>
                 </div>
                 {issuedToken ? (
                   <div className="cfg__issued">
@@ -583,8 +662,8 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
                       {state.users.map((user) => (
                         <div key={user.id}>
                           <div className="cfg__user-row">
-                            <span className="cfg__avatar">{user.display_name.slice(0, 1).toUpperCase()}</span>
-                            <span><strong>{user.display_name}</strong><small>{user.email}</small></span>
+                            <UserAvatar user={user} size={30} />
+                            <span><strong>{user.display_name}</strong><small>{[user.email, user.profile.username ? `@${user.profile.username}` : null, user.github ? `GitHub @${user.github.login}` : null].filter(Boolean).join(" · ")}</small></span>
                             <span className="k-tag">{user.role}</span>
                             <span className="cfg__permissions">{user.role === "admin" ? "Full access" : summarizePermissionSets(user.permission_sets)}</span>
                             {user.role === "member" ? (
@@ -609,6 +688,6 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
           </main>
         </div>
       </section>
-    </div>
+    </ModalBackdrop>
   );
 }

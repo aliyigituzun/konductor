@@ -10,11 +10,36 @@ import {
   revokeAuthSession,
   revokeAuthSessionsForUser,
   updateAuthUserTodoPins,
+  readAuthUserAvatar,
+  removeAuthUserAvatar,
+  removeProviderSecret,
+  setAuthUserAvatar,
+  setAuthUserGitHub,
+  updateAuthUserProfile,
+  userGitHubSecretScope,
+  writeProviderSecret,
 } from "@konductor/store";
-import type { AuthStatus } from "@konductor/schema";
+import { AVATAR_MAX_BYTES, type AuthPrincipal, type AuthStatus } from "@konductor/schema";
+import { verifyGitHubToken } from "../github.js";
+import { profileApiError, readProfilePatch } from "./user-profile-helpers.js";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 import { clearedSessionCookie, sessionCookie } from "../auth/cookies.js";
 import { clearLoginFailures, loginBlocked, recordLoginFailure } from "../auth/rate-limit.js";
+
+function requirePrincipal(principal: AuthPrincipal | null): AuthPrincipal {
+  if (!principal) throw new ApiError("Sign in to continue.", { status: 401, code: "SESSION_REQUIRED" });
+  return principal;
+}
+
+/** Reads an upload body with a hard cap, before the whole thing is buffered when possible. */
+async function readImageBody(request: Request): Promise<Uint8Array> {
+  const tooLarge = () => new ApiError("Profile pictures must be 2 MB or smaller.", { status: 413, code: "AVATAR_TOO_LARGE" });
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > AVATAR_MAX_BYTES) throw tooLarge();
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.byteLength > AVATAR_MAX_BYTES) throw tooLarge();
+  return bytes;
+}
 
 function withCookie(response: Response, cookie: string): Response {
   response.headers.append("Set-Cookie", cookie);
@@ -119,5 +144,81 @@ export function registerAuthRoutes(router: Router): void {
     await audit("auth.logout_all", "allowed", principal.user.email, { user_id: principal.user.id, revoked });
     const status: AuthStatus = { required: await isAuthenticationRequired(), principal: null };
     return withCookie(json(status), clearedSessionCookie(request));
+  });
+
+  /** The signed-in user's names and profile details. */
+  router.patch("/api/auth/me/profile", async ({ request, principal }) => {
+    const me = requirePrincipal(principal);
+    const patch = readProfilePatch(await readJsonBody<unknown>(request));
+    try {
+      return json({ user: await updateAuthUserProfile(me.user.id, patch) });
+    } catch (error) {
+      throw profileApiError(error);
+    }
+  });
+
+  /** Upload a profile picture as the raw request body (PNG, JPEG, WebP, or GIF). */
+  router.put("/api/auth/me/avatar", async ({ request, principal }) => {
+    const me = requirePrincipal(principal);
+    const bytes = await readImageBody(request);
+    try {
+      return json({ user: await setAuthUserAvatar(me.user.id, bytes) });
+    } catch (error) {
+      throw profileApiError(error);
+    }
+  });
+
+  router.delete("/api/auth/me/avatar", async ({ principal }) => {
+    const me = requirePrincipal(principal);
+    return json({ user: await removeAuthUserAvatar(me.user.id) });
+  });
+
+  /**
+   * Profile pictures are served by user id. With a session, only users of the same
+   * Project Space are visible; with authentication off the dashboard is open anyway.
+   */
+  router.get("/api/auth/users/:userId/avatar", async ({ params, principal }) => {
+    const found = await readAuthUserAvatar(params["userId"]!);
+    const sameSpace = !principal || (found
+      && found.user.scope_type === principal.user.scope_type
+      && found.user.scope_id === principal.user.scope_id);
+    if (!found || !sameSpace) throw new ApiError("No profile picture.", { status: 404, code: "AVATAR_NOT_FOUND" });
+    return new Response(found.bytes, {
+      headers: {
+        "Content-Type": found.content_type,
+        "Content-Length": String(found.bytes.byteLength),
+        "Cache-Control": "private, max-age=300",
+        ETag: `"${found.user.avatar!.sha256}"`,
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      },
+    });
+  });
+
+  /** Link the signed-in user's own GitHub account with a personal access token. */
+  router.post("/api/auth/me/github", async ({ request, principal }) => {
+    const me = requirePrincipal(principal);
+    const body = await readJsonBody<{ token?: unknown }>(request);
+    const { token, account } = await verifyGitHubToken(body.token);
+    const scope = userGitHubSecretScope(me.user.id);
+    try {
+      await writeProviderSecret(scope, "github", token);
+    } catch {
+      throw new ApiError("GitHub was verified, but Konductor could not store its token.", {
+        status: 500,
+        code: "GITHUB_SECRET_STORE_FAILED",
+      });
+    }
+    const user = await setAuthUserGitHub(me.user.id, account);
+    await audit("auth.github_connect", "allowed", me.user.email, { user_id: me.user.id, github_login: account.login });
+    return json({ user }, 201);
+  });
+
+  router.delete("/api/auth/me/github", async ({ principal }) => {
+    const me = requirePrincipal(principal);
+    await removeProviderSecret(userGitHubSecretScope(me.user.id), "github");
+    const user = await setAuthUserGitHub(me.user.id, null);
+    await audit("auth.github_disconnect", "allowed", me.user.email, { user_id: me.user.id });
+    return json({ user });
   });
 }

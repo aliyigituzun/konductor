@@ -27,6 +27,7 @@ const base = {
   title: "Ship login",
   status: "todo" as const,
   related_feature_item_ids: ["login"],
+  related_phase_ids: [],
   related_asset_ids: [],
   feature_item_id: "login",
   creates_feature: false,
@@ -39,8 +40,8 @@ test("to-dos are created, listed, patched and deleted in SQLite", async () => {
   expect((await createTodo(dir, base)).id).toBe("ship-login-2");
   await expect(createTodo(dir, { ...base, id: "ship-login" })).rejects.toThrow("already exists");
 
-  const updated = await updateTodo(dir, "ship-login", { status: "done", imminent: true });
-  expect(updated).toMatchObject({ status: "done", imminent: true, title: "Ship login" });
+  const updated = await updateTodo(dir, "ship-login", { title: "Ship release", description: "Verify rollout", status: "done", imminent: true, related_phase_ids: ["release"] });
+  expect(updated).toMatchObject({ title: "Ship release", description: "Verify rollout", status: "done", imminent: true, related_phase_ids: ["release"] });
   expect(await readTodo(dir, "ship-login")).toEqual(updated);
   expect((await listTodos(dir)).map((todo) => todo.id)).toEqual(["ship-login", "ship-login-2"]);
 

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import type { Decision, KonductorConfig, StatusSnapshot } from "../../lib/types.js";
 import { DecisionDialog, impactColor } from "./DecisionDialog.js";
 import "./Decisions.css";
+import { CheckCircleFillIcon, ChevronRightIcon } from "../icons.js";
 
 interface DecisionsPanelProps {
   projectId: string;
@@ -34,7 +35,7 @@ export function DecisionsPanel({ projectId, decisions, snap, config, onChanged }
   return (
     <details id="sec-decisions" className="k-section st__anchor" open>
       <summary className="k-section__header k-section__summary">
-        <span className="k-chevron" aria-hidden="true">›</span>
+        <ChevronRightIcon className="k-chevron" />
         Decisions
         <span className="k-section__count">{open.length}</span>
         <span className="k-spacer" />
@@ -82,7 +83,7 @@ export function DecisionsPanel({ projectId, decisions, snap, config, onChanged }
                   <tr key={decision.id} className="dc__row" onClick={() => setDialog({ open: true, decisionId: decision.id })}>
                     <td className="k-muted">{decision.outcome ? shortDate(decision.outcome.resolved_at) : "—"}</td>
                     <td><button type="button" className="dc__row-btn">{decision.title}</button></td>
-                    <td className="k-truncate" style={{ maxWidth: 320 }}><span className="k-glyph" style={{ color: "var(--success)" }}>✓</span> {chosenTitle(decision)}</td>
+                    <td className="k-truncate" style={{ maxWidth: 320 }}><span className="k-glyph" style={{ color: "var(--success)" }}><CheckCircleFillIcon /></span> {chosenTitle(decision)}</td>
                     <td className="k-num">{decision.feature_item_ids.length}</td>
                     <td className="k-muted">{decision.outcome?.handoff_run_id ? <span className="k-mono">{decision.outcome.handoff_run_id.slice(0, 8)}</span> : "—"}</td>
                   </tr>

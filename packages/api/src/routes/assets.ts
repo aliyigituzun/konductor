@@ -3,16 +3,22 @@ import { readFile } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import {
   addAssetVariation,
+  appendUpdate,
   createAssetBucket,
+  createAssetRequest,
   createManagedAsset,
   deleteAssetVariation,
   deleteManagedAsset,
   deleteAssetBucket,
+  findOpenAssetRequest,
+  listOpenAssetRequests,
   moveAssetBucket,
   moveManagedAsset,
   readAssetLibrary,
   readConfig,
+  readStatus,
   repoLocal,
+  resolveAssetRequest,
   setAssetVariationUsed,
   updateAssetBucketMetadata,
   updateAssetBucketSettings,
@@ -20,8 +26,10 @@ import {
   writeConfig,
   type AssetUploadInput,
 } from "@konductor/store";
+import type { ManagedAsset, RegistryEntry, TodoItem } from "@konductor/schema";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 import { requireProject } from "./projects.js";
+import { validatePhaseIds } from "./todos.js";
 
 function badRequest(error: unknown): never {
   throw new ApiError(error instanceof Error ? error.message : String(error), {
@@ -32,14 +40,41 @@ function badRequest(error: unknown): never {
 
 const defaultSettings = () => AssetManagerConfigSchema.parse({});
 
+type AssetRequestBody = { note?: unknown; phase_ids?: unknown };
+
+/** Phase ids are checked against the snapshot before anything is written. */
+async function validateRequestBody(repoPath: string, body: AssetRequestBody | undefined): Promise<{ note?: string; phase_ids: string[] }> {
+  if (body === undefined) return { phase_ids: [] };
+  if (typeof body !== "object" || body === null) badRequest(new Error("request must be an object."));
+  if (body.note !== undefined && typeof body.note !== "string") badRequest(new Error("Request note must be text."));
+  const phaseIds = body.phase_ids === undefined
+    ? []
+    : validatePhaseIds((await readStatus(repoPath)) ?? { feature_phases: [] }, body.phase_ids);
+  return { ...(typeof body.note === "string" ? { note: body.note } : {}), phase_ids: phaseIds };
+}
+
+async function raiseAssetRequest(entry: RegistryEntry, asset: ManagedAsset, request: { note?: string; phase_ids: string[] }): Promise<TodoItem> {
+  const todo = await createAssetRequest(entry.repo_path, { asset_id: asset.id, asset_name: asset.name, ...request });
+  await appendUpdate(entry.repo_path, {
+    kind: "milestone",
+    subject: "todo",
+    action: "created",
+    message: `Asset requested "${asset.name}"`,
+    agent: "dashboard",
+    source: "dashboard",
+  });
+  return todo;
+}
+
 export function registerAssetRoutes(router: Router): void {
   router.get("/api/project/:id/assets", async ({ params }) => {
     const entry = await requireProject(params["id"]!);
-    const [config, library] = await Promise.all([
+    const [config, library, requests] = await Promise.all([
       readConfig(entry.repo_path),
       readAssetLibrary(entry.repo_path),
+      listOpenAssetRequests(entry.repo_path),
     ]);
-    return json({ settings: config?.assets ?? defaultSettings(), library });
+    return json({ settings: config?.assets ?? defaultSettings(), library, requests });
   });
 
   router.put("/api/project/:id/assets/settings", async ({ params, request }) => {
@@ -163,27 +198,61 @@ export function registerAssetRoutes(router: Router): void {
       name?: string;
       metadata?: unknown;
       upload?: AssetUploadInput;
+      request?: AssetRequestBody;
     }>(request);
-    if (!body.bucket_id || !body.name || !body.upload) {
-      throw new ApiError("bucket_id, name, and upload are required.", {
+    // An asset may start empty: a request (or a plain placeholder) needs no file.
+    if (!body.bucket_id || !body.name) {
+      throw new ApiError("bucket_id and name are required.", {
         status: 400,
         code: "ASSET_FIELDS_REQUIRED",
       });
     }
     const metadata = AssetMetadataSchema.safeParse(body.metadata ?? {});
     if (!metadata.success) return badRequest(metadata.error);
+    const requestInput = body.request === undefined ? null : await validateRequestBody(entry.repo_path, body.request);
     try {
-      return json(
-        await createManagedAsset(
-          entry.repo_path,
-          { bucket_id: body.bucket_id, name: body.name, metadata: metadata.data, upload: body.upload },
-          { kind: "user" },
-        ),
-        201,
+      const asset = await createManagedAsset(
+        entry.repo_path,
+        { bucket_id: body.bucket_id, name: body.name, metadata: metadata.data, ...(body.upload ? { upload: body.upload } : {}) },
+        { kind: "user" },
       );
+      const requestTodo = requestInput ? await raiseAssetRequest(entry, asset, requestInput) : null;
+      return json({ ...asset, ...(requestTodo ? { request: requestTodo } : {}) }, 201);
     } catch (error) {
       return badRequest(error);
     }
+  });
+
+  router.post("/api/project/:id/assets/items/:assetId/request", async ({ params, request }) => {
+    const entry = await requireProject(params["id"]!);
+    const body = await readJsonBody<AssetRequestBody>(request);
+    const library = await readAssetLibrary(entry.repo_path);
+    const asset = library.assets.find((item) => item.id === params["assetId"]!);
+    if (!asset) throw new ApiError("Asset was not found.", { status: 404, code: "ASSET_NOT_FOUND" });
+    const requestInput = await validateRequestBody(entry.repo_path, body);
+    try {
+      return json(await raiseAssetRequest(entry, asset, requestInput), 201);
+    } catch (error) {
+      return badRequest(error);
+    }
+  });
+
+  router.post("/api/project/:id/assets/items/:assetId/request/resolve", async ({ params }) => {
+    const entry = await requireProject(params["id"]!);
+    const library = await readAssetLibrary(entry.repo_path);
+    const asset = library.assets.find((item) => item.id === params["assetId"]!);
+    if (!asset) throw new ApiError("Asset was not found.", { status: 404, code: "ASSET_NOT_FOUND" });
+    const resolved = await resolveAssetRequest(entry.repo_path, asset.id);
+    if (!resolved) throw new ApiError("Asset has no open request.", { status: 404, code: "ASSET_REQUEST_NOT_FOUND" });
+    await appendUpdate(entry.repo_path, {
+      kind: "brief",
+      subject: "todo",
+      action: "success",
+      message: `Asset request "${asset.name}" resolved`,
+      agent: "dashboard",
+      source: "dashboard",
+    });
+    return json(resolved);
   });
 
   router.put("/api/project/:id/assets/items/:assetId/metadata", async ({ params, request }) => {
@@ -224,11 +293,22 @@ export function registerAssetRoutes(router: Router): void {
   router.post("/api/project/:id/assets/items/:assetId/variations", async ({ params, request }) => {
     const entry = await requireProject(params["id"]!);
     const body = await readJsonBody<AssetUploadInput>(request);
+    const assetId = params["assetId"]!;
+    // The store closes the open request on an operator upload; log that here.
+    const openRequest = await findOpenAssetRequest(entry.repo_path, assetId);
     try {
-      return json(
-        await addAssetVariation(entry.repo_path, params["assetId"]!, body, { kind: "user" }),
-        201,
-      );
+      const variation = await addAssetVariation(entry.repo_path, assetId, body, { kind: "user" });
+      if (openRequest) {
+        await appendUpdate(entry.repo_path, {
+          kind: "brief",
+          subject: "todo",
+          action: "success",
+          message: `${openRequest.title} resolved by upload`,
+          agent: "dashboard",
+          source: "dashboard",
+        });
+      }
+      return json(variation, 201);
     } catch (error) {
       return badRequest(error);
     }

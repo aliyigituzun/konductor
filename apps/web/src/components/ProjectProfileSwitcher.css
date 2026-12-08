@@ -56,4 +56,4 @@
 .pps__item:hover { background: var(--bg-hover); }
 .pps__item--active { background: var(--bg-active); }
 .pps__sep { border-top: 1px solid var(--border-subtle); margin: 4px 0; }
-.pps__settings { width: 24px; text-align: center; color: var(--text-secondary); }
+.pps__settings { flex: none; margin: 0 4px; color: var(--text-secondary); }

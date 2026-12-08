@@ -1,19 +1,23 @@
 #!/usr/bin/env bun
 import { runInit } from "./commands/init.js";
 import { runSetup } from "./commands/setup.js";
+import { runConnect } from "./commands/connect.js";
+import { runRemote } from "./commands/remote.js";
 import { runProjects } from "./commands/projects.js";
 import { runStatus } from "./commands/status.js";
 import { runIssues } from "./commands/issues.js";
 import { runStats } from "./commands/stats.js";
 import { runSync } from "./commands/sync.js";
 import { runDashboard } from "./commands/dashboard.js";
-import { runMcpServe } from "./commands/mcp.js";
+import { runMcpConfig, runMcpServe } from "./commands/mcp.js";
+import { runStart, runStop } from "./commands/start.js";
 import { runDoctor } from "./commands/doctor.js";
 import { runTelemetry } from "./commands/telemetry.js";
 import { runDelete } from "./commands/delete.js";
 import { runHost } from "./commands/host.js";
 import { runRun } from "./commands/run.js";
 import { runAgent } from "./commands/agent.js";
+import { runEnv, runMemory, runSession } from "./commands/session.js";
 import { runAdapters } from "./commands/adapters.js";
 import { runTokens } from "./commands/tokens.js";
 import { runPorts } from "./commands/ports.js";
@@ -31,6 +35,9 @@ ${fmt.bold("Usage:")}
 
 ${fmt.bold("Commands:")}
   setup             One-time machine bootstrap (generates the /root key)
+  setup --server    Set this machine up as a team server
+  connect <url>     Sign in to a team server and save it as a remote
+  remote list       Show saved remotes (use <name>, remove <name>)
   init              Initialize this repo for Konductor
   delete            Remove a project from Konductor
   projects          List all registered projects (flags moved/missing ones)
@@ -38,9 +45,11 @@ ${fmt.bold("Commands:")}
   issues            Show blockers, decisions, and dependencies
   stats             Show token and telemetry stats
   sync              Write history snapshot
-  host start        Start the local agent host daemon
-  host stop         Stop the local agent host daemon
-  host status       Show host daemon status
+  start             Start the host and the dashboard, then open it
+  start --headless  Start only the host (no dashboard process, no browser)
+  start --status    Show host, dashboard, and MCP endpoint state
+  stop              Stop the dashboard and the host
+  host start|stop|status  Deprecated aliases of start --headless / stop / start --status
   agent start       Launch a coding agent on a task
   agent list        Show the live agent fleet
   agent send        Send a follow-up message to a live agent
@@ -49,6 +58,10 @@ ${fmt.bold("Commands:")}
   agent explain     Explain how that status was decided
   agent stop        Stop a live agent
   agent attach      Attach your terminal to an agent's pane
+  session list      Sessions in this project (show, tail, send, resume, fork,
+                    attach, handback, stop, archive; --remote <name>)
+  memory list       Project memory (search, add, pin, archive, consolidate)
+  env list          Environments in this project (providers)
   adapters list     Show supported agents and whether they are installed
   adapters show     Show one adapter's invocation details
   adapters setup    Prepare isolated MCP config for an agent harness
@@ -70,8 +83,9 @@ ${fmt.bold("Commands:")}
   telemetry start   Start background OTEL receiver
   telemetry stop    Stop background OTEL receiver
   telemetry status  Show receiver status
-  dashboard         Launch the local dashboard
-  mcp serve         Start the MCP server for Claude Code (stdio, stays running)
+  dashboard         Deprecated alias of start --dev
+  mcp serve         Start the MCP server (stdio; local project, or --host/--remote)
+  mcp config        Print MCP config blocks per adapter for a host's /mcp endpoint
   doctor            Check your Konductor setup
 
 ${fmt.bold("Options:")}
@@ -80,8 +94,14 @@ ${fmt.bold("Options:")}
   --keep-local   (delete only) Remove from registry only, keep local files
   --force, -f    (delete only) Skip confirmation prompt
   --dry-run      (delete only) Preview what would be deleted without acting
-  --background   (dashboard) Run Vite in background and return
-  --stop         (dashboard) Stop a background dashboard process
+  --foreground   (start) Stay attached; Ctrl-C stops what this invocation started
+  --dev          (start) Run the Vite dev server instead of the built dashboard
+  --port, --bind (start) Host port and bind address (non-loopback needs auth enabled)
+  --open, --no-open (start) Force or suppress opening the browser
+  --host <url>   (mcp serve, mcp config) Use a Konductor host over HTTP
+  --remote <name> (mcp serve, mcp config) Use a saved remote
+  --project <id> (mcp serve, mcp config) Project on the host (optional for single-project tokens)
+  --adapter <id> (mcp config) Print one block: claude_code, codex, gemini, opencode, stdio
   --task, -t     (agent start) One-line task text
   --task-file    (agent start) File holding a longer brief
   --profile      (agent start) Agent profile to launch (harness + provider + model)
@@ -90,12 +110,17 @@ ${fmt.bold("Options:")}
   --slug         (agent start) Name to address this agent by
   --worktree     (agent start) Give the agent its own git worktree
   --scrollback   (agent read) Read history instead of the visible screen
-  --token-file   (mcp serve) Read an external access token from a protected file
+  --token-file   (mcp serve, connect) Read an access token from a protected file
+  --public-url, --bind, --admin-email, --admin-name, --admin-password-file,
+  --default-environment, --e2b-key-file, --daytona-key-file, --modal-token-file,
+  --anthropic-key-file, --tls, --service systemd|launchd|none, --yes
+                 (setup --server) Answer every prompt from flags
+  --name, --token (connect) Remote name; paste a token instead of signing in
   --help         Show this help message
 
 ${fmt.bold("Examples:")}
   konductor init
-  konductor host start
+  konductor start
   konductor agent start --slug login --task "Fix the failing auth tests"
   konductor agent list
   konductor agent send login "also update the docs"
@@ -113,7 +138,14 @@ async function main() {
 
   switch (command) {
     case "setup":
-      await runSetup();
+      await runSetup(rest);
+      break;
+    case "connect":
+      await runConnect(rest);
+      break;
+    case "remote":
+    case "remotes":
+      await runRemote(rest);
       break;
     case "init":
       await runInit(rest);
@@ -147,6 +179,18 @@ async function main() {
     case "agents":
       await runAgent(rest);
       break;
+    case "session":
+    case "sessions":
+      await runSession(rest);
+      break;
+    case "memory":
+      await runMemory(rest);
+      break;
+    case "env":
+    case "envs":
+    case "environments":
+      await runEnv(rest);
+      break;
     case "adapters":
       await runAdapters(rest);
       break;
@@ -161,15 +205,23 @@ async function main() {
     case "ports":
       await runPorts(rest);
       break;
+    case "start":
+      await runStart(rest);
+      break;
+    case "stop":
+      await runStop(rest);
+      break;
     case "dashboard":
       await runDashboard(rest);
       break;
     case "mcp":
       if (rest[0] === "serve") {
         await runMcpServe(rest.slice(1));
+      } else if (rest[0] === "config") {
+        await runMcpConfig(rest.slice(1));
       } else {
         console.error(`Unknown mcp subcommand: ${rest[0]}`);
-        console.error("Usage: konductor mcp serve");
+        console.error("Usage: konductor mcp serve [--host <url> | --remote <name>] [--project <id>] | konductor mcp config");
         process.exit(1);
       }
       break;

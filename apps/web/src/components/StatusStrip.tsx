@@ -1,5 +1,6 @@
 import React from "react";
 import type { StatusSnapshot } from "../lib/types.js";
+import { InfoIcon } from "./icons.js";
 import "./StatusStrip.css";
 
 interface StatusStripProps {
@@ -29,12 +30,12 @@ export function StatusStrip({ snap, activeRuns, onShowInfo }: StatusStripProps) 
       <span className="k-spacer" />
       <button
         type="button"
-        className="k-btn k-btn--ghost k-btn--icon k-btn--sm k-mono"
+        className="k-btn k-btn--ghost k-btn--icon k-btn--sm"
         onClick={onShowInfo}
         aria-label="Project paths"
         title="Project paths"
       >
-        i
+        <InfoIcon />
       </button>
     </div>
   );

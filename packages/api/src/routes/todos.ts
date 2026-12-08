@@ -1,4 +1,4 @@
-import { appendUpdate, createTodo, readAssetLibrary, readStatus, readTodo, updateTodo } from "@konductor/store";
+import { appendUpdate, createTodo, diffStatusSnapshots, readAssetLibrary, readStatus, readTodo, updateTodo, writeStatus } from "@konductor/store";
 import type { FeatureItemStatus, StatusSnapshot } from "@konductor/schema";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 import { requireProject } from "./projects.js";
@@ -9,6 +9,7 @@ type CreateTodoBody = {
   description?: string;
   status?: FeatureItemStatus;
   related_feature_item_ids?: string[];
+  related_phase_ids?: string[];
   related_asset_ids?: string[];
   creates_feature?: boolean;
   category_id?: string;
@@ -18,7 +19,7 @@ type CreateTodoBody = {
 
 function assertStatus(status: unknown): FeatureItemStatus {
   if (status === undefined) return "todo";
-  if (["todo", "in_progress", "blocked", "done"].includes(String(status))) return status as FeatureItemStatus;
+  if (["todo", "needs_revision", "blocked", "done"].includes(String(status))) return status as FeatureItemStatus;
   throw new ApiError("To-do status is invalid.", { status: 400, code: "INVALID_TODO_STATUS" });
 }
 
@@ -36,6 +37,18 @@ function validateFeatureIds(status: StatusSnapshot, ids: unknown): string[] {
   const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
   const missing = unique.filter((id) => !known.has(id));
   if (missing.length) throw new ApiError(`Unknown feature: ${missing.join(", ")}.`, { status: 400, code: "FEATURE_NOT_FOUND" });
+  return unique;
+}
+
+export function validatePhaseIds(status: Pick<StatusSnapshot, "feature_phases">, ids: unknown): string[] {
+  if (ids === undefined) return [];
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
+    throw new ApiError("Related phases must be a list of phase IDs.", { status: 400, code: "INVALID_PHASE_IDS" });
+  }
+  const known = new Set((status.feature_phases ?? []).map((phase) => phase.id));
+  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  const missing = unique.filter((id) => !known.has(id));
+  if (missing.length) throw new ApiError(`Unknown phase: ${missing.join(", ")}.`, { status: 400, code: "PHASE_NOT_FOUND" });
   return unique;
 }
 
@@ -60,8 +73,11 @@ export function registerTodoRoutes(router: Router): void {
 
     let status = requireStatus(await readStatus(entry.repo_path));
     const relatedFeatureIds = validateFeatureIds(status, body.related_feature_item_ids);
+    const relatedPhaseIds = validatePhaseIds(status, body.related_phase_ids);
     const relatedAssetIds = await validateAssetIds(entry.repo_path, body.related_asset_ids);
-    const createsFeature = body.creates_feature !== false;
+    // A to-do is independent work by default. Creating it must never silently
+    // add a feature; the legacy explicit opt-in remains available to API clients.
+    const createsFeature = body.creates_feature === true;
     let featureItemId: string | null = null;
     if (createsFeature) {
       const created = await createFeatureItem(entry.repo_path, {
@@ -80,6 +96,7 @@ export function registerTodoRoutes(router: Router): void {
       title,
       status: assertStatus(body.status),
       related_feature_item_ids: [...new Set([...relatedFeatureIds, ...(featureItemId ? [featureItemId] : [])])],
+      related_phase_ids: relatedPhaseIds,
       related_asset_ids: relatedAssetIds,
       feature_item_id: featureItemId,
       creates_feature: createsFeature,
@@ -87,6 +104,22 @@ export function registerTodoRoutes(router: Router): void {
       ...(body.description?.trim() ? { description: body.description.trim() } : {}),
     });
     const todoId = todo.id;
+    if (todo.status !== "done" && relatedFeatureIds.length > 0) {
+      const relatedFeatureIdSet = new Set(relatedFeatureIds);
+      const nextStatus: StatusSnapshot = {
+        ...status,
+        features: (status.features ?? []).map((category) => ({
+          ...category,
+          items: category.items.map((item) => (
+            relatedFeatureIdSet.has(item.id) ? { ...item, status: "needs_revision" } : item
+          )),
+        })),
+      };
+      await writeStatus(entry.repo_path, nextStatus);
+      for (const update of diffStatusSnapshots(status, nextStatus)) {
+        await appendUpdate(entry.repo_path, { ...update, agent: "dashboard", source: "dashboard" });
+      }
+    }
     await appendUpdate(entry.repo_path, {
       kind: "milestone",
       subject: "todo",
@@ -101,17 +134,39 @@ export function registerTodoRoutes(router: Router): void {
 
   router.put("/api/project/:id/todos/:todoId", async ({ params, request }) => {
     const entry = await requireProject(params["id"]!);
-    const body = await readJsonBody<Pick<CreateTodoBody, "status" | "related_feature_item_ids" | "related_asset_ids" | "creates_feature" | "imminent">>(request);
+    const body = await readJsonBody<Pick<CreateTodoBody, "title" | "description" | "status" | "related_feature_item_ids" | "related_phase_ids" | "related_asset_ids" | "creates_feature" | "imminent"> & { feature_item_id?: string | null }>(request);
     const status = requireStatus(await readStatus(entry.repo_path));
     const todoId = params["todoId"]!;
     const existing = await readTodo(entry.repo_path, todoId);
     if (!existing) throw new ApiError("To-do not found.", { status: 404, code: "TODO_NOT_FOUND" });
+    if (body.title !== undefined && (typeof body.title !== "string" || !body.title.trim())) {
+      throw new ApiError("A to-do title is required.", { status: 400, code: "TITLE_REQUIRED" });
+    }
+    if (body.description !== undefined && typeof body.description !== "string") {
+      throw new ApiError("To-do description must be text.", { status: 400, code: "INVALID_DESCRIPTION" });
+    }
     const related = body.related_feature_item_ids === undefined ? undefined : validateFeatureIds(status, body.related_feature_item_ids);
+    const relatedPhases = body.related_phase_ids === undefined ? undefined : validatePhaseIds(status, body.related_phase_ids);
     const relatedAssets = body.related_asset_ids === undefined ? undefined : await validateAssetIds(entry.repo_path, body.related_asset_ids);
+    let featureItemId: string | null | undefined;
+    if (body.feature_item_id !== undefined) {
+      if (body.feature_item_id === null) featureItemId = null;
+      else if (typeof body.feature_item_id === "string") {
+        const [validated] = validateFeatureIds(status, [body.feature_item_id]);
+        if (!validated) throw new ApiError("Feature ID is invalid.", { status: 400, code: "INVALID_FEATURE_ID" });
+        featureItemId = validated;
+      } else {
+        throw new ApiError("Feature ID is invalid.", { status: 400, code: "INVALID_FEATURE_ID" });
+      }
+    }
     await updateTodo(entry.repo_path, todoId, {
+      ...(body.title === undefined ? {} : { title: body.title.trim() }),
+      ...(body.description === undefined ? {} : { description: body.description.trim() || undefined }),
       ...(body.status === undefined ? {} : { status: assertStatus(body.status) }),
       ...(related === undefined ? {} : { related_feature_item_ids: related }),
+      ...(relatedPhases === undefined ? {} : { related_phase_ids: relatedPhases }),
       ...(relatedAssets === undefined ? {} : { related_asset_ids: relatedAssets }),
+      ...(featureItemId === undefined ? {} : { feature_item_id: featureItemId }),
       ...(body.creates_feature === undefined ? {} : { creates_feature: body.creates_feature }),
       ...(body.imminent === undefined ? {} : { imminent: body.imminent === true }),
     });

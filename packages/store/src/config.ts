@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import {
   KonductorConfigSchema,
+  MemorySettingsSchema,
   type KonductorConfig,
   type AgentProfile,
   type PromptPack,
@@ -26,10 +27,10 @@ export function defaultPromptPack(): PromptPack {
     id: "konductor-default",
     title: "Konductor Default",
     instructions:
-      "Work as the active coding agent for this project. Start by understanding the assigned run context and the current project state before you edit code. Inspect the relevant code paths first, then implement the smallest correct change. If Konductor MCP is available, call get_run_context, get_project_context, and get_current_status at the start. Use write_update after repository inspection, after meaningful implementation steps, and whenever you hit a blocker or scope change. If you complete or materially change the selected feature, call write_status before you finish so the dashboard reflects the real outcome. Do not claim success unless the code changes landed and you either wrote status through MCP or explicitly explain why you could not.",
+      "Work as the active coding agent for this project. Start by understanding the assigned run context and the current project state before you edit code. Inspect the relevant code paths first, then implement the smallest correct change. If Konductor MCP is available, call get_run_context, get_project_context, and get_current_status at the start. Use write_update after repository inspection, after meaningful implementation steps, and whenever you hit a blocker or scope change. Use create_todo for new agent-owned work and update_todo with status done when you complete a selected to-do; write_status cannot change to-dos. If you complete or materially change the selected feature, call write_status before you finish so the dashboard reflects the real outcome. Do not claim success unless the code changes landed and you either wrote status through MCP or explicitly explain why you could not.",
     file_refs: [],
     mcp_reminder:
-      "Konductor MCP should be available in this repo. Use it early, keep updates flowing through write_update, and persist the final tracked state with write_status whenever the task outcome changes project status.",
+      "Konductor MCP should be available in this repo. Use it early, keep updates flowing through write_update, use create_todo and update_todo for to-do lifecycle changes, and persist feature status changes with write_status.",
   };
 }
 
@@ -129,6 +130,14 @@ export function normalizeConfig(raw: unknown): KonductorConfig {
     agent: data["agent"] as KonductorConfig["agent"],
     assets: data["assets"] as KonductorConfig["assets"],
     preview: data["preview"] as KonductorConfig["preview"],
+    features: {
+      wiki_enabled: true,
+      assets_enabled: true,
+      reviews_enabled: true,
+      ...((data["features"] ?? {}) as Partial<NonNullable<KonductorConfig["features"]>>),
+    },
+    // Rebuilt field by field like everything above, so new keys survive normalization.
+    memory: MemorySettingsSchema.parse(data["memory"] ?? {}),
   };
 
   return KonductorConfigSchema.parse(normalized);

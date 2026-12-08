@@ -24,7 +24,7 @@ import {
   writeConfig,
 } from "@konductor/store";
 import type { KonductorConfig, RegistryEntry, StatusSnapshot } from "@konductor/schema";
-import { KonductorConfigSchema } from "@konductor/schema";
+import { KonductorConfigSchema, ProjectFeatureFlagsSchema } from "@konductor/schema";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 
 const MANAGED_DOCS_DIR = "docs";
@@ -324,6 +324,28 @@ export function registerProjectRoutes(router: Router): void {
       active_runs: runs.filter((run) => isActive(run.status)),
       past_runs: runs.filter((run) => !isActive(run.status)),
     });
+  });
+
+  router.put("/api/project/:id/config/features", async ({ params, request }) => {
+    const entry = await requireProject(params["id"]!);
+    const current = await readConfig(entry.repo_path);
+    if (!current) {
+      throw new ApiError("Project has no konductor.config.json.", {
+        status: 400,
+        code: "CONFIG_MISSING",
+      });
+    }
+    const parsed = ProjectFeatureFlagsSchema.safeParse(await readJsonBody<unknown>(request));
+    if (!parsed.success) {
+      throw new ApiError("Feature toggles are invalid.", {
+        status: 400,
+        code: "PROJECT_FEATURES_INVALID",
+        details: parsed.error.errors.map((issue) => `${issue.path.join(".")}: ${issue.message}`),
+      });
+    }
+    const next = KonductorConfigSchema.parse({ ...current, features: parsed.data });
+    await writeConfig(entry.repo_path, next);
+    return json({ features: next.features });
   });
 
   router.post("/api/project/:id/telemetry/reset", async ({ params }) => {

@@ -19,6 +19,7 @@ import {
   updateAssetBucketSettings,
   updateManagedAssetMetadata,
 } from "./assets.js";
+import { createAssetRequest, findOpenAssetRequest, listAssetRequests, listOpenAssetRequests, resolveAssetRequest } from "./asset-requests.js";
 
 describe("asset library", () => {
   let cwd: string;
@@ -177,5 +178,52 @@ describe("asset library", () => {
     await writeFile(paths.assetsIndex, JSON.stringify({ schema_version: "0.1.0", buckets: [bucket], assets: [], updated_at: new Date().toISOString() }));
     expect((await readAssetLibrary(cwd)).buckets.find((item) => item.id === "legacy")?.parent_id).toBe(null);
     expect((await readAssetLibrary(cwd)).buckets.find((item) => item.id === "legacy")?.color).toBe("gray");
+  });
+});
+
+describe("asset requests", () => {
+  let cwd: string;
+
+  beforeEach(async () => {
+    cwd = await mkdtemp(join(tmpdir(), "konductor-asset-requests-"));
+    await writeFile(join(cwd, "a.png"), "variation-a");
+  });
+
+  afterEach(async () => {
+    await rm(cwd, { recursive: true, force: true });
+  });
+
+  test("creates placeholder assets without an upload, even in agent-locked folders", async () => {
+    const bucket = await createAssetBucket(cwd, { title: "Marketing", prevent_agent_uploads: true });
+    const asset = await createManagedAsset(cwd, { bucket_id: bucket.id, name: "Launch banner" }, { kind: "agent", run_id: "run-1", profile_id: "codex" });
+    expect(asset.variations).toEqual([]);
+    await expect(createManagedAsset(cwd, {
+      bucket_id: bucket.id, name: "Real upload", upload: { file_name: "a.png", source_project_path: "a.png" },
+    }, { kind: "agent", run_id: "run-1", profile_id: "codex" })).rejects.toThrow("Agent uploads are disabled");
+  });
+
+  test("raises one open request per asset, closes it on operator upload only, and drops it with the asset", async () => {
+    const bucket = await createAssetBucket(cwd, { title: "Checkout" });
+    const asset = await createManagedAsset(cwd, { bucket_id: bucket.id, name: "Hero render" }, { kind: "user" });
+    const request = await createAssetRequest(cwd, { asset_id: asset.id, asset_name: asset.name, note: "Needs a 2x export", phase_ids: ["polish", "polish"] });
+    expect(request).toMatchObject({ kind: "asset_request", requested_asset_id: asset.id, related_asset_ids: [asset.id], related_phase_ids: ["polish"], description: "Needs a 2x export", status: "todo", creates_feature: false });
+    expect(request.title).toBe("Asset request: Hero render");
+    await expect(createAssetRequest(cwd, { asset_id: asset.id, asset_name: asset.name })).rejects.toThrow("already has an open request");
+    expect((await listOpenAssetRequests(cwd)).map((todo) => todo.id)).toEqual([request.id]);
+
+    await addAssetVariation(cwd, asset.id, { file_name: "a.png", source_project_path: "a.png" }, { kind: "agent", run_id: "run-1", profile_id: "codex" });
+    expect(await findOpenAssetRequest(cwd, asset.id)).not.toBeNull();
+
+    await addAssetVariation(cwd, asset.id, { file_name: "a.png", source_project_path: "a.png" }, { kind: "user" });
+    expect(await findOpenAssetRequest(cwd, asset.id)).toBeNull();
+    expect((await listAssetRequests(cwd))[0]?.status).toBe("done");
+
+    const again = await createAssetRequest(cwd, { asset_id: asset.id, asset_name: asset.name });
+    expect(await resolveAssetRequest(cwd, asset.id)).toMatchObject({ id: again.id, status: "done" });
+    expect(await resolveAssetRequest(cwd, asset.id)).toBeNull();
+
+    await createAssetRequest(cwd, { asset_id: asset.id, asset_name: asset.name });
+    await deleteManagedAsset(cwd, asset.id);
+    expect(await listAssetRequests(cwd)).toEqual([]);
   });
 });

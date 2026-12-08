@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { fetchProjectDocs, fetchProjectFiles, formatApiError, type ProjectFileEntry } from "../../lib/registry.js";
 import { FileSearchDialog } from "./FileSearchDialog.js";
+import { ChevronDownIcon, ChevronRightIcon, FileTypeIcon, SearchIcon } from "../icons.js";
 
 interface FileExplorerProps {
   projectId: string;
@@ -9,16 +10,6 @@ interface FileExplorerProps {
 }
 
 type DirState = { entries: ProjectFileEntry[] } | { error: string } | { loading: true };
-
-const IMAGE_EXT = new Set(["png", "jpg", "jpeg", "gif", "webp", "svg", "avif", "ico"]);
-
-function fileIcon(name: string): string {
-  const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
-  if (ext === "md" || ext === "markdown") return "M";
-  if (IMAGE_EXT.has(ext)) return "I";
-  if (ext === "pdf") return "P";
-  return "·";
-}
 
 /**
  * Two groups: root `.md` docs (open by default) and a lazily loaded tree of the
@@ -99,7 +90,7 @@ export function FileExplorer({ projectId, selected, onSelect }: FileExplorerProp
         return (
           <React.Fragment key={entry.path}>
             <button type="button" className="fx__row fx__row--dir" style={{ paddingLeft: indent }} onClick={() => toggleDir(entry.path)}>
-              <span className="fx__arrow">{open ? "▾" : "▸"}</span>
+              <span className="fx__arrow">{open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}</span>
               <span className="fx__name">{entry.name}</span>
             </button>
             {open ? renderDir(entry.path, depth + 1) : null}
@@ -117,7 +108,7 @@ export function FileExplorer({ projectId, selected, onSelect }: FileExplorerProp
           title={entry.path}
         >
           <span className="fx__arrow" />
-          <span className="fx__icon">{fileIcon(entry.name)}</span>
+          <span className="fx__icon"><FileTypeIcon name={entry.name} /></span>
           <span className="fx__name">{entry.name}</span>
         </button>
       );
@@ -128,12 +119,12 @@ export function FileExplorer({ projectId, selected, onSelect }: FileExplorerProp
     <div className="fx">
       <div className="fx__search-wrap">
         <button type="button" className="fx__search" onClick={() => setSearchOpen(true)} aria-haspopup="dialog">
-          <span aria-hidden="true">⌕</span>
+          <SearchIcon />
           <span>Search files</span>
         </button>
       </div>
       <button type="button" className="fx__group" onClick={() => setDocsOpen((v) => !v)} aria-expanded={docsOpen}>
-        <span className="fx__arrow">{docsOpen ? "▾" : "▸"}</span>
+        <span className="fx__arrow">{docsOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}</span>
         Docs
         <span className="k-section__count">{docs?.length ?? ""}</span>
       </button>
@@ -150,14 +141,14 @@ export function FileExplorer({ projectId, selected, onSelect }: FileExplorerProp
             onClick={() => onSelect(file)}
             title={file}
           >
-            <span className="fx__icon">M</span>
+            <span className="fx__icon"><FileTypeIcon name={file} /></span>
             <span className="fx__name">{file}</span>
           </button>
         ))
       )}
 
       <button type="button" className="fx__group" onClick={() => setFilesOpen((v) => !v)} aria-expanded={filesOpen}>
-        <span className="fx__arrow">{filesOpen ? "▾" : "▸"}</span>
+        <span className="fx__arrow">{filesOpen ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}</span>
         Project Files
       </button>
       {filesOpen && renderDir("", 1)}

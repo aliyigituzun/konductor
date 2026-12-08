@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ApiError, fetchProjectFileText, projectFileUrl } from "../../lib/registry.js";
+import { formatBytes } from "../../styles/ui.js";
 
 type Kind = "markdown" | "image" | "pdf" | "text";
 
@@ -13,12 +14,6 @@ function kindOf(path: string): Kind {
   if (IMAGE_EXT.has(ext)) return "image";
   if (ext === "pdf") return "pdf";
   return "text";
-}
-
-function formatBytes(n: number): string {
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 /** A NUL in the first 8 KB is the usual heuristic for "this is not text". */

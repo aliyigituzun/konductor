@@ -15,9 +15,15 @@ import { TodoItemSchema, type TodoItem } from "@konductor/schema";
 
 const LEGACY_IMPORT_SUFFIX = "#todos";
 
-export type CreateTodoInput = Omit<TodoItem, "id"> & { id?: string };
+export type CreateTodoInput = Omit<TodoItem, "id" | "related_phase_ids" | "kind" | "requested_asset_id"> & {
+  id?: string;
+  related_phase_ids?: string[];
+  /** Only asset-requests.ts sets these; plain work to-dos take the schema defaults. */
+  kind?: TodoItem["kind"];
+  requested_asset_id?: string | null;
+};
 
-export type TodoPatch = Partial<Pick<TodoItem, "title" | "description" | "status" | "related_feature_item_ids" | "related_asset_ids" | "feature_item_id" | "creates_feature" | "imminent">>;
+export type TodoPatch = Partial<Pick<TodoItem, "title" | "description" | "status" | "related_feature_item_ids" | "related_phase_ids" | "related_asset_ids" | "feature_item_id" | "creates_feature" | "imminent">>;
 
 function slugify(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");

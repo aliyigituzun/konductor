@@ -16,8 +16,9 @@ import type {
   StatusSnapshot,
 } from "../../lib/types.js";
 import { PromptPackField } from "../agents/PromptPackField.js";
-import { itemStatusColor, itemStatusGlyph } from "../../styles/ui.js";
 import "./Decisions.css";
+import { ModalBackdrop } from "../ModalBackdrop.js";
+import { CheckCircleFillIcon, ItemStatusIcon, XIcon } from "../icons.js";
 
 interface DecisionDialogProps {
   projectId: string;
@@ -118,7 +119,7 @@ function FeatureDraftRows({
             disabled={disabled}
             onClick={() => onChange(drafts.filter((_, i) => i !== index))}
           >
-            ×
+            <XIcon />
           </button>
         </div>
       ))}
@@ -176,7 +177,7 @@ function FeatureLinkPicker({
             {items.map((feature) => (
               <label key={feature.id} className="k-check dc__link">
                 <input type="checkbox" checked={selected.includes(feature.id)} disabled={disabled} onChange={() => toggle(feature.id)} />
-                <span className="k-glyph" style={{ color: itemStatusColor(feature.status) }}>{itemStatusGlyph(feature.status)}</span>
+                <ItemStatusIcon status={feature.status} />
                 <span className="k-truncate">{feature.title}</span>
               </label>
             ))}
@@ -197,7 +198,7 @@ function LinkedFeatureList({ ids, features, projectId }: { ids: string[]; featur
         if (!feature) return <li key={id} className="k-faint">{id} (missing)</li>;
         return (
           <li key={id}>
-            <span className="k-glyph" style={{ color: itemStatusColor(feature.status) }}>{itemStatusGlyph(feature.status)}</span>
+            <ItemStatusIcon status={feature.status} />
             <Link to={`/project/${projectId}/features/${feature.category_id}`}>{feature.title}</Link>
             <span className="k-faint"> · {feature.category_title}</span>
           </li>
@@ -246,13 +247,6 @@ export function DecisionDialog({ projectId, decision, snap, config, onClose, onC
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [busy, onClose]);
 
   // Choosing an option pre-fills the features it says it creates; the operator can edit them.
   function chooseOption(id: string) {
@@ -388,7 +382,7 @@ export function DecisionDialog({ projectId, decision, snap, config, onClose, onC
               disabled={busy || options.length <= 2}
               onClick={() => setOptions((current) => current.filter((_, i) => i !== index))}
             >
-              ×
+              <XIcon />
             </button>
           </div>
           <textarea
@@ -418,7 +412,7 @@ export function DecisionDialog({ projectId, decision, snap, config, onClose, onC
   );
 
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+    <ModalBackdrop locked={busy} onClose={onClose}>
       <form
         className="k-dialog dc__dialog"
         role="dialog"
@@ -431,7 +425,7 @@ export function DecisionDialog({ projectId, decision, snap, config, onClose, onC
           <span className="k-truncate">{heading}</span>
           {decision ? <span className={`k-tag${decision.status === "open" ? " k-tag--accent" : ""}`}>{decision.status}</span> : null}
           <span className="k-spacer" />
-          <button type="button" className="k-dialog__close" aria-label="Close" disabled={busy} onClick={onClose}>×</button>
+          <button type="button" className="k-dialog__close" aria-label="Close" disabled={busy} onClick={onClose}><XIcon /></button>
         </div>
 
         <div className="k-dialog__body dc__body">
@@ -507,7 +501,7 @@ export function DecisionDialog({ projectId, decision, snap, config, onClose, onC
               {mode === "resolved" && decision.outcome ? (
                 <section className="dc__outcome" aria-label="Outcome">
                   <div className="dc__outcome-head">
-                    <span className="k-glyph" style={{ color: "var(--success)" }}>✓</span>
+                    <span className="k-glyph" style={{ color: "var(--success)" }}><CheckCircleFillIcon /></span>
                     <strong>{openEnded ? "Answered" : chosenOption?.title ?? decision.outcome.option_id}</strong>
                   </div>
                   {decision.outcome.answer ? <p className="dc__rationale">{decision.outcome.answer}</p> : null}
@@ -670,6 +664,6 @@ export function DecisionDialog({ projectId, decision, snap, config, onClose, onC
           </div>
         </div>
       </form>
-    </div>
+    </ModalBackdrop>
   );
 }

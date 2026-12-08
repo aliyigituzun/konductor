@@ -1,5 +1,6 @@
 import { useState } from "react";
 import "./ProjectProfileSwitcher.css";
+import { ChevronDownIcon, ChevronUpIcon, GearIcon, PlusIcon } from "./icons.js";
 
 export interface ProjectProfilePreview {
   id: string;
@@ -53,7 +54,7 @@ export function ProjectProfileSwitcher({ activeProfileId, profiles, onSelect, on
           ))}
           <div className="pps__sep" />
           <button type="button" className="pps__item" onClick={() => { onConfigure(); setOpen(false); }}>
-            <span className="pps__settings" aria-hidden="true">⚙</span>
+            <GearIcon className="pps__settings" />
             Configure {active.name}
           </button>
           <div className="pps__sep" />
@@ -73,14 +74,14 @@ export function ProjectProfileSwitcher({ activeProfileId, profiles, onSelect, on
               </div>
             </div>
           ) : (
-            <button type="button" className="pps__item" onClick={() => setCreating(true)}>+ New profile</button>
+            <button type="button" className="pps__item" onClick={() => setCreating(true)}><PlusIcon className="pps__settings" />New profile</button>
           )}
         </div>
       )}
       <button type="button" className="pps__trigger" onClick={() => setOpen((current) => !current)} aria-expanded={open}>
         <span className="pps__dot" style={{ background: active.color }}>{initials(active.name)}</span>
         <span className="k-truncate" style={{ flex: 1, fontWeight: 500 }}>{active.name}</span>
-        <span className="k-faint" style={{ fontSize: 9 }}>{open ? "▼" : "▲"}</span>
+        <span className="k-faint">{open ? <ChevronDownIcon /> : <ChevronUpIcon />}</span>
       </button>
     </div>
   );

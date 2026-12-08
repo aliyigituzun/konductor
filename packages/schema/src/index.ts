@@ -13,3 +13,7 @@ export * from "./configuration.js";
 export * from "./preview.js";
 export * from "./auth.js";
 export * from "./root.js";
+export * from "./session.js";
+export * from "./environment.js";
+export * from "./memory.js";
+export * from "./instance.js";

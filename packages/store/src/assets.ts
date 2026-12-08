@@ -12,6 +12,7 @@ import {
 } from "@konductor/schema";
 import { repoLocal } from "./paths.js";
 import { withDatabase, importDocument, readDocument, writeDocument } from "./database.js";
+import { deleteAssetRequests, resolveAssetRequest } from "./asset-requests.js";
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 export const UNCATEGORIZED_BUCKET_ID = "uncategorized";
@@ -268,9 +269,14 @@ function assertAgentUploadAllowed(bucket: AssetBucket, actor: AssetActor): void 
   }
 }
 
+/**
+ * Creates a logical asset. Without `upload` the asset is an empty placeholder (no
+ * variations), which is how an asset request starts; the folder's agent-upload
+ * lock only guards actual uploads so agents can still request into locked folders.
+ */
 export async function createManagedAsset(
   cwd: string,
-  input: { bucket_id: string; name: string; metadata?: AssetMetadataInput; upload: AssetUploadInput },
+  input: { bucket_id: string; name: string; metadata?: AssetMetadataInput; upload?: AssetUploadInput },
   actor: AssetActor,
 ): Promise<ManagedAsset> {
   const name = input.name.trim();
@@ -280,9 +286,9 @@ export async function createManagedAsset(
   if (!bucket) {
     throw new Error(`Asset folder "${input.bucket_id}" was not found.`);
   }
-  assertAgentUploadAllowed(bucket, actor);
+  if (input.upload) assertAgentUploadAllowed(bucket, actor);
   // UUID storage directories avoid concurrent name allocation collisions.
-  const variation = await buildVariation(cwd, input.bucket_id, randomUUID(), input.upload, actor);
+  const variation = input.upload ? await buildVariation(cwd, input.bucket_id, randomUUID(), input.upload, actor) : null;
   try {
     return mutateLibrary(cwd, (library) => {
       if (!library.buckets.some((item) => item.id === input.bucket_id)) {
@@ -292,13 +298,13 @@ export async function createManagedAsset(
       const asset: ManagedAsset = {
         id: uniqueId(library.assets.map((item) => item.id), name, "asset"),
         bucket_id: input.bucket_id, name, metadata: normalizeMetadata(input.metadata),
-        variations: [variation], created_at: createdAt, updated_at: createdAt,
+        variations: variation ? [variation] : [], created_at: createdAt, updated_at: createdAt,
       };
       library.assets.push(asset);
       return asset;
     });
   } catch (error) {
-    await removeStoredVariation(cwd, variation);
+    if (variation) await removeStoredVariation(cwd, variation);
     throw error;
   }
 }
@@ -314,17 +320,20 @@ export async function addAssetVariation(
   assertAgentUploadAllowed(bucket, actor);
   const variation = await buildVariation(cwd, asset.bucket_id, randomUUID(), input, actor);
   try {
-    return mutateLibrary(cwd, (library) => {
+    mutateLibrary(cwd, (library) => {
       const current = library.assets.find((item) => item.id === assetId);
       if (!current || current.created_at !== asset.created_at) throw new Error(`Asset "${assetId}" was removed.`);
       current.variations.push(variation);
       current.updated_at = now();
-      return variation;
     });
   } catch (error) {
     await removeStoredVariation(cwd, variation);
     throw error;
   }
+  // An operator upload is the answer to an open request. Agent uploads start
+  // pending approval, so the request stays open until the operator resolves it.
+  if (actor.kind === "user") await resolveAssetRequest(cwd, assetId);
+  return variation;
 }
 
 export async function setAssetVariationUsed(
@@ -463,6 +472,7 @@ export async function deleteManagedAsset(cwd: string, assetId: string): Promise<
     return asset.variations;
   });
   for (const variation of removed) await removeStoredVariation(cwd, variation);
+  await deleteAssetRequests(cwd, assetId);
 }
 
 /** Agent-facing context strips metadata unless its owner opted into exposure. */

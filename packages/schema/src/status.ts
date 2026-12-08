@@ -131,12 +131,10 @@ export const LinksSchema = z.object({
   issue_urls: z.array(z.string().url()),
 });
 
-export const FeatureItemStatusSchema = z.enum([
-  "done",
-  "in_progress",
-  "todo",
-  "blocked",
-]);
+export const FeatureItemStatusSchema = z.preprocess(
+  (status) => status === "in_progress" ? "needs_revision" : status,
+  z.enum(["done", "needs_revision", "todo", "blocked"]),
+);
 
 export const FeaturePhaseSchema = z.object({
   id: z.string(),
@@ -149,6 +147,7 @@ export const FeatureItemSchema = z.object({
   status: FeatureItemStatusSchema,
   description: z.string().optional(),
   phase_ids: z.array(z.string()).optional(),
+  related_asset_ids: z.array(z.string()).optional(),
   todo_id: z.string().optional(),
 });
 
@@ -164,6 +163,8 @@ export const TodoItemSchema = z.object({
   status: FeatureItemStatusSchema,
   description: z.string().optional(),
   related_feature_item_ids: z.array(z.string()).default([]),
+  /** Explicit phase placement for work that is not owned by a single feature. */
+  related_phase_ids: z.array(z.string()).default([]),
   /** Managed assets that provide context or inputs for this piece of work. */
   related_asset_ids: z.array(z.string()).default([]),
   feature_item_id: z.string().nullable().optional(),
@@ -171,6 +172,10 @@ export const TodoItemSchema = z.object({
   creates_feature: z.boolean().default(true),
   /** Surfaces this to-do ahead of phase-based work. */
   imminent: z.boolean().default(false),
+  /** Asset requests are to-dos raised from the asset library; the To-dos queue keeps them in their own view. */
+  kind: z.enum(["work", "asset_request"]).default("work"),
+  /** The managed asset an asset-request to-do asks for. */
+  requested_asset_id: z.string().nullable().default(null),
 });
 
 export const StatusSnapshotSchema = z.object({

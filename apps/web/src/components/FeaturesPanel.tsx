@@ -1,14 +1,18 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
-import { filterFeatureCategories } from "../lib/featureFilters.js";
-import { fetchHostHealth, formatApiError, type HostHealth } from "../lib/registry.js";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
+import { defaultFeaturePhaseId, filterFeatureCategories } from "../lib/featureFilters.js";
+import { fetchAssetWorkspace, fetchHostHealth, formatApiError, type HostHealth } from "../lib/registry.js";
 import { AgentStatusIndicator } from "./agents/AgentStatusIndicator.js";
 import { PromptPackField } from "./agents/PromptPackField.js";
-import { itemStatusColor, itemStatusGlyph } from "../styles/ui.js";
-import type { Decision, FeatureItem, FeaturePhase, KonductorConfig, RunSummary, StatusSnapshot } from "../lib/types.js";
+import { ContextPickerField } from "./agents/ContextPickerField.js";
+import { RunRows } from "./agents/RunLists.js";
+import type { AssetLibrary, Decision, FeatureItemStatus, FeaturePhase, KonductorConfig, RunSummary, StatusSnapshot } from "../lib/types.js";
 import { FeatureDecisions, decisionsForFeature } from "./decisions/FeatureDecisions.js";
-import { EditFeatureDialog } from "./EditFeatureDialog.js";
 import "./Features.css";
+import { ModalBackdrop } from "./ModalBackdrop.js";
+import { ItemStatusOptions } from "./ItemStatusOptions.js";
+import { ChevronDownIcon, ItemStatusIcon, LawIcon, PencilIcon, XIcon } from "./icons.js";
+
 
 interface LaunchPayload {
   feature_item_ids: string[];
@@ -30,7 +34,7 @@ interface FeaturesPanelProps {
     description?: string;
     category_id: string;
     phase_ids?: string[];
-    status?: "todo" | "in_progress" | "blocked" | "done";
+    status?: FeatureItemStatus;
     create_todo?: boolean;
   }) => Promise<{ category_id: string; feature_item_id: string }>;
   onCreateCategory: (title: string) => Promise<{ category_id: string }>;
@@ -38,47 +42,253 @@ interface FeaturesPanelProps {
   onReorderPhases: (phaseIds: string[]) => Promise<void>;
   onUpdateFeature: (
     featureId: string,
-    payload: { title: string; description?: string; status: "todo" | "in_progress" | "blocked" | "done"; category_id: string },
+    payload: { title: string; description?: string; status: FeatureItemStatus; category_id: string; related_asset_ids?: string[] },
+  ) => Promise<void>;
+  onUpdateTodo: (
+    todoId: string,
+    payload: { related_feature_item_ids?: string[]; related_asset_ids?: string[]; feature_item_id?: string | null },
   ) => Promise<void>;
 }
 
-function AgentContextDialog({
-  features,
-  todos,
+function FeatureContextDialog({
+  projectId,
+  feature,
+  categories,
+  phases,
+  allTodos,
   runs,
+  decisions,
+  snap,
+  config,
+  onSaveFeature,
+  onUpdateTodo,
+  onDecisionsChanged,
   onClose,
 }: {
-  features: Array<{ id: string; title: string; category_title: string; status: string }>;
-  todos: NonNullable<StatusSnapshot["todos"]>;
+  projectId: string;
+  feature: { id: string; title: string; category_id: string; category_title: string; status: FeatureItemStatus; description?: string | undefined; phase_ids?: string[] | undefined; related_asset_ids?: string[] | undefined };
+  categories: NonNullable<StatusSnapshot["features"]>;
+  phases: FeaturePhase[];
+  allTodos: NonNullable<StatusSnapshot["todos"]>;
   runs: RunSummary[];
+  decisions: Decision[];
+  snap: StatusSnapshot | null;
+  config: KonductorConfig | null;
+  onSaveFeature: (payload: { title: string; description?: string; status: FeatureItemStatus; category_id: string; phase_ids: string[]; related_asset_ids: string[] }) => Promise<void>;
+  onUpdateTodo: (todoId: string, payload: { related_feature_item_ids?: string[]; related_asset_ids?: string[]; feature_item_id?: string | null }) => Promise<void>;
+  onDecisionsChanged: () => Promise<void>;
   onClose: () => void;
 }) {
+  const [library, setLibrary] = useState<AssetLibrary | null>(null);
+  const [assetError, setAssetError] = useState<string | null>(null);
+  const [title, setTitle] = useState(feature.title);
+  const [description, setDescription] = useState(feature.description ?? "");
+  const [status, setStatus] = useState(feature.status);
+  const [categoryId, setCategoryId] = useState(feature.category_id);
+  const [phaseId, setPhaseId] = useState(feature.phase_ids?.[0] ?? "");
+  const relatedTodos = useMemo(
+    () => allTodos.filter((todo) => todo.related_feature_item_ids.includes(feature.id) || todo.feature_item_id === feature.id),
+    [allTodos, feature.id],
+  );
+  const [selectedTodoIds, setSelectedTodoIds] = useState<string[]>(() => relatedTodos.map((todo) => todo.id));
+  const linkedAssetIds = useMemo(
+    () => new Set([...(feature.related_asset_ids ?? []), ...relatedTodos.flatMap((todo) => todo.related_asset_ids)]),
+    [feature.related_asset_ids, relatedTodos],
+  );
+  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>(() => [...linkedAssetIds]);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [closePromptOpen, setClosePromptOpen] = useState(false);
+  const hasUnsavedChanges = title !== feature.title
+    || description !== (feature.description ?? "")
+    || status !== feature.status
+    || categoryId !== feature.category_id
+    || phaseId !== (feature.phase_ids?.[0] ?? "")
+    || selectedTodoIds.length !== relatedTodos.length
+    || selectedTodoIds.some((id) => !relatedTodos.some((todo) => todo.id === id))
+    || selectedAssetIds.length !== linkedAssetIds.size
+    || selectedAssetIds.some((id) => !linkedAssetIds.has(id));
+  const requestClose = () => {
+    if (saving) return;
+    if (hasUnsavedChanges) {
+      setClosePromptOpen(true);
+      return;
+    }
+    onClose();
+  };
+  useEffect(() => {
+    let cancelled = false;
+    void fetchAssetWorkspace(projectId)
+      .then((workspace) => { if (!cancelled) setLibrary(workspace.library); })
+      .catch((error) => { if (!cancelled) setAssetError(formatApiError(error)); });
+    return () => { cancelled = true; };
+  }, [projectId]);
+  const runIds = useMemo(() => new Set(runs.map((run) => run.id)), [runs]);
+  const producedAssets = useMemo(() => {
+    if (!library) return [];
+    return library.assets.filter((asset) => !linkedAssetIds.has(asset.id) && asset.variations.some((variation) => variation.originating_run_id && runIds.has(variation.originating_run_id)));
+  }, [library, linkedAssetIds, runIds]);
+  const bucketTitles = useMemo(() => new Map((library?.buckets ?? []).map((bucket) => [bucket.id, bucket.title])), [library]);
+  const assetOptions = useMemo(
+    () => (library?.assets ?? []).map((asset) => ({ id: asset.id, title: asset.name, detail: bucketTitles.get(asset.bucket_id) ?? "Unfiled" })),
+    [library, bucketTitles],
+  );
+  const todoOptions = useMemo(
+    () => allTodos.map((todo) => ({ id: todo.id, title: todo.title, detail: `${todo.status.replace("_", " ")}${todo.description ? ` · ${todo.description}` : ""}` })),
+    [allTodos],
+  );
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!title.trim()) {
+      setSaveError("Feature name is required.");
+      return;
+    }
+    const selectedTodoIdSet = new Set(selectedTodoIds);
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSaveFeature({ title: title.trim(), description: description.trim(), status, category_id: categoryId, phase_ids: phaseId ? [phaseId] : [], related_asset_ids: selectedAssetIds });
+      for (const todo of allTodos) {
+        const wasRelated = todo.related_feature_item_ids.includes(feature.id) || todo.feature_item_id === feature.id;
+        const isRelated = selectedTodoIdSet.has(todo.id);
+        if (wasRelated === isRelated) continue;
+        const related_feature_item_ids = isRelated
+          ? [...new Set([...todo.related_feature_item_ids, feature.id])]
+          : todo.related_feature_item_ids.filter((id) => id !== feature.id);
+        await onUpdateTodo(todo.id, {
+          related_feature_item_ids,
+          ...(!isRelated && todo.feature_item_id === feature.id ? { feature_item_id: null } : {}),
+        });
+      }
+      onClose();
+    } catch (error) {
+      setSaveError(formatApiError(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  const contextDecisions = decisionsForFeature(decisions, feature.id);
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-      <section className="k-dialog ft__agent-context-dialog" role="dialog" aria-modal="true" aria-label="Agent context">
+    <ModalBackdrop onClose={requestClose}>
+      <form className="k-dialog ft__agent-context-dialog" role="dialog" aria-modal="true" aria-label={`Edit ${feature.title}`} onSubmit={(event) => { void submit(event); }}>
         <div className="k-dialog__header">
-          Agent context
+          Edit feature
           <span className="k-spacer" />
-          <button type="button" className="k-dialog__close" aria-label="Close" onClick={onClose}>×</button>
+          <button type="button" className="k-dialog__close" aria-label="Close" disabled={saving} onClick={requestClose}><XIcon /></button>
         </div>
         <div className="k-dialog__body ft__agent-context-body">
-          {features.length === 0 ? <p className="k-empty">Select a feature to inspect its agent context.</p> : <>
-            <section>
-              <h2 className="ft__context-heading">Selected features</h2>
-              <ul className="ft__context-list">{features.map((feature) => <li key={feature.id}><strong>{feature.title}</strong><span>{feature.category_title} · {feature.status.replace("_", " ")}</span></li>)}</ul>
-            </section>
-            <section>
-              <h2 className="ft__context-heading">Related to-dos</h2>
-              {todos.length ? <ul className="ft__context-list">{todos.map((todo) => <li key={todo.id}><strong>{todo.title}</strong><span>{todo.status.replace("_", " ")}{todo.description ? ` · ${todo.description}` : ""}</span></li>)}</ul> : <p className="k-empty">No linked to-dos.</p>}
-            </section>
-            <section>
-              <h2 className="ft__context-heading">Previous agents</h2>
-              {runs.length ? <ul className="ft__context-list">{runs.map((run) => <li key={run.id}><strong>{run.profile_title} · {run.slug}</strong><span>{run.status} · {new Date(run.started_at).toLocaleString()}</span></li>)}</ul> : <p className="k-empty">No previous agents worked on these features.</p>}
-            </section>
-          </>}
+          <section className="k-section">
+            <div className="k-section__header">Feature details</div>
+            <div className="k-section__body ft__context-form">
+              <div className="k-field">
+                <label className="k-label" htmlFor="fc-title">Name</label>
+                <input id="fc-title" className="k-input" value={title} onChange={(event) => setTitle(event.target.value)} autoFocus />
+              </div>
+              <div className="k-field">
+                <label className="k-label" htmlFor="fc-description">Body</label>
+                <textarea id="fc-description" className="k-textarea" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Optional scope or acceptance criteria" />
+              </div>
+              <div className="ft__context-form-row">
+                <div className="k-field">
+                  <label className="k-label" htmlFor="fc-category">Feature category</label>
+                  <select id="fc-category" className="k-select" value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+                    {categories.map((category) => <option key={category.id} value={category.id}>{category.title}</option>)}
+                  </select>
+                </div>
+                <div className="k-field">
+                  <label className="k-label" htmlFor="fc-phase">Phase</label>
+                  <select id="fc-phase" className="k-select" value={phaseId} disabled={phases.length === 0} onChange={(event) => setPhaseId(event.target.value)}>
+                    <option value="">{phases.length === 0 ? "No feature phases" : "No phase"}</option>
+                    {phases.map((phase) => <option key={phase.id} value={phase.id}>{phase.title}</option>)}
+                  </select>
+                </div>
+                <div className="k-field">
+                  <label className="k-label" htmlFor="fc-status">Status</label>
+                  <select id="fc-status" className="k-select" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
+                    <ItemStatusOptions />
+                  </select>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section className="k-section">
+            <div className="k-section__header">Related to-dos<span className="k-section__count">{selectedTodoIds.length}</span></div>
+            <div className="k-section__body">
+              {allTodos.length ? (
+                <ContextPickerField
+                  label="To-dos"
+                  addLabel="Link to-do"
+                  searchLabel="Search to-dos"
+                  options={todoOptions}
+                  selected={selectedTodoIds}
+                  onChange={setSelectedTodoIds}
+                />
+              ) : <p className="k-empty">No to-dos yet.</p>}
+            </div>
+          </section>
+          <section className="k-section">
+            <div className="k-section__header">Decisions{contextDecisions.length > 0 ? <span className="k-section__count">{contextDecisions.length}</span> : null}</div>
+            <div className="k-section__body">
+              {contextDecisions.length > 0 ? (
+                <FeatureDecisions projectId={projectId} featureItemId={feature.id} decisions={decisions} snap={snap} config={config} onChanged={onDecisionsChanged} />
+              ) : <p className="k-empty">No linked decisions.</p>}
+            </div>
+          </section>
+          <section className="k-section">
+            <div className="k-section__header">Agent runs{runs.length > 0 ? <span className="k-section__count">{runs.length}</span> : null}</div>
+            <div className="k-section__body k-section__body--flush">
+              {runs.length > 0 ? <RunRows runs={runs} /> : <p className="k-empty" style={{ padding: 10 }}>No agents have worked on this feature.</p>}
+            </div>
+          </section>
+          <section className="k-section">
+            <div className="k-section__header">Assets{selectedAssetIds.length > 0 ? <span className="k-section__count">{selectedAssetIds.length}</span> : null}</div>
+            <div className="k-section__body ft__context-form">
+              {assetError ? <p className="k-error">{assetError}</p> : !library ? (
+                <p className="k-empty">Loading assets…</p>
+              ) : (
+                <>
+                  <ContextPickerField
+                    label="Linked assets"
+                    addLabel="Link asset"
+                    searchLabel="Search assets"
+                    options={assetOptions}
+                    selected={selectedAssetIds}
+                    onChange={setSelectedAssetIds}
+                  />
+                  {producedAssets.length > 0 ? (
+                    <div className="k-field">
+                      <span className="k-label">Produced by agent runs</span>
+                      <ul className="ft__context-list">
+                        {producedAssets.map((asset) => <li key={asset.id}><strong>{asset.name}</strong><span>{bucketTitles.get(asset.bucket_id) ?? "Unfiled"} · {asset.variations.length} variation{asset.variations.length === 1 ? "" : "s"}</span></li>)}
+                      </ul>
+                    </div>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </section>
+          {saveError ? <p className="k-error">{saveError}</p> : null}
+          <div className="k-actions">
+            <button type="submit" className="k-btn k-btn--primary" disabled={saving || !title.trim()}>{saving ? "Saving…" : "Save changes"}</button>
+            <button type="button" className="k-btn k-btn--ghost" disabled={saving} onClick={requestClose}>Cancel</button>
+          </div>
         </div>
-      </section>
-    </div>
+      </form>
+      {closePromptOpen ? (
+        <ModalBackdrop className="ft__unsaved-backdrop" onClose={() => setClosePromptOpen(false)}>
+          <section className="k-dialog ft__unsaved-dialog" role="alertdialog" aria-modal="true" aria-labelledby="ft-unsaved-title" aria-describedby="ft-unsaved-description">
+            <div className="k-dialog__header" id="ft-unsaved-title">Discard unsaved changes?</div>
+            <div className="k-dialog__body ft__unsaved-body">
+              <p id="ft-unsaved-description">Your edits will be lost if you leave now.</p>
+              <div className="k-actions">
+                <button type="button" className="k-btn k-btn--danger" onClick={onClose}>Don&apos;t Save</button>
+                <button type="button" className="k-btn k-btn--primary" autoFocus onClick={() => setClosePromptOpen(false)}>Continue Editing</button>
+              </div>
+            </div>
+          </section>
+        </ModalBackdrop>
+      ) : null}
+    </ModalBackdrop>
   );
 }
 
@@ -115,12 +325,12 @@ function EditPhasesDialog({
     await onSave(draft.map((phase, index) => ({ ...(phase.id ? { id: phase.id } : {}), title: normalized[index]! })));
   };
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose(); }}>
+    <ModalBackdrop locked={saving} onClose={onClose}>
       <form className="k-dialog ft__phases-dialog" role="dialog" aria-modal="true" aria-label="Edit phases" onSubmit={(event) => { void submit(event); }}>
         <div className="k-dialog__header">
           Edit phases
           <span className="k-spacer" />
-          <button type="button" className="k-dialog__close" aria-label="Close" disabled={saving} onClick={onClose}>×</button>
+          <button type="button" className="k-dialog__close" aria-label="Close" disabled={saving} onClick={onClose}><XIcon /></button>
         </div>
         <div className="k-dialog__body ft__phases-dialog-body">
           <p className="k-note">Changes apply to every feature. Removing a phase also removes it from assigned features.</p>
@@ -147,7 +357,7 @@ function EditPhasesDialog({
           </div>
         </div>
       </form>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -170,7 +380,7 @@ function NameDialog({
 }) {
   const [value, setValue] = useState("");
   return (
-    <div className="k-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <ModalBackdrop onClose={onClose}>
       <form
         className="k-dialog ft__name-dialog"
         style={{ width: "min(460px, 100%)" }}
@@ -182,7 +392,7 @@ function NameDialog({
         <div className="k-dialog__header">
           {title}
           <span className="k-spacer" />
-          <button type="button" className="k-dialog__close" aria-label="Close" onClick={onClose}>×</button>
+          <button type="button" className="k-dialog__close" aria-label="Close" onClick={onClose}><XIcon /></button>
         </div>
         <div className="k-dialog__body ft__dialog-body">
           <div className="k-field">
@@ -205,7 +415,7 @@ function NameDialog({
           </div>
         </div>
       </form>
-    </div>
+    </ModalBackdrop>
   );
 }
 
@@ -220,14 +430,16 @@ export function FeaturesPanel({
   onSavePhases,
   onReorderPhases,
   onUpdateFeature,
+  onUpdateTodo,
   decisions,
   onDecisionsChanged,
 }: FeaturesPanelProps) {
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [selectedItemId, setSelectedItemId] = useState<string | null>(null);
   const [featureSelectionEnabled, setFeatureSelectionEnabled] = useState(false);
   const [selectedFeatureIds, setSelectedFeatureIds] = useState<string[]>([]);
-  const [agentContextOpen, setAgentContextOpen] = useState(false);
-  const [editingItem, setEditingItem] = useState<{ item: FeatureItem; categoryId: string } | null>(null);
+  const [contextFeatureId, setContextFeatureId] = useState<string | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState(config?.agents?.default_profile ?? "default-profile");
   const [selectedPacks, setSelectedPacks] = useState<string[]>(
     (config?.agents?.prompt_packs ?? []).slice(0, 1).map((pack) => pack.id),
@@ -240,9 +452,10 @@ export function FeaturesPanel({
   const [featureDescription, setFeatureDescription] = useState("");
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
   const [featurePhaseId, setFeaturePhaseId] = useState("");
-  const [featureStatus, setFeatureStatus] = useState<"todo" | "in_progress" | "blocked" | "done">("todo");
+  const [featureStatus, setFeatureStatus] = useState<FeatureItemStatus>("todo");
   const [createTodo, setCreateTodo] = useState(true);
-  const [selectedPhaseIds, setSelectedPhaseIds] = useState<string[]>([]);
+  const [selectedPhaseIds, setSelectedPhaseIds] = useState<string[]>(() => searchParams.get("feature-phases")?.split(",").filter(Boolean) ?? []);
+  const [collapsedCategoryIds, setCollapsedCategoryIds] = useState<string[]>([]);
   const [creatingFeature, setCreatingFeature] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
   const [createMessage, setCreateMessage] = useState<string | null>(null);
@@ -275,22 +488,17 @@ export function FeaturesPanel({
       .map((item) => ({ ...item, category_title: category.title })));
   }, [categories, featureSelectionEnabled, selectedFeatureIds, selectedItemId]);
   const launchFeatureIds = selectedFeatures.map((feature) => feature.id);
-  const relatedTodos = useMemo(() => {
-    const selected = new Set(launchFeatureIds);
-    return (snap?.todos ?? []).filter((todo) => [
-      ...todo.related_feature_item_ids,
-      ...(todo.feature_item_id ? [todo.feature_item_id] : []),
-    ].some((id) => selected.has(id)));
-  }, [launchFeatureIds.join(","), snap?.todos]);
-  const previousRuns = useMemo(() => {
-    const selected = new Set(launchFeatureIds);
+  const contextFeature = useMemo(() => categories.flatMap((category) => category.items.map((item) => ({ ...item, category_id: category.id, category_title: category.title }))).find((item) => item.id === contextFeatureId) ?? null, [categories, contextFeatureId]);
+  const contextRuns = useMemo(() => {
+    if (!contextFeature) return [];
+    const selected = new Set([contextFeature.id]);
     return runs.filter((run) => {
       const runFeatureIds = run.feature_item_ids.length > 0
         ? run.feature_item_ids
         : run.feature_item_id ? [run.feature_item_id] : [];
       return runFeatureIds.some((id) => selected.has(id));
     });
-  }, [launchFeatureIds.join(","), runs]);
+  }, [contextFeature, runs]);
 
   useEffect(() => {
     if (categories.length === 0) setSelectedCategoryId("");
@@ -301,6 +509,13 @@ export function FeaturesPanel({
     setSelectedPhaseIds((current) => current.filter((id) => phases.some((phase) => phase.id === id)));
     setFeaturePhaseId((current) => phases.some((phase) => phase.id === current) ? current : "");
   }, [phases]);
+
+  useEffect(() => {
+    const next = new URLSearchParams(searchParams);
+    if (selectedPhaseIds.length) next.set("feature-phases", selectedPhaseIds.join(","));
+    else next.delete("feature-phases");
+    if (next.toString() !== searchParams.toString()) setSearchParams(next, { replace: true });
+  }, [searchParams, selectedPhaseIds, setSearchParams]);
 
   useEffect(() => {
     if (selectedItemId && !visibleCategories.some((category) => category.items.some((item) => item.id === selectedItemId))) {
@@ -348,7 +563,7 @@ export function FeaturesPanel({
     setCreateError(null);
     setCreateMessage(null);
     try {
-      const payload: { title: string; description?: string; category_id: string; phase_ids?: string[]; status?: "todo" | "in_progress" | "blocked" | "done"; create_todo: boolean } = {
+      const payload: { title: string; description?: string; category_id: string; phase_ids?: string[]; status?: FeatureItemStatus; create_todo: boolean } = {
         title: featureTitle.trim(),
         category_id: selectedCategoryId,
         phase_ids: featurePhaseId ? [featurePhaseId] : [],
@@ -394,6 +609,10 @@ export function FeaturesPanel({
 
   function togglePhase(id: string) {
     setSelectedPhaseIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  }
+
+  function toggleCategory(id: string) {
+    setCollapsedCategoryIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
   }
 
   function toggleFeatureSelection(id: string) {
@@ -531,7 +750,7 @@ export function FeaturesPanel({
           onSave={handleSavePhases}
         />
       ) : null}
-      {agentContextOpen ? <AgentContextDialog features={selectedFeatures} todos={relatedTodos} runs={previousRuns} onClose={() => setAgentContextOpen(false)} /> : null}
+      {contextFeature ? <FeatureContextDialog key={contextFeature.id} projectId={projectId} feature={contextFeature} categories={categories} phases={phases} allTodos={snap?.todos ?? []} runs={contextRuns} decisions={decisions} snap={snap} config={config} onSaveFeature={(payload) => onUpdateFeature(contextFeature.id, payload)} onUpdateTodo={onUpdateTodo} onDecisionsChanged={onDecisionsChanged} onClose={() => setContextFeatureId(null)} /> : null}
       {phaseDragGhost ? <div className="ft__phase-drag-ghost" style={{ left: phaseDragGhost.x, top: phaseDragGhost.y }} aria-hidden="true">{phaseDragGhost.title}</div> : null}
 
       <div className="ft__layout">
@@ -545,34 +764,46 @@ export function FeaturesPanel({
             const done = sourceCategory.items.filter((item) => item.status === "done").length;
             const total = sourceCategory.items.length;
             const pct = total > 0 ? done / total : 0;
+            const collapsed = collapsedCategoryIds.includes(category.id);
+            const categoryPath = `/project/${projectId}/features/${category.id}${location.search}`;
             return (
               <section key={category.id} className="k-section ft__card">
                 <div className="ft__card-head">
+                  <button
+                    type="button"
+                    className="ft__card-toggle"
+                    aria-label={`${collapsed ? "Expand" : "Collapse"} ${category.title}`}
+                    aria-expanded={!collapsed}
+                    onClick={() => toggleCategory(category.id)}
+                  >
+                    <ChevronDownIcon />
+                  </button>
                   <div className="ft__card-meta">
-                    <Link className="ft__card-title" to={`/project/${projectId}/features/${category.id}`} title="Open feature category">{category.title}</Link>
-                    <span className="k-faint">Feature category · {done}/{total} done</span>
+                    <Link className="ft__card-title" to={categoryPath} title="Open feature category">{category.title}</Link>
+                    <span className="k-faint">{done}/{total} done</span>
                   </div>
-                  <Link to={`/project/${projectId}/features/${category.id}`} className="k-btn k-btn--ghost k-btn--sm">Open ›</Link>
+                  <Link to={categoryPath} className="k-btn k-btn--ghost k-btn--sm">Open</Link>
                 </div>
-                <div className="k-progress" style={{ borderRadius: 0, height: 4 }}>
-                  <div className="k-progress__fill" style={{ width: `${pct * 100}%` }} />
-                </div>
-                <div className="ft__items">
-                  {category.items.map((item) => (
+                {!collapsed ? <>
+                  <div className="k-progress" style={{ borderRadius: 0, height: 4 }}>
+                    <div className="k-progress__fill" style={{ width: `${pct * 100}%` }} />
+                  </div>
+                  <div className="ft__items">
+                    {category.items.map((item) => (
                     <div
                       key={item.id}
                       className={`ft__item${selectedItemId === item.id ? " ft__item--active" : ""}`}
                     >
                       {featureSelectionEnabled ? <button type="button" className={`ft__item-select-toggle${selectedFeatureIds.includes(item.id) ? " ft__item-select-toggle--selected" : ""}`} aria-label={`${selectedFeatureIds.includes(item.id) ? "Unselect" : "Select"} ${item.title}`} aria-pressed={selectedFeatureIds.includes(item.id)} onClick={() => toggleFeatureSelection(item.id)} /> : null}
                       <button type="button" className="ft__item-main" onClick={() => setSelectedItemId(item.id)}>
-                        <span className="k-glyph" style={{ color: itemStatusColor(item.status) }}>{itemStatusGlyph(item.status)}</span>
+                        <ItemStatusIcon status={item.status} />
                         <span className="ft__item-title">{item.title}</span>
                         {item.phase_ids?.[0] && phaseTitles.has(item.phase_ids[0]) ? <span className="ft__item-phase">{phaseTitles.get(item.phase_ids[0])}</span> : null}
                         {(() => {
                           const linked = decisionsForFeature(decisions, item.id);
                           if (linked.length === 0) return null;
                           const open = linked.some((decision) => decision.status === "open");
-                          return <span className={`dc__count${open ? " dc__count--open" : ""}`} title={`${linked.length} decision${linked.length === 1 ? "" : "s"}`}>◆ {linked.length}</span>;
+                          return <span className={`dc__count${open ? " dc__count--open" : ""}`} title={`${linked.length} decision${linked.length === 1 ? "" : "s"}`}><LawIcon size={12} /> {linked.length}</span>;
                         })()}
                       </button>
                       <button
@@ -580,13 +811,14 @@ export function FeaturesPanel({
                         className="ft__item-edit"
                         aria-label={`Edit ${item.title}`}
                         title="Edit feature"
-                        onClick={() => setEditingItem({ item, categoryId: category.id })}
+                        onClick={() => setContextFeatureId(item.id)}
                       >
-                        ✎
+                        <PencilIcon />
                       </button>
                     </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                </> : null}
               </section>
             );
           })}
@@ -594,17 +826,17 @@ export function FeaturesPanel({
 
         <aside className="ft__launcher">
           <section className="k-section">
-            <div className="k-section__header">Start agent<span className="k-spacer" /><button type="button" className="ft__agent-context-trigger" aria-label="Show agent context" title="Show linked to-dos and previous agents" onClick={() => setAgentContextOpen(true)}>i</button></div>
+            <div className="k-section__header">Start agent</div>
             <div className="k-section__body ft__form">
               {launchFeatureIds.length === 0 ? (
                 <p className="k-empty" style={{ padding: 0 }}>Select a feature on the left</p>
               ) : (
                 <>
                   <div className="ft__selected">
-                    <span className="k-glyph" style={{ color: itemStatusColor(selectedFeatures[0]!.status) }}>{itemStatusGlyph(selectedFeatures[0]!.status)}</span>
+                    <ItemStatusIcon status={selectedFeatures[0]!.status} />
                     <div style={{ minWidth: 0 }}>
                       <strong>{selectedFeatures.length === 1 ? selectedFeatures[0]!.title : `${selectedFeatures.length} selected features`}</strong>
-                      <div className="k-faint" style={{ fontSize: 13 }}>{selectedFeatures.length === 1 ? `${selectedFeatures[0]!.category_title} · ${selectedFeatures[0]!.status.replace("_", " ")}` : "All selected features will be included in this agent brief."}</div>
+                      <div className="k-faint" style={{ fontSize: 13 }}>{selectedFeatures.length === 1 ? `${selectedFeatures[0]!.category_title} · ${selectedFeatures[0]!.status.replace("_", " ")}` : "Included in one brief"}</div>
                       {selectedFeatures.length === 1 && selectedFeatures[0]!.description ? <div className="k-note" style={{ marginTop: 4 }}>{selectedFeatures[0]!.description}</div> : null}
                     </div>
                   </div>
@@ -640,7 +872,7 @@ export function FeaturesPanel({
           <section className="k-section">
             <div className="k-section__header">Features</div>
             <div className="k-section__body ft__form">
-              <button type="button" className="k-btn k-btn--block" disabled={categories.length === 0} onClick={() => { setCreateError(null); setFeatureDialogOpen(true); }}>
+              <button type="button" className="k-btn k-btn--block" disabled={categories.length === 0} onClick={() => { setCreateError(null); setFeaturePhaseId(defaultFeaturePhaseId(selectedPhaseIds)); setFeatureDialogOpen(true); }}>
                 New feature
               </button>
               <button type="button" className="k-btn k-btn--ghost k-btn--block" onClick={() => { setDialogError(null); setDialog("category"); }}>
@@ -653,7 +885,7 @@ export function FeaturesPanel({
       </div>
 
       {featureDialogOpen ? (
-        <div className="k-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setFeatureDialogOpen(false); }}>
+        <ModalBackdrop onClose={() => setFeatureDialogOpen(false)}>
           <form
             className="k-dialog ft__name-dialog"
             style={{ width: "min(520px, 100%)" }}
@@ -665,7 +897,7 @@ export function FeaturesPanel({
             <div className="k-dialog__header">
               New feature
               <span className="k-spacer" />
-              <button type="button" className="k-dialog__close" aria-label="Close" onClick={() => setFeatureDialogOpen(false)}>×</button>
+              <button type="button" className="k-dialog__close" aria-label="Close" onClick={() => setFeatureDialogOpen(false)}><XIcon /></button>
             </div>
             <div className="k-dialog__body ft__dialog-body">
               <div className="k-field">
@@ -692,8 +924,12 @@ export function FeaturesPanel({
               </div>
               <div className="k-field">
                 <label className="k-label" htmlFor="ft-status">Status</label>
-                <select id="ft-status" className="k-select" value={featureStatus} onChange={(event) => setFeatureStatus(event.target.value as typeof featureStatus)}>
-                  <option value="todo">To-do</option><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="done">Done</option>
+                <select id="ft-status" className="k-select" value={featureStatus} onChange={(event) => {
+                  const status = event.target.value as typeof featureStatus;
+                  setFeatureStatus(status);
+                  if (status === "done") setCreateTodo(false);
+                }}>
+                  <ItemStatusOptions />
                 </select>
               </div>
               <label className="ft__todo-toggle"><input type="checkbox" checked={createTodo} onChange={(event) => setCreateTodo(event.target.checked)} /> Create a linked to-do</label>
@@ -706,7 +942,7 @@ export function FeaturesPanel({
               </div>
             </div>
           </form>
-        </div>
+        </ModalBackdrop>
       ) : null}
 
       {dialog ? (
@@ -722,18 +958,6 @@ export function FeaturesPanel({
         />
       ) : null}
 
-      {editingItem ? (
-        <EditFeatureDialog
-          item={editingItem.item}
-          categoryId={editingItem.categoryId}
-          categories={categories}
-          onClose={() => setEditingItem(null)}
-          onSave={async (payload) => {
-            await onUpdateFeature(editingItem.item.id, payload);
-            setEditingItem(null);
-          }}
-        />
-      ) : null}
     </div>
   );
 }

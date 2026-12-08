@@ -10,7 +10,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 // and marks anything resolved through node_modules external, which would leave the
 // workspace package's TypeScript source unloadable. A relative import gets bundled
 // into the config instead.
-import { createApiRouter, errorResponse, SESSION_COOKIE, readCookie } from "../../packages/api/src/index.js";
+import { createApiRouter, errorResponse, PEER_ADDRESS_HEADER, SESSION_COOKIE, readCookie } from "../../packages/api/src/index.js";
 import { isAuthenticationRequired, resolveAuthSession } from "../../packages/store/src/index.js";
 
 /**
@@ -86,6 +86,9 @@ async function toRequest(req: IncomingMessage): Promise<Request> {
   for (const [key, value] of Object.entries(req.headers)) {
     if (typeof value === "string") headers.set(key, value);
   }
+  // The real socket peer, never a client-supplied copy: loopback-only routes trust it.
+  headers.delete(PEER_ADDRESS_HEADER);
+  if (req.socket.remoteAddress) headers.set(PEER_ADDRESS_HEADER, req.socket.remoteAddress);
   if (method === "GET" || method === "HEAD") return new Request(url, { method, headers });
 
   const chunks: Buffer[] = [];
@@ -116,6 +119,16 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
+      // Live session event stream. Vite's HTTP middlewares never see WebSocket
+      // upgrades, so the in-process API router cannot serve it; the host does. The
+      // path is forwarded unchanged.
+      "^/api/sessions/[^/]+/stream": {
+        target: `ws://127.0.0.1:${hostPortAtStartup()}`,
+        ws: true,
+        configure: (proxy) => {
+          proxy.on("proxyReqWs", (_proxyReq, req, socket) => guardWebSocket(req, socket));
+        },
+      },
       // Live terminal stream. The host is loopback-only, so this proxy is how the
       // browser reaches it at all.
       "/hostws": {

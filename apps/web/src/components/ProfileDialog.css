@@ -1,0 +1,13 @@
+.prf { width: min(640px, 100%); }
+.prf__body { display: grid; gap: 20px; }
+.prf__identity { display: flex; align-items: center; gap: 16px; }
+.prf__identity-text { display: grid; gap: 4px; min-width: 0; }
+.prf__identity-text small { color: var(--text-tertiary); overflow: hidden; text-overflow: ellipsis; }
+.prf__identity-text .k-actions { margin-top: 4px; }
+.prf__section { display: grid; gap: 10px; }
+.prf__section h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.prf__github { display: flex; align-items: center; gap: 10px; }
+.prf__github small { color: var(--text-tertiary); }
+.prf__github-avatar { border-radius: 50%; }
+.prf__github-connect { display: flex; align-items: flex-end; gap: 8px; }
+.prf__github-connect .k-field { flex: 1; }

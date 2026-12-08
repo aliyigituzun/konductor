@@ -26,6 +26,12 @@ export const TokenPermissionSchema = z.enum([
   "tokens.read",
   "tokens.manage",
   "audit.read",
+  // Project memory: read (search/get), write (create, update, supersede), and
+  // manage (archive/forget, consolidate). Agents get read and write; forgetting is
+  // an operator capability.
+  "memory.read",
+  "memory.write",
+  "memory.manage",
 ]);
 
 export const TOKEN_PERMISSIONS = TokenPermissionSchema.options;
@@ -47,6 +53,7 @@ export const TOKEN_ROLE_PERMISSIONS = {
     "runs.read",
     "assets.read",
     "files.read",
+    "memory.read",
   ],
   contributor: [
     "project.read",
@@ -60,6 +67,8 @@ export const TOKEN_ROLE_PERMISSIONS = {
     "assets.read",
     "assets.write",
     "files.read",
+    "memory.read",
+    "memory.write",
   ],
   operator: [
     "project.read",
@@ -81,6 +90,9 @@ export const TOKEN_ROLE_PERMISSIONS = {
     "files.write",
     "tokens.read",
     "audit.read",
+    "memory.read",
+    "memory.write",
+    "memory.manage",
   ],
   administrator: TokenPermissionSchema.options,
 } as const satisfies Record<Exclude<z.infer<typeof TokenRoleSchema>, "custom">, readonly z.infer<typeof TokenPermissionSchema>[]>;

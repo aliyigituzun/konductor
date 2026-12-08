@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { appendUpdate, createTodo, diffStatusSnapshots, readStatus, readTodo, updateTodo, writeStatus } from "@konductor/store";
+import { appendUpdate, createTodo, deleteTodo, diffStatusSnapshots, readAssetLibrary, readStatus, readTodo, updateTodo, writeStatus } from "@konductor/store";
 import type { FeatureCategory, FeatureItemStatus, FeaturePhase, StatusSnapshot } from "@konductor/schema";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 import { requireProject } from "./projects.js";
@@ -42,7 +42,20 @@ export type UpdateFeatureBody = {
   description?: string;
   status?: FeatureItemStatus;
   category_id?: string;
+  phase_ids?: string[];
+  related_asset_ids?: string[];
 };
+
+async function validateAssetIds(repoPath: string, ids: unknown): Promise<string[]> {
+  if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) {
+    throw new ApiError("Related assets must be a list of asset IDs.", { status: 400, code: "INVALID_ASSET_IDS" });
+  }
+  const known = new Set((await readAssetLibrary(repoPath)).assets.map((asset) => asset.id));
+  const unique = [...new Set(ids.map((id) => id.trim()).filter(Boolean))];
+  const missing = unique.filter((id) => !known.has(id));
+  if (missing.length) throw new ApiError(`Unknown asset: ${missing.join(", ")}.`, { status: 400, code: "ASSET_NOT_FOUND" });
+  return unique;
+}
 
 function normalizedPhaseTitle(title: string): string {
   return title.trim().replace(/\s+/g, " ").toLocaleLowerCase();
@@ -157,7 +170,7 @@ export async function createFeatureItem(
 
   const phaseIds = validatePhaseIds(status, body.phase_ids);
   const featureStatus = body.status ?? "todo";
-  if (!["todo", "in_progress", "blocked", "done"].includes(featureStatus)) {
+  if (!["todo", "needs_revision", "blocked", "done"].includes(featureStatus)) {
     throw new ApiError("Feature status is invalid.", { status: 400, code: "INVALID_FEATURE_STATUS" });
   }
 
@@ -173,11 +186,8 @@ export async function createFeatureItem(
     },
   ];
   await writeStatus(repoPath, { ...status, features });
-  // Feature and to-do tracking are deliberately independent: a feature may begin
-  // in progress or done, but it still gets a linked to-do unless the operator opts
-  // out. Keeping the statuses aligned avoids a misleading open to-do for a done
-  // feature. The to-do lives in the project database; readStatus links it back
-  // onto the feature item.
+  // Feature and to-do tracking are deliberately independent. The to-do lives in
+  // the project database; readStatus links it back onto the feature item.
   const todoId = body.create_todo !== false
     ? (await createTodo(repoPath, {
       title,
@@ -414,7 +424,7 @@ export function registerFeatureRoutes(router: Router): void {
       throw new ApiError("A feature title is required.", { status: 400, code: "TITLE_REQUIRED" });
     }
     const featureStatus = body.status ?? item.status;
-    if (!["todo", "in_progress", "blocked", "done"].includes(featureStatus)) {
+    if (!["todo", "needs_revision", "blocked", "done"].includes(featureStatus)) {
       throw new ApiError("Feature status is invalid.", { status: 400, code: "INVALID_FEATURE_STATUS" });
     }
     const description = body.description === undefined ? item.description : body.description.trim();
@@ -425,7 +435,11 @@ export function registerFeatureRoutes(router: Router): void {
       throw new ApiError("Choose an existing feature category.", { status: 400, code: "CATEGORY_REQUIRED" });
     }
 
-    const updatedItem = { ...item, title, status: featureStatus, ...(description ? { description } : { description: undefined }) };
+    const relatedAssetIds = body.related_asset_ids === undefined
+      ? (item.related_asset_ids ?? [])
+      : await validateAssetIds(entry.repo_path, body.related_asset_ids);
+    const phaseIds = body.phase_ids === undefined ? (item.phase_ids ?? []) : validatePhaseIds(status, body.phase_ids);
+    const updatedItem = { ...item, title, status: featureStatus, phase_ids: phaseIds, related_asset_ids: relatedAssetIds, ...(description ? { description } : { description: undefined }) };
     const nextFeatures = features.map((category) => {
       if (category.id === sourceCategory!.id && category.id === targetCategory.id) {
         return { ...category, items: category.items.map((candidate) => candidate.id === featureId ? updatedItem : candidate) };
@@ -465,6 +479,55 @@ export function registerFeatureRoutes(router: Router): void {
     });
 
     return json({ feature_item_id: featureId, category_id: targetCategory.id });
+  });
+
+  router.delete("/api/project/:id/features/:featureId", async ({ params }) => {
+    const entry = await requireProject(params["id"]!);
+    const status = await readStatus(entry.repo_path);
+    if (!status) {
+      throw new ApiError("Project has no status snapshot yet.", {
+        status: 400,
+        code: "STATUS_MISSING",
+      });
+    }
+    const featureId = params["featureId"]!;
+    const features: FeatureCategory[] = status.features ?? [];
+    let sourceCategory: FeatureCategory | null = null;
+    let item = null as FeatureCategory["items"][number] | null;
+    for (const category of features) {
+      const found = category.items.find((candidate) => candidate.id === featureId);
+      if (found) {
+        sourceCategory = category;
+        item = found;
+        break;
+      }
+    }
+    if (!sourceCategory || !item) {
+      throw new ApiError("Feature not found.", { status: 404, code: "FEATURE_NOT_FOUND" });
+    }
+
+    const nextFeatures = features.map((category) => (
+      category.id === sourceCategory!.id
+        ? { ...category, items: category.items.filter((candidate) => candidate.id !== featureId) }
+        : category
+    ));
+    await writeStatus(entry.repo_path, { ...status, features: nextFeatures });
+
+    if (item.todo_id) {
+      await deleteTodo(entry.repo_path, item.todo_id);
+    }
+
+    await appendUpdate(entry.repo_path, {
+      kind: "milestone",
+      subject: "feature",
+      action: "deleted",
+      message: `Feature "${item.title}" deleted from ${sourceCategory.title}`,
+      agent: "dashboard",
+      feature_item_id: featureId,
+      source: "dashboard",
+    });
+
+    return json({ feature_item_id: featureId });
   });
 
   router.post("/api/project/:id/skills/install", async ({ params, request }) => {

@@ -9,20 +9,25 @@ import type {
   DecisionFeatureDraft,
   DecisionImpact,
   DecisionKind,
+  FeatureItemStatus,
   ManagedAsset,
   KonductorConfig,
+  ProjectFeatureFlags,
   ProjectImportantPaths,
   PromptPack,
   Registry,
   RunSummary,
+  LaunchMode,
   SkillProfile,
   ProviderConnection,
   StatusSnapshot,
   TelemetrySnapshot,
+  TodoItem,
   UpdateEntry,
   AccessTokenSummary,
   AuthStatus,
   AuthUser,
+  AuthUserProfile,
   ConfigurationScopeType,
   ConfigurationState,
   FeatureFlags,
@@ -264,6 +269,47 @@ export async function disconnectGitHub(scope: ConfigurationScope): Promise<Confi
   }, "Failed to disconnect GitHub");
 }
 
+export async function updateMyProfile(patch: {
+  display_name?: string;
+  profile?: Partial<Record<keyof AuthUserProfile, string | null>>;
+}): Promise<{ user: AuthUser }> {
+  return requestJson("/api/auth/me/profile", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(patch),
+  }, "Failed to save your profile");
+}
+
+export async function uploadMyAvatar(file: Blob): Promise<{ user: AuthUser }> {
+  return requestJson("/api/auth/me/avatar", {
+    method: "PUT",
+    headers: { "Content-Type": file.type || "application/octet-stream" },
+    body: file,
+  }, "Failed to upload the profile picture");
+}
+
+export async function removeMyAvatar(): Promise<{ user: AuthUser }> {
+  return requestJson("/api/auth/me/avatar", { method: "DELETE" }, "Failed to remove the profile picture");
+}
+
+export async function connectMyGitHub(token: string): Promise<{ user: AuthUser }> {
+  return requestJson("/api/auth/me/github", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token }),
+  }, "Failed to connect GitHub");
+}
+
+export async function disconnectMyGitHub(): Promise<{ user: AuthUser }> {
+  return requestJson("/api/auth/me/github", { method: "DELETE" }, "Failed to disconnect GitHub");
+}
+
+/** Uploaded picture first, then the linked GitHub avatar; null means show initials. */
+export function userAvatarSrc(user: Pick<AuthUser, "id" | "avatar" | "github">): string | null {
+  if (user.avatar) return `/api/auth/users/${encodeURIComponent(user.id)}/avatar?v=${user.avatar.sha256.slice(0, 12)}`;
+  return user.github?.avatar_url ?? null;
+}
+
 export async function createConfigurationUser(
   scope: ConfigurationScope,
   input: { display_name: string; email: string; password: string; role: "admin" | "member"; permission_sets?: UserPermissionSet[] },
@@ -394,6 +440,8 @@ export interface StartRunPayload {
   feature_item_id?: string | null;
   /** Multiple features selected together in the Features workspace. */
   feature_item_ids?: string[];
+  /** To-dos the run is launched to complete; selected features are context for them. */
+  todo_ids?: string[];
   todo_id?: string | null;
   /** Resolved decision the run carries out; the host adds its outcome to the brief. */
   decision_id?: string | null;
@@ -403,6 +451,11 @@ export interface StartRunPayload {
   provider?: string;
   model?: string;
   worktree?: boolean;
+  /** Absent means a single agent. */
+  mode?: LaunchMode;
+  /** Orchestrator limits; absent fields fall back to the profile's defaults. */
+  max_subagents?: number;
+  subagent_model?: string;
 }
 
 /** One live agent, as reported by the host's fleet endpoint. */
@@ -463,8 +516,12 @@ export interface AdapterInfo {
   /** One entry means the harness is bound to that provider. */
   providers: AdapterProvider[];
   model_format: "id" | "provider/id";
+  /** Null when the harness has no declared way to receive a subagent model. */
+  subagents: { model_env?: string } | null;
   mcp: string;
   telemetry: string;
+  /** Structured transports the manifest declares, in preference order; absent on older hosts. */
+  transports?: Array<{ kind: "claude_agent_sdk" | "codex_app_server" | "acp" | "managed_agents" }>;
   setup: AdapterSetupStatus;
   installed: boolean;
   path: string | null;
@@ -560,27 +617,31 @@ export interface CreateFeaturePayload {
   description?: string;
   category_id?: string;
   phase_ids?: string[];
-  status?: "todo" | "in_progress" | "blocked" | "done";
+  status?: FeatureItemStatus;
   create_todo?: boolean;
 }
 
 export interface UpdateFeaturePayload {
   title?: string;
   description?: string;
-  status?: "todo" | "in_progress" | "blocked" | "done";
+  status?: FeatureItemStatus;
   category_id?: string;
+  phase_ids?: string[];
+  related_asset_ids?: string[];
 }
 
 export interface CreateTodoPayload {
   title: string;
   description?: string;
-  status?: "todo" | "in_progress" | "blocked" | "done";
+  status?: FeatureItemStatus;
   related_feature_item_ids?: string[];
+  related_phase_ids?: string[];
   related_asset_ids?: string[];
   creates_feature?: boolean;
   category_id?: string;
   phase_ids?: string[];
   imminent?: boolean;
+  feature_item_id?: string | null;
 }
 
 export async function createProjectFeatureCategory(
@@ -595,21 +656,6 @@ export async function createProjectFeatureCategory(
       body: JSON.stringify({ title }),
     },
     `Failed to create feature category for ${id}`,
-  );
-}
-
-export async function createProjectFeaturePhase(
-  id: string,
-  title: string,
-): Promise<{ phase_id: string }> {
-  return requestJson(
-    `/api/project/${id}/features/phases`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title }),
-    },
-    `Failed to create feature phase for ${id}`,
   );
 }
 
@@ -694,26 +740,6 @@ export async function startProjectRun(id: string, payload: StartRunPayload): Pro
   );
 }
 
-export async function fetchRun(runId: string): Promise<RunSummary> {
-  return requestJson<RunSummary>(`/api/run/${runId}`, undefined, `Failed to fetch run ${runId}`);
-}
-
-export async function fetchRunTerminal(runId: string): Promise<{ run: RunSummary; log: string }> {
-  return requestJson<{ run: RunSummary; log: string }>(
-    `/api/run/${runId}/terminal`,
-    undefined,
-    `Failed to fetch terminal for ${runId}`,
-  );
-}
-
-export async function stopProjectRun(runId: string): Promise<RunSummary> {
-  return requestJson<RunSummary>(
-    `/api/run/${runId}/stop`,
-    { method: "POST" },
-    `Failed to stop run ${runId}`,
-  );
-}
-
 export async function createProjectFeature(
   id: string,
   payload: CreateFeaturePayload,
@@ -745,6 +771,14 @@ export async function updateProjectFeature(
   );
 }
 
+export async function deleteProjectFeature(id: string, featureId: string): Promise<void> {
+  await requestJson(
+    `/api/project/${id}/features/${encodeURIComponent(featureId)}`,
+    { method: "DELETE" },
+    `Failed to delete feature ${featureId} for ${id}`,
+  );
+}
+
 export async function createProjectTodo(
   id: string,
   payload: CreateTodoPayload,
@@ -759,7 +793,7 @@ export async function createProjectTodo(
 export async function updateProjectTodo(
   id: string,
   todoId: string,
-  payload: Partial<Pick<CreateTodoPayload, "status" | "related_feature_item_ids" | "related_asset_ids" | "creates_feature" | "imminent">>,
+  payload: Partial<Pick<CreateTodoPayload, "title" | "description" | "status" | "related_feature_item_ids" | "related_phase_ids" | "related_asset_ids" | "creates_feature" | "imminent" | "feature_item_id">>,
 ): Promise<{ todo_id: string }> {
   return requestJson(
     `/api/project/${id}/todos/${encodeURIComponent(todoId)}`,
@@ -808,15 +842,6 @@ export interface ResolveDecisionResult {
   run: RunSummary | null;
   /** Set when the decision resolved but the agent hand-off could not start. */
   handoff_error?: string;
-}
-
-export async function fetchProjectDecisions(id: string): Promise<Decision[]> {
-  const result = await requestJson<{ decisions: Decision[] }>(
-    `/api/project/${id}/decisions`,
-    undefined,
-    `Failed to fetch decisions for ${id}`,
-  );
-  return result.decisions;
 }
 
 export async function createProjectDecision(id: string, payload: DecisionPayload): Promise<Decision> {
@@ -900,6 +925,13 @@ export async function installSkillPackage(
 export interface AssetWorkspaceData {
   settings: AssetManagerConfig;
   library: AssetLibrary;
+  /** Open asset-request to-dos; an asset is "requested" while one names it. */
+  requests: TodoItem[];
+}
+
+export interface AssetRequestPayload {
+  note?: string;
+  phase_ids?: string[];
 }
 
 export interface AssetUploadPayload {
@@ -1007,14 +1039,32 @@ export async function uploadManagedAsset(
     bucket_id: string;
     name: string;
     metadata: AssetMetadata;
-    upload: AssetUploadPayload;
+    /** Omitted for a placeholder asset (typically a request). */
+    upload?: AssetUploadPayload;
+    request?: AssetRequestPayload;
   },
-): Promise<ManagedAsset> {
-  return requestJson<ManagedAsset>(`/api/project/${id}/assets/items`, {
+): Promise<ManagedAsset & { request?: TodoItem }> {
+  return requestJson<ManagedAsset & { request?: TodoItem }>(`/api/project/${id}/assets/items`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   }, "Failed to upload asset");
+}
+
+export async function requestManagedAsset(id: string, assetId: string, payload: AssetRequestPayload): Promise<TodoItem> {
+  return requestJson<TodoItem>(
+    `/api/project/${id}/assets/items/${encodeURIComponent(assetId)}/request`,
+    { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) },
+    "Failed to request asset",
+  );
+}
+
+export async function resolveAssetRequest(id: string, assetId: string): Promise<TodoItem> {
+  return requestJson<TodoItem>(
+    `/api/project/${id}/assets/items/${encodeURIComponent(assetId)}/request/resolve`,
+    { method: "POST" },
+    "Failed to resolve asset request",
+  );
 }
 
 export async function uploadAssetVariation(
@@ -1185,11 +1235,6 @@ export async function fetchProjectBranches(id: string): Promise<GitBranch[]> {
   return data.branches;
 }
 
-export async function fetchProjectPreviews(id: string): Promise<PreviewInstance[]> {
-  const data = await requestJson<{ previews: PreviewInstance[] }>(`/api/project/${id}/previews`, undefined, "Failed to list previews");
-  return data.previews;
-}
-
 export async function startPreview(id: string, branch: string): Promise<PreviewInstance> {
   return requestJson(`/api/project/${id}/previews`, {
     method: "POST",
@@ -1291,4 +1336,28 @@ export async function saveHostFeatureFlags(features: FeatureFlags): Promise<Feat
   }, "Failed to save feature settings");
   window.dispatchEvent(new Event(FEATURE_FLAGS_CHANGED_EVENT));
   return state.settings.features;
+}
+
+const DEFAULT_PROJECT_FEATURE_FLAGS: ProjectFeatureFlags = {
+  wiki_enabled: true,
+  assets_enabled: true,
+  reviews_enabled: true,
+};
+
+export async function fetchProjectFeatureFlags(projectId: string): Promise<ProjectFeatureFlags> {
+  const project = await fetchProject(projectId);
+  return project.config?.features ?? DEFAULT_PROJECT_FEATURE_FLAGS;
+}
+
+/** Per-project wiki/assets/reviews toggles, stored in that project's konductor.config.json. */
+export async function saveProjectFeatureFlags(
+  projectId: string,
+  features: ProjectFeatureFlags,
+): Promise<ProjectFeatureFlags> {
+  const result = await requestJson<{ features: ProjectFeatureFlags }>(`/api/project/${projectId}/config/features`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(features),
+  }, "Failed to save project feature settings");
+  return result.features;
 }

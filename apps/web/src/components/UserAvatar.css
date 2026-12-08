@@ -1,0 +1,15 @@
+.uav {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+}
+.uav--initials {
+  background: var(--accent-bg);
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 1;
+}

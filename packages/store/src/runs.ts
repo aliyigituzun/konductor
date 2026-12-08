@@ -11,6 +11,7 @@ import {
 } from "@konductor/schema";
 import { GLOBAL_DATABASE, hostGlobal, repoLocal } from "./paths.js";
 import { redactSensitiveText } from "./redaction.js";
+import { backfillRunSessions } from "./session-backfill.js";
 
 /**
  * Bring a pre-0.3.0 run summary forward.
@@ -37,6 +38,9 @@ export function migrateRunSummary(raw: unknown): RunSummary {
   if (data["feature_item_ids"] === undefined) {
     data["feature_item_ids"] = typeof data["feature_item_id"] === "string" ? [data["feature_item_id"]] : [];
   }
+  if (data["todo_ids"] === undefined) {
+    data["todo_ids"] = typeof data["todo_id"] === "string" ? [data["todo_id"]] : [];
+  }
   if (typeof data["last_error"] === "string") {
     data["last_error"] = redactSensitiveText(data["last_error"]);
   }
@@ -47,12 +51,16 @@ export function migrateRunSummary(raw: unknown): RunSummary {
 function importRuns(db: Database, dir: string): void {
   importOnce(db, dir, () => {
     if (!existsSync(dir)) return;
+    const imported: string[] = [];
     for (const file of readdirSync(dir).filter((file) => file.endsWith(".json")).sort()) {
       // Fail visibly on invalid legacy data; the transaction and marker roll back.
       const run = migrateRunSummary(JSON.parse(readFileSync(join(dir, file), "utf-8")));
-      db.query("INSERT OR IGNORE INTO runs VALUES (?, ?, ?, ?)")
+      const result = db.query("INSERT OR IGNORE INTO runs VALUES (?, ?, ?, ?)")
         .run(run.id, resolve(run.repo_path), Date.parse(run.started_at), JSON.stringify(run));
+      if (result.changes > 0) imported.push(run.id);
     }
+    // Legacy runs imported after the v11 migration still get one session each.
+    backfillRunSessions(db, imported);
   });
 }
 
@@ -169,6 +177,13 @@ export async function listGlobalRuns(): Promise<RunSummary[]> {
   return withRuns(undefined, (db) => db.query<{ body: string }, []>(
     "SELECT body FROM runs ORDER BY started_at DESC, id",
   ).all().map((row) => migrateRunSummary(JSON.parse(row.body))));
+}
+
+/** Every run attached to a session, oldest first (launch, resumes, takeovers). */
+export async function listRunsForSession(sessionId: string): Promise<RunSummary[]> {
+  return withRuns(undefined, (db) => db.query<{ body: string }, [string]>(
+    "SELECT body FROM runs WHERE json_extract(body, '$.session_id') = ? ORDER BY started_at, id",
+  ).all(sessionId).map((row) => migrateRunSummary(JSON.parse(row.body))));
 }
 
 export async function writeRunLog(repoPath: string, runId: string, log: string): Promise<void> {

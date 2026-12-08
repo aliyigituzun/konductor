@@ -36,26 +36,12 @@ export function itemStatusColor(status: string): string {
   switch (status) {
     case "done":
       return "var(--success)";
-    case "in_progress":
-      return "var(--accent)";
+    case "needs_revision":
+      return "var(--warning)";
     case "blocked":
       return "var(--danger)";
     default:
       return "var(--text-tertiary)";
-  }
-}
-
-/** Monospace glyph for a feature/phase item status. */
-export function itemStatusGlyph(status: string): string {
-  switch (status) {
-    case "done":
-      return "✓";
-    case "in_progress":
-      return "▶";
-    case "blocked":
-      return "✗";
-    default:
-      return "·";
   }
 }
 
@@ -68,4 +54,10 @@ export function relativeTime(iso: string | null | undefined): string {
   const hr = Math.floor(min / 60);
   if (hr < 24) return `${hr}h ago`;
   return `${Math.floor(hr / 24)}d ago`;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
