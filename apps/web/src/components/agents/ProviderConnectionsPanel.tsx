@@ -36,7 +36,8 @@ export function ProviderConnectionsPanel({ connections, adapters, draft, onDraft
       ? draft.compatibleAdapters.filter((item) => item !== id)
       : [...draft.compatibleAdapters, id],
   });
-  const harnessTitle = (id: string) => adapters.find((adapter) => adapter.id === id)?.title ?? id;
+  // Blank until the harness list arrives, so ids never flash in place of names.
+  const harnessTitle = (id: string) => adapters.find((adapter) => adapter.id === id)?.title ?? (adapters.length > 0 ? id : "");
   const providerId = draft.provider.trim();
   const canSave = !busy && Boolean(draft.title.trim() && draft.endpoint.trim() && providerId);
   return (
@@ -54,7 +55,7 @@ export function ProviderConnectionsPanel({ connections, adapters, draft, onDraft
                     <span className="acfg__sub k-truncate" title={connection.endpoint}>{connection.endpoint}</span>
                   </td>
                   <td>{providerLabel(connection.provider)}</td>
-                  <td>{connection.compatible_adapters.length > 0 ? connection.compatible_adapters.map(harnessTitle).join(", ") : <span className="k-faint">None</span>}</td>
+                  <td>{connection.compatible_adapters.length > 0 ? connection.compatible_adapters.map(harnessTitle).filter(Boolean).join(", ") : <span className="k-faint">None</span>}</td>
                   <td>{connection.auth_env ? <code className="acfg__code k-truncate" title={connection.auth_env}>{connection.auth_env}</code> : <span className="k-faint">None</span>}</td>
                   <td><EnabledState on={connection.enabled} /></td>
                   <td>

@@ -34,7 +34,7 @@
 .cfg__toggle-row small { color: var(--text-secondary); font-size: 13px; }
 .cfg__toggle-row input { width: 36px; height: 20px; accent-color: var(--accent); }
 .cfg__panel { border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 16px; display: grid; gap: 14px; }
-.cfg__panel--flush { padding: 0; overflow: hidden; }
+.cfg__panel--flush { padding: 0; gap: 0; overflow: hidden; }
 .cfg__panel h3 { font-size: 15px; font-weight: 600; }
 .cfg__integration { min-height: 82px; padding: 14px 16px; display: grid; grid-template-columns: 38px minmax(0, 1fr) auto; align-items: center; gap: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius); }
 .cfg__integration-mark { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 50%; background: var(--text-primary); color: var(--bg-canvas); font-size: 11px; font-weight: 700; letter-spacing: -0.04em; }
@@ -66,10 +66,10 @@
 .cfg__tokens th, .cfg__tokens td { padding-left: 8px; padding-right: 8px; overflow-wrap: anywhere; }
 .cfg__tokens th:first-child, .cfg__tokens td:first-child { padding-left: 14px; }
 .cfg__tokens td { vertical-align: top; padding-top: 10px; padding-bottom: 10px; line-height: 20px; }
-.cfg__tokens th:nth-child(1) { width: 29%; }
-.cfg__tokens th:nth-child(4) { width: 100px; }
-.cfg__tokens th:nth-child(5) { width: 92px; }
-.cfg__tokens th:nth-child(6) { width: 88px; }
+.cfg__tokens th:nth-child(1) { width: 28%; }
+.cfg__tokens th:nth-child(4) { width: 108px; }
+.cfg__tokens th:nth-child(5) { width: 88px; }
+.cfg__tokens th:nth-child(6) { width: 84px; }
 .cfg__tokens strong, .cfg__tokens code, .cfg__tokens small { display: block; }
 .cfg__tokens code, .cfg__tokens small { color: var(--text-tertiary); font-size: 12px; line-height: 18px; }
 .cfg__tokens .k-btn { margin: -6px 0; }
