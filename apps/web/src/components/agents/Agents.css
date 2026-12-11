@@ -1,8 +1,70 @@
-.cfg { display: grid; gap: 16px; align-content: start; }
-.cfg__tabs { display: flex; gap: 2px; padding: 0 8px; height: 44px; align-items: stretch; border-bottom: 1px solid var(--border-subtle); background: var(--bg-panel); }
+.cfg__tabs { display: flex; gap: 2px; padding: 0 8px; overflow-x: auto; height: 44px; align-items: stretch; border-bottom: 1px solid var(--border-subtle); background: var(--bg-panel); }
 .cfg__tab { border: none; border-bottom: 2px solid transparent; background: none; color: var(--text-secondary); font-size: 14px; font-weight: 500; padding: 0 12px; cursor: pointer; }
 .cfg__tab:hover { color: var(--text-primary); }
 .cfg__tab--active { color: var(--text-primary); border-bottom-color: var(--accent); }
+
+/* Agent configuration: every tab is a list in a table, then a form. Forms put each group's
+   title in one fixed left column, so fields line up from group to group and tab to tab. */
+.acfg { display: grid; gap: 20px; align-content: start; }
+.acfg__scroll { overflow-x: auto; }
+.acfg__empty { padding: 20px 24px; }
+.acfg__table { table-layout: fixed; min-width: 820px; }
+.acfg__table th, .acfg__table td { padding-left: 12px; padding-right: 12px; }
+.acfg__table th:first-child, .acfg__table td:first-child { padding-left: 24px; }
+.acfg__table th:last-child, .acfg__table td:last-child { padding-right: 16px; }
+.acfg__table td { overflow-wrap: anywhere; }
+.acfg__table--providers th:nth-child(1) { width: 27%; }
+.acfg__table--providers th:nth-child(2) { width: 13%; }
+.acfg__table--providers th:nth-child(4) { width: 19%; }
+.acfg__table--providers th:nth-child(5) { width: 104px; }
+.acfg__table--providers th:nth-child(6) { width: 184px; }
+.acfg__table--profiles th:nth-child(1) { width: 22%; }
+.acfg__table--profiles th:nth-child(2) { width: 14%; }
+.acfg__table--profiles th:nth-child(4) { width: 124px; }
+.acfg__table--profiles th:nth-child(5) { width: 124px; }
+.acfg__table--profiles th:nth-child(6) { width: 250px; }
+.acfg__table--packs th:nth-child(1) { width: 22%; }
+.acfg__table--packs th:nth-child(3) { width: 25%; }
+.acfg__table--packs th:nth-child(4) { width: 110px; }
+.acfg__table--skills th:nth-child(1) { width: 30%; }
+.acfg__table--skills th:nth-child(2) { width: 100px; }
+.acfg__table--skills th:nth-child(4) { width: 110px; }
+.acfg__row--editing td { background: var(--accent-bg); }
+.acfg__name { display: block; font-weight: 600; }
+.acfg__sub { display: block; margin-top: 2px; font-size: 12.5px; line-height: 18px; color: var(--text-tertiary); }
+.acfg__sub--error { color: var(--danger); }
+.acfg__code { display: block; font-size: 12.5px; color: var(--text-secondary); }
+.acfg__code--line + .acfg__code--line { margin-top: 2px; }
+.acfg__clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; color: var(--text-secondary); line-height: 20px; }
+.acfg__state { display: inline-flex; align-items: center; gap: 8px; color: var(--text-tertiary); white-space: nowrap; }
+.acfg__state .k-dot { background: currentColor; }
+.acfg__state--on { color: var(--success); }
+.acfg__actions { display: flex; justify-content: flex-end; gap: 2px; }
+.acfg__actions .k-btn, .acfg__cell-btn { padding: 0 10px; }
+.acfg__cell-btn { margin-left: -10px; }
+.acfg__toggle { min-width: 72px; justify-content: center; }
+.acfg__form { display: grid; gap: 0; padding-top: 4px; padding-bottom: 20px; }
+.acfg__form > .k-callout, .acfg__form > .k-note, .acfg__form > .acfg__found { margin-top: 16px; }
+.acfg__group { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 24px; padding: 20px 0; border-bottom: 1px solid var(--rule-soft); }
+.acfg__group-head { display: grid; gap: 4px; align-content: start; }
+.acfg__group-title { font-size: 14px; font-weight: 600; line-height: 20px; color: var(--ink); }
+.acfg__group-body { min-width: 0; display: grid; gap: 16px; align-items: start; }
+.acfg__group-body--fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.acfg__group-body--checks { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 16px; }
+.acfg__group-body .k-field > .k-tag { justify-self: start; }
+.acfg__wide { grid-column: 1 / -1; }
+.acfg__harness { min-height: 24px; }
+.acfg__submit { padding: 20px 0 0 192px; }
+.acfg__found { border: 1px solid var(--border-subtle); border-radius: var(--radius); }
+.acfg__filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.acfg__details { padding: 16px 0 16px 192px; border-bottom: 1px solid var(--rule-soft); }
+.acfg__details > summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--ink); }
+.acfg__details[open] > summary { margin-bottom: 14px; }
+@media (max-width: 839px) {
+  .acfg__group { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .acfg__group-body--fields, .acfg__group-body--checks, .acfg__filters { grid-template-columns: minmax(0, 1fr); }
+  .acfg__submit, .acfg__details { padding-left: 0; }
+}
 
 /* Agents: the composer, then the session list, then model usage, in one column. */
 .ag { display: grid; gap: 24px; }
@@ -172,19 +234,8 @@
 .launch__session--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
 /* ---- profile creator: policy, limits, capabilities ---------------------- */
-/* Own root class: `.cfg` also carries ConfigurationDialog sizing (fixed height, two rows). */
-.prof { display: grid; gap: 16px; }
-.prof__form { display: grid; gap: 12px; }
 .prof__flush { margin: 0; }
-.prof__empty { padding: 10px; }
-.prof__meta { margin-left: 8px; }
-.prof__row--editing { background: var(--accent-bg); }
 .prof__fixed { display: flex; align-items: center; gap: 6px; background: var(--bg-panel); }
-.prof__form .k-field > .k-tag { justify-self: start; margin-top: 4px; }
-.k-section__subhead { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-tertiary); margin-top: 4px; }
-.prof__advanced > summary,
-.prof__caps > summary { cursor: pointer; font-size: 13px; color: var(--text-secondary); }
-.prof__advanced[open] > .k-field-grid { margin: 10px 0; }
 .prof__caps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 14px; margin: 10px 0 0; }
 .prof__cap { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
 .prof__cap dt { color: var(--text-secondary); }

@@ -94,6 +94,8 @@ function tokenState(token: AccessTokenSummary): "active" | "expired" | "revoked"
   return "active";
 }
 
+const TOKEN_STATE_LABEL = { active: "Active", expired: "Expired", revoked: "Revoked" } as const;
+
 function formatDate(value: string | null): string {
   if (!value) return "Never";
   return new Intl.DateTimeFormat(undefined, { dateStyle: "medium" }).format(new Date(value));
@@ -656,17 +658,24 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
                 <section className="cfg__panel cfg__panel--flush">
                   <h3>Tokens in this scope</h3>
                   {tokens.length === 0 ? <p className="k-empty cfg__empty">No access tokens yet.</p> : (
-                    <div className="cfg__token-list">
-                      {tokens.map((token) => {
-                        const status = tokenState(token);
-                        return (
-                          <div key={token.id} className="cfg__token-row">
-                            <div className="cfg__token-main"><strong>{token.name}</strong><code>{token.prefix}…</code><div className="k-tags">{token.grants.map((grant) => <span key={grant.project_id} className="k-tag">{grant.project_id}</span>)}</div></div>
-                            <div className="cfg__token-meta"><span className={`cfg__state cfg__state--${status}`}>{status}</span><span>{token.kind === "internal" ? `Managed · ${token.agent_profile_id}` : `Expires ${formatDate(token.expires_at)}`}</span></div>
-                            {token.kind === "external" && status === "active" ? <button type="button" className="k-btn k-btn--sm k-btn--danger" disabled={busy} onClick={() => void revokeToken(token)}>Revoke</button> : <span className="cfg__managed">{token.kind === "internal" ? "Managed" : ""}</span>}
-                          </div>
-                        );
-                      })}
+                    <div className="cfg__token-scroll">
+                      <table className="k-table k-table--static cfg__tokens">
+                        <thead><tr><th>Name</th><th>Type</th><th>Projects</th><th>Expires</th><th>Status</th><th aria-label="Actions" /></tr></thead>
+                        <tbody>{tokens.map((token) => {
+                          const status = tokenState(token);
+                          const managed = token.kind === "internal";
+                          return (
+                            <tr key={token.id}>
+                              <td><strong>{token.name}</strong><code>{token.prefix}…</code></td>
+                              <td>{managed ? "Managed" : "External"}{managed && token.agent_profile_id ? <small>{token.agent_profile_id}</small> : null}</td>
+                              <td>{token.grants.map((grant) => projects.find((project) => project.id === grant.project_id)?.name ?? grant.project_id).join(", ")}</td>
+                              <td>{managed ? "Never" : formatDate(token.expires_at)}</td>
+                              <td><span className={`cfg__state cfg__state--${status}`}><span className="k-dot" />{TOKEN_STATE_LABEL[status]}</span></td>
+                              <td>{!managed && status === "active" ? <button type="button" className="k-btn k-btn--ghost k-btn--sm k-btn--danger" disabled={busy} onClick={() => void revokeToken(token)}>Revoke</button> : null}</td>
+                            </tr>
+                          );
+                        })}</tbody>
+                      </table>
                     </div>
                   )}
                 </section>

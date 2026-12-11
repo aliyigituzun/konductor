@@ -44,6 +44,11 @@ export function activeConnection(
   return connections.find((item) => item.enabled && item.provider === providerId && item.compatible_adapters.includes(adapterId ?? "")) ?? null;
 }
 
+/** What the profile editor's connection picker says when none is pinned. */
+export function automaticConnectionLabel(available: Pick<ProviderConnection, "title">[]): string {
+  return available[0] ? `Automatic (${available[0].title})` : "No connection available";
+}
+
 /**
  * Whether the list knows a model id. Null when that cannot be said: no id, or a
  * provider whose models are not listed anywhere (a local server).

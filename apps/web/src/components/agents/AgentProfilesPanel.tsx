@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { HARNESS_CAPABILITY_KEYS, pinnableTransports, type EnforcementLevel, type EnvironmentKind, type ReasoningEffort, type TransportKind } from "@konductor/schema";
 import type { AdapterInfo } from "../../lib/registry.js";
 import type { AgentProfile, ProviderConnection } from "../../lib/types.js";
-import { activeConnection, describeModel } from "../../lib/models.js";
+import { activeConnection, automaticConnectionLabel, describeModel } from "../../lib/models.js";
 import { ModelField } from "./ModelField.js";
+import { FormGroup } from "./ConfigLayout.js";
 import {
   capabilityLabel,
   effortLabel,
@@ -99,6 +100,11 @@ export function AgentProfilesPanel({
 
   const connection = activeConnection(providerConnections, selectedAdapter?.id, selectedProvider?.id, draft.provider_connection_id || undefined);
 
+  const pinned = draft.provider_connection_id;
+  const pinnedUnavailable = pinned && !compatibleConnections.some((item) => item.id === pinned)
+    ? providerConnections.find((item) => item.id === pinned)?.title ?? pinned
+    : null;
+
   const editing = draft.editingId ? profiles.find((item) => item.id === draft.editingId) ?? null : null;
   const preview = draftPreview(draft, profiles);
   const caps = selectedAdapter ? profileCapabilities(selectedAdapter, { transport: draft.transport || undefined, environment: draft.environment || undefined }) : null;
@@ -148,58 +154,68 @@ export function AgentProfilesPanel({
   }, [mcpSupported, draft, onDraftChange]);
 
   return (
-    <div className="prof">
+    <div className="acfg">
       <section className="k-section">
         <div className="k-section__header">
           Profiles<span className="k-section__count">{profiles.length}</span>
         </div>
-        <div className="k-section__body k-section__body--flush">
-          {profiles.length === 0 ? (
-            <p className="k-empty prof__empty">None</p>
-          ) : (
-            profiles.map((profile) => {
-              const adapter = adapters.find((item) => item.id === profile.adapter) ?? null;
-              const isDefault = profile.id === defaultProfile;
-              const rowErrors = adapters.length > 0
-                ? profileIssues(profile, adapter, providerConnections).filter((issue) => issue.severity === "error")
-                : [];
-              return (
-                <div key={profile.id} className={`k-row${profile.id === draft.editingId ? " prof__row--editing" : ""}`}>
-                  <span className="k-row__main">
-                    <strong>{profile.title}</strong>
-                    <span className="k-row__meta prof__meta">
-                      {adapter ? adapter.title : profile.adapter} · {describeModel(profile, adapter)}
-                      {profile.effort ? ` · ${effortLabel(profile.effort)}` : ""}
-                      {profile.limits?.max_budget_usd ? ` · $${profile.limits.max_budget_usd}` : ""}
-                      {profile.worktree ? " · worktree" : ""}
-                    </span>
-                    {adapter && !adapter.installed ? <span className="k-row__meta k-error prof__meta">{adapter.binary} not on PATH</span> : null}
-                    {rowErrors[0] ? <span className="k-row__meta k-error prof__meta">{rowErrors[0].message}</span> : null}
-                  </span>
-                  {isDefault ? <span className="k-tag k-tag--accent">default</span> : (
-                    <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => onSetDefault(profile.id)}>Make default</button>
-                  )}
-                  <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => onEdit(profile.id)}>Edit</button>
-                  <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => onDuplicate(profile.id)}>Duplicate</button>
-                  <button
-                    type="button"
-                    className="k-btn k-btn--ghost k-btn--sm k-btn--danger"
-                    disabled={busy || profiles.length === 1}
-                    onClick={() => onDelete(profile.id)}
-                    title={profiles.length === 1 ? "A project needs at least one profile" : undefined}
-                  >
-                    Remove
-                  </button>
-                </div>
-              );
-            })
-          )}
-        </div>
+        {profiles.length === 0 ? <p className="k-empty acfg__empty">No profiles yet.</p> : (
+          <div className="acfg__scroll">
+            <table className="k-table k-table--static acfg__table acfg__table--profiles">
+              <thead><tr><th>Name</th><th>Harness</th><th>Model</th><th>Runs in</th><th aria-label="Default" /><th aria-label="Actions" /></tr></thead>
+              <tbody>{profiles.map((profile) => {
+                const adapter = adapters.find((item) => item.id === profile.adapter) ?? null;
+                const rowErrors = adapters.length > 0
+                  ? profileIssues(profile, adapter, providerConnections).filter((issue) => issue.severity === "error")
+                  : [];
+                const problem = adapter && !adapter.installed ? `${adapter.binary} is not installed` : rowErrors[0]?.message;
+                const extras = [
+                  profile.effort ? effortLabel(profile.effort) : "",
+                  profile.limits?.max_budget_usd ? `$${profile.limits.max_budget_usd} per run` : "",
+                ].filter(Boolean).join(" · ");
+                return (
+                  <tr key={profile.id} className={profile.id === draft.editingId ? "acfg__row--editing" : undefined}>
+                    <td>
+                      <span className="acfg__name">{profile.title}</span>
+                      {problem ? <span className="acfg__sub acfg__sub--error">{problem}</span> : null}
+                    </td>
+                    <td>{adapter ? adapter.title : profile.adapter}</td>
+                    <td>
+                      {describeModel(profile, adapter)}
+                      {extras ? <span className="acfg__sub">{extras}</span> : null}
+                    </td>
+                    <td>{profile.environment ? environmentLabel(profile.environment) : profile.worktree ? "Own worktree" : "Instance default"}</td>
+                    <td>
+                      {profile.id === defaultProfile ? <span className="k-tag k-tag--accent">Default</span> : (
+                        <button type="button" className="k-btn k-btn--ghost k-btn--sm acfg__cell-btn" disabled={busy} onClick={() => onSetDefault(profile.id)}>Make default</button>
+                      )}
+                    </td>
+                    <td>
+                      <div className="acfg__actions">
+                        <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => onEdit(profile.id)}>Edit</button>
+                        <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => onDuplicate(profile.id)}>Duplicate</button>
+                        <button
+                          type="button"
+                          className="k-btn k-btn--ghost k-btn--sm k-btn--danger"
+                          disabled={busy || profiles.length === 1}
+                          onClick={() => onDelete(profile.id)}
+                          title={profiles.length === 1 ? "A project needs at least one profile" : undefined}
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}</tbody>
+            </table>
+          </div>
+        )}
       </section>
 
       <section className="k-section">
         <div className="k-section__header">{editing ? `Edit ${editing.title}` : "New profile"}</div>
-        <div className="k-section__body prof__form">
+        <div className="k-section__body acfg__form">
           {adaptersLoading ? <p className="k-note prof__flush">Loading harnesses…</p> : null}
           {!adaptersLoading && adapters.length === 0 ? (
             <div className="k-callout k-callout--warning">
@@ -207,7 +223,7 @@ export function AgentProfilesPanel({
             </div>
           ) : null}
 
-          <div className="k-field-grid">
+          <FormGroup title="Harness">
             <div className="k-field">
               <label className="k-label" htmlFor="profile-title">Title</label>
               <input id="profile-title" className="k-input" placeholder="Claude Code (worktree)" value={draft.title} onChange={(event) => update({ title: event.target.value })} />
@@ -237,11 +253,21 @@ export function AgentProfilesPanel({
             </div>
             <div className="k-field">
               <label className="k-label" htmlFor="profile-provider-connection">Provider connection</label>
-              <select id="profile-provider-connection" className="k-select" value={draft.provider_connection_id} onChange={(event) => update({ provider_connection_id: event.target.value })}>
-                <option value="">Automatic</option>
-                {compatibleConnections.map((connection) => <option key={connection.id} value={connection.id}>{connection.title}</option>)}
+              <select
+                id="profile-provider-connection"
+                className="k-select"
+                value={draft.provider_connection_id}
+                disabled={compatibleConnections.length === 0 && !draft.provider_connection_id}
+                onChange={(event) => update({ provider_connection_id: event.target.value })}
+              >
+                <option value="">{automaticConnectionLabel(compatibleConnections)}</option>
+                {pinnedUnavailable ? <option value={draft.provider_connection_id}>{pinnedUnavailable} (unavailable)</option> : null}
+                {compatibleConnections.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
               </select>
             </div>
+          </FormGroup>
+
+          <FormGroup title="Model">
             <ModelField
               id="profile-model"
               label="Model"
@@ -267,22 +293,31 @@ export function AgentProfilesPanel({
               </select>
               {caps?.reasoning_effort === "unverified" ? <span className="k-note">Unverified</span> : null}
             </div>
-          </div>
+            <ModelField
+              id="profile-subagent-model"
+              label="Subagent model"
+              projectId={projectId}
+              value={draft.subagent_model}
+              onChange={(subagent_model) => update({ subagent_model })}
+              provider={selectedProvider}
+              connection={connection}
+              blankLabel="Same as orchestrator"
+            />
+          </FormGroup>
 
-          <div className="k-section__subhead">Runs in</div>
-          <div className="k-field-grid">
-            <div className="k-field">
-              <label className="k-label" htmlFor="profile-transport">Transport</label>
-              <select id="profile-transport" className="k-select" value={draft.transport} onChange={(event) => chooseTransport(event.target.value as TransportKind | "")}>
-                <option value="">Automatic{caps ? ` (${transportLabel(caps.transport as TransportKind)})` : ""}</option>
-                {transports.map((kind) => <option key={kind} value={kind}>{transportLabel(kind)}</option>)}
-              </select>
-            </div>
+          <FormGroup title="Run">
             <div className="k-field">
               <label className="k-label" htmlFor="profile-environment">Environment</label>
               <select id="profile-environment" className="k-select" value={draft.environment} onChange={(event) => update({ environment: event.target.value as EnvironmentKind | "" })}>
                 <option value="">Instance default</option>
                 {ENVIRONMENT_KINDS.map((kind) => <option key={kind} value={kind}>{environmentLabel(kind)}</option>)}
+              </select>
+            </div>
+            <div className="k-field">
+              <label className="k-label" htmlFor="profile-transport">Transport</label>
+              <select id="profile-transport" className="k-select" value={draft.transport} onChange={(event) => chooseTransport(event.target.value as TransportKind | "")}>
+                <option value="">Automatic{caps ? ` (${transportLabel(caps.transport as TransportKind)})` : ""}</option>
+                {transports.map((kind) => <option key={kind} value={kind}>{transportLabel(kind)}</option>)}
               </select>
             </div>
             <div className="k-field">
@@ -298,8 +333,7 @@ export function AgentProfilesPanel({
                 {PERMISSION_MODES.filter((mode) => mode !== "ask").map((mode) => <option key={mode} value={mode}>{permissionModeLabel(mode)}</option>)}
               </select>
             </div>
-          </div>
-          <div className="k-checks">
+          <div className="k-checks acfg__wide">
             <label className="k-check">
               <input type="checkbox" checked={draft.worktree} onChange={(event) => update({ worktree: event.target.checked })} />
               Own git worktree per run
@@ -311,8 +345,9 @@ export function AgentProfilesPanel({
             </label>
           </div>
 
-          <div className="k-section__subhead">Limits</div>
-          <div className="k-field-grid">
+          </FormGroup>
+
+          <FormGroup title="Limits">
             <div className="k-field">
               <label className="k-label" htmlFor="profile-budget">Spend per run (USD)</label>
               <input id="profile-budget" className="k-input" type="number" min={0.01} step={0.5} placeholder="None" value={draft.max_budget_usd} onChange={(event) => update({ max_budget_usd: event.target.value })} />
@@ -337,31 +372,17 @@ export function AgentProfilesPanel({
               />
               <EnforcementTag level={policy?.subagent_enforcement ?? null} />
             </div>
-            <ModelField
-              id="profile-subagent-model"
-              label="Subagent model"
-              projectId={projectId}
-              value={draft.subagent_model}
-              onChange={(subagent_model) => update({ subagent_model })}
-              provider={selectedProvider}
-              connection={connection}
-              blankLabel="Same as orchestrator"
-            />
-          </div>
-
-          <div className="k-section__subhead">Kickoff brief</div>
-          <div className="k-field-grid">
             <div className="k-field">
-              <label className="k-label" htmlFor="profile-brief-tokens">Brief budget (tokens)</label>
+              <label className="k-label" htmlFor="profile-brief-tokens">Kickoff brief (tokens)</label>
               <input id="profile-brief-tokens" className="k-input" type="number" min={2000} step={1000} placeholder="32000" value={draft.max_brief_tokens} onChange={(event) => update({ max_brief_tokens: event.target.value })} />
             </div>
             <div className="k-field">
-              <label className="k-label" htmlFor="profile-file-tokens">Per file (tokens)</label>
+              <label className="k-label" htmlFor="profile-file-tokens">Each attached file (tokens)</label>
               <input id="profile-file-tokens" className="k-input" type="number" min={200} step={500} placeholder="8000" value={draft.max_file_ref_tokens} onChange={(event) => update({ max_file_ref_tokens: event.target.value })} />
             </div>
-          </div>
+          </FormGroup>
 
-          <details className="prof__advanced">
+          <details className="acfg__details">
             <summary>Advanced</summary>
             <div className="k-field-grid">
               <div className="k-field">
@@ -385,7 +406,7 @@ export function AgentProfilesPanel({
           </details>
 
           {caps ? (
-            <details className="prof__caps">
+            <details className="acfg__details">
               <summary>Capabilities · {transportLabel(caps.transport as TransportKind)}</summary>
               <dl className="prof__caps-grid">
                 {HARNESS_CAPABILITY_KEYS.map((key) => (
@@ -405,7 +426,7 @@ export function AgentProfilesPanel({
             <div className="k-callout k-callout--warning">{warnings.map((issue) => issue.message).join("\n")}</div>
           ) : null}
 
-          <div className="k-actions">
+          <div className="k-actions acfg__submit">
             <button
               type="button"
               className="k-btn k-btn--primary"
@@ -433,17 +454,16 @@ function ConcurrencySection({ value, onSave, busy }: { value: number | null; onS
   const changed = parsed !== value;
   return (
     <section className="k-section">
-      <div className="k-section__header">Fleet</div>
-      <div className="k-section__body prof__form">
-        <div className="k-field-grid">
+      <div className="k-section__header">Project limit</div>
+      <div className="k-section__body acfg__form">
+        <FormGroup title="Running sessions">
           <div className="k-field">
-            <label className="k-label" htmlFor="profile-concurrency">Running sessions</label>
+            <label className="k-label" htmlFor="profile-concurrency">At most</label>
             <input id="profile-concurrency" className="k-input" type="number" min={1} max={256} step={1} placeholder="No limit" value={text} onChange={(event) => setText(event.target.value)} />
-            <span className="k-tag k-tag--success">Held by Konductor</span>
           </div>
-        </div>
-        <div className="k-actions">
-          <button type="button" className="k-btn k-btn--ghost" disabled={busy || !valid || !changed} onClick={() => onSave(parsed)}>Save limit</button>
+        </FormGroup>
+        <div className="k-actions acfg__submit">
+          <button type="button" className="k-btn" disabled={busy || !valid || !changed} onClick={() => onSave(parsed)}>Save limit</button>
         </div>
       </div>
     </section>

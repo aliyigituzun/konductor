@@ -7,6 +7,7 @@ import {
 } from "../../lib/registry.js";
 import type { AgentProfile } from "../../lib/types.js";
 import { ErrorNotice } from "../ErrorNotice.js";
+import { FormGroup } from "./ConfigLayout.js";
 
 interface AssetAccessPanelProps {
   projectId: string;
@@ -58,24 +59,21 @@ export function AssetAccessPanel({ projectId, profiles }: AssetAccessPanelProps)
   };
 
   return (
-    <div className="cfg">
+    <div className="acfg">
       <section className="k-section">
         <div className="k-section__header">Asset access</div>
-        <div className="k-section__body" style={{ display: "grid", gap: 10 }}>
-          <div className="k-field-grid">
+        <div className="k-section__body acfg__form">
+          <FormGroup title="Profiles" layout="checks">
+            {profiles.length === 0 ? <p className="k-empty">No profiles</p> : profiles.map((profile) => (
+              <label key={profile.id} className="k-check">
+                <input type="checkbox" checked={settings.selected_profile_ids.includes(profile.id)} onChange={() => toggleProfile(profile.id)} />
+                {profile.title}
+              </label>
+            ))}
+          </FormGroup>
+          <FormGroup title="Handoff">
             <div className="k-field">
-              <span className="k-label">Profiles with asset access</span>
-              <div className="k-checks">
-                {profiles.length === 0 ? <p className="k-empty">No profiles</p> : profiles.map((profile) => (
-                  <label key={profile.id} className="k-check">
-                    <input type="checkbox" checked={settings.selected_profile_ids.includes(profile.id)} onChange={() => toggleProfile(profile.id)} />
-                    {profile.title}
-                  </label>
-                ))}
-              </div>
-            </div>
-            <div className="k-field">
-              <label className="k-label" htmlFor="asset-policy">Handoff policy</label>
+              <label className="k-label" htmlFor="asset-policy">After handing off an asset</label>
               <select
                 id="asset-policy"
                 className="k-select"
@@ -89,9 +87,9 @@ export function AssetAccessPanel({ projectId, profiles }: AssetAccessPanelProps)
                 <option value="wait_for_review">Wait for review</option>
               </select>
             </div>
-          </div>
+          </FormGroup>
           <ErrorNotice error={error} />
-          <div className="k-actions">
+          <div className="k-actions acfg__submit">
             <button type="button" className="k-btn k-btn--primary" disabled={busy || settings.selected_profile_ids.length === 0} onClick={() => void save()}>
               {busy ? "Saving…" : "Save"}
             </button>
