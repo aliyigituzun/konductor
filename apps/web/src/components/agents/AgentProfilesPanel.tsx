@@ -162,7 +162,7 @@ export function AgentProfilesPanel({
         {profiles.length === 0 ? <p className="k-empty acfg__empty">No profiles yet.</p> : (
           <div className="acfg__scroll">
             <table className="k-table k-table--static acfg__table acfg__table--profiles">
-              <thead><tr><th>Name</th><th>Harness</th><th>Model</th><th>Runs in</th><th aria-label="Default" /><th aria-label="Actions" /></tr></thead>
+              <thead><tr><th>Name</th><th>Harness</th><th>Model</th><th>Runs in</th><th aria-label="Actions" /></tr></thead>
               <tbody>{profiles.map((profile) => {
                 const adapter = adapters.find((item) => item.id === profile.adapter) ?? null;
                 const rowErrors = adapters.length > 0
@@ -176,22 +176,18 @@ export function AgentProfilesPanel({
                 return (
                   <tr key={profile.id} className={profile.id === draft.editingId ? "acfg__row--editing" : undefined}>
                     <td>
-                      <span className="acfg__name">{profile.title}</span>
+                      <span className="acfg__name">{profile.title}{profile.id === defaultProfile ? <span className="k-tag k-tag--accent">Default</span> : null}</span>
                       {problem ? <span className="acfg__sub acfg__sub--error">{problem}</span> : null}
                     </td>
-                    <td>{adapter ? adapter.title : profile.adapter}</td>
+                    <td>{adapter ? adapter.title : adaptersLoading ? "" : profile.adapter}</td>
                     <td>
                       {describeModel(profile, adapter)}
                       {extras ? <span className="acfg__sub">{extras}</span> : null}
                     </td>
                     <td>{profile.environment ? environmentLabel(profile.environment) : profile.worktree ? "Own worktree" : "Instance default"}</td>
                     <td>
-                      {profile.id === defaultProfile ? <span className="k-tag k-tag--accent">Default</span> : (
-                        <button type="button" className="k-btn k-btn--ghost k-btn--sm acfg__cell-btn" disabled={busy} onClick={() => onSetDefault(profile.id)}>Make default</button>
-                      )}
-                    </td>
-                    <td>
                       <div className="acfg__actions">
+                        {profile.id !== defaultProfile ? <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => onSetDefault(profile.id)}>Make default</button> : null}
                         <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => onEdit(profile.id)}>Edit</button>
                         <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => onDuplicate(profile.id)}>Duplicate</button>
                         <button

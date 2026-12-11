@@ -420,6 +420,7 @@ button.k-row:hover { background: var(--bg-hover); }
 .k-dialog__body { padding: 20px; overflow-y: auto; }
 /* Configuration dialog keeps a fixed height so switching tabs never resizes it. */
 .k-dialog--config {
+  width: min(1120px, 100%);
   height: 80vh;
   grid-template-rows: auto auto minmax(0, 1fr);
 }
