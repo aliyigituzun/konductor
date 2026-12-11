@@ -41,6 +41,10 @@ export interface CallIdentity {
   agent_profile_id: string | null;
   project_id: string;
   permissions: TokenPermission[];
+  /** Instance session a session-bound internal token belongs to. */
+  session_id?: string | null;
+  /** The person the token acts for (R1). */
+  on_behalf_of_user_id?: string | null;
 }
 
 /**
@@ -191,6 +195,12 @@ export interface MemoryBackend {
 export type SessionListFilter = { status?: SessionStatus[]; limit?: number };
 export type SessionEventsQuery = { after?: number; limit?: number; types?: string[] };
 
+/** Agent-facing approvals: ask for a boundary action, read a request's state. */
+export interface ApprovalBackend {
+  request(input: unknown, ctx: CallContext): Promise<unknown>;
+  status(id: string, ctx: CallContext): Promise<unknown>;
+}
+
 /** Read-only view of the project's sessions for agents. */
 export interface SessionBackend {
   list(filter: SessionListFilter, ctx: CallContext): Promise<Session[]>;
@@ -227,6 +237,9 @@ export interface Backend {
   assets: AssetBackend | null;
   memory?: MemoryBackend;
   sessions?: SessionBackend;
+  approvals?: ApprovalBackend;
+  /** The project checkout a local backend reads (policy and config). */
+  workdir?(): string;
   /** Agent profile of the identity this backend was opened with, when known up front. */
   callerProfileId?(): string | null;
 }

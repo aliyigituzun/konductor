@@ -42,7 +42,7 @@ export async function isDirty(exec: Exec, workdir: string): Promise<boolean> {
 export async function gitSyncBack(
   exec: Exec,
   workdir: string,
-  opts: { branch: string; message?: string },
+  opts: { branch: string; message?: string; token?: string | null },
   auth?: GitAuth,
 ): Promise<SyncBackResult> {
   if (opts.message !== undefined && (await isDirty(exec, workdir))) {
@@ -59,7 +59,7 @@ export async function gitSyncBack(
   const remote = await exec(["git", "remote", "get-url", "origin"], { cwd: workdir });
   if (remote.code !== 0) return { pushed: false, detail: "The checkout has no origin remote to push to." };
 
-  const { args, env } = authArgs(auth);
+  const { args, env } = authArgs(opts.token ? { token: opts.token } : auth);
   const push = await exec(["git", ...args, "push", "origin", `${opts.branch}:refs/heads/${opts.branch}`], {
     cwd: workdir,
     env: { GIT_TERMINAL_PROMPT: "0", ...env },

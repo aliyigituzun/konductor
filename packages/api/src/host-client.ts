@@ -3,6 +3,7 @@ import { spawn } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { hostGlobal, readHostState } from "@konductor/store";
+import { isErrorCode } from "@konductor/schema";
 import { ApiError } from "./router.js";
 import { hostLocalHeaders } from "./auth/host-local.js";
 
@@ -171,7 +172,7 @@ export async function proxyToHost(pathname: string, init?: RequestInit): Promise
     const health = await fetchHostHealth();
     throw new ApiError(health.error ?? "Konductor host is not running.", {
       status: 503,
-      code: health.code ?? "HOST_UNREACHABLE",
+      code: isErrorCode(health.code) ? health.code : "HOST_UNREACHABLE",
       hint: health.hint ?? "Run `konductor host start` and try again.",
     });
   }

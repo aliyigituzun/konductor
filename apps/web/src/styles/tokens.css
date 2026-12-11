@@ -1,36 +1,29 @@
+/* Konductor tokens. Replaces the Primer-derived palette. Existing variable names are kept
+   and mapped onto the new palette, so components keep working unchanged.
+   Font: add `@fontsource-variable/instrument-sans` and import "@fontsource-variable/instrument-sans/wdth.css"
+   in main.tsx (self-hosted, works offline, includes the width axis). */
 :root {
   color-scheme: light dark;
 
-  --font-ui: Inter, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-ui: "Instrument Sans Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Headings use the same family at a condensed width (font-stretch). */
+  --display-stretch: 75%;
 
-  --bg-app: #f6f8fa;
-  --bg-canvas: #ffffff;
-  --bg-panel: #f6f8fa;
-  --bg-panel-alt: #eaeef2;
-  --bg-hover: #f3f4f6;
-  --bg-active: #e7ebf0;
+  --radius: 8px;          /* controls: buttons, inputs, chips */
+  --radius-sheet: 12px;   /* sheets that hold a section */
+  --radius-pill: 999px;   /* only the "need you" pill */
 
-  --text-primary: #1f2328;
-  --text-secondary: #59636e;
-  --text-tertiary: #6e7781;
+  --space-1: 4px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 24px; --space-6: 32px; --space-7: 48px;
 
-  --border-subtle: #d0d7de;
-  --border-strong: #afb8c1;
+  --text-display: 52px;   /* page title, condensed, 600 */
+  --text-display-sm: 44px;/* sub-page title */
+  --text-title: 17px;     /* section title, 600 */
+  --text-body: 14px;
+  --text-small: 12.5px;
 
-  --accent: #0969da;
-  --accent-bg: #ddf4ff;
-  --success: #1a7f37;
-  --success-bg: #dafbe1;
-  --warning: #9a6700;
-  --warning-bg: #fff8c5;
-  --danger: #cf222e;
-  --danger-bg: #ffebe9;
-
-  --radius: 6px;
-  --shadow-pop: 0 8px 24px rgba(31, 35, 40, 0.16);
-
-  --header-h: 52px;
+  --header-h: 56px;
   --strip-h: 40px;
   --toolbar-h: 44px;
   --row-h: 40px;
@@ -38,8 +31,54 @@
   --sidebar-w: 260px;
   --gutter: 24px;
 
-  --code-bg: #f6f8fa;
-  --selection: rgba(9, 105, 218, 0.18);
+  /* Ink on paper. Colour is reserved for state: baton = working, amber = needs a person,
+     brick = blocked, moss = done. Every state also has a shape (see DASHBOARD_REDESIGN). */
+  --paper: #f1f2ee;
+  --sheet: #ffffff;
+  --ink: #1c1b22;
+  --graphite: #5e5d68;
+  --rule: #deded8;
+  --rule-soft: #ecece7;
+  --baton: #3940d8;
+  --baton-tint: #e7e8fb;
+  --amber: #b86e00;
+  --amber-text: #9a5b00;
+  --amber-ink: #7a4700;
+  --amber-tint: #fbefd9;
+  --brick: #b3261e;
+  --brick-tint: #f9e3e1;
+  --moss: #2e7d4f;
+  --moss-tint: #e3f1e8;
+  --track: #c9c9d6;
+  --tick: #8c8b96;
+
+  /* Existing names, now mapped onto the palette above. */
+  --bg-app: var(--paper);
+  --bg-canvas: var(--sheet);
+  --bg-panel: #f7f7f4;
+  --bg-panel-alt: #ecece7;
+  --bg-hover: #ecece7;
+  --bg-active: #e4e4de;
+
+  --text-primary: var(--ink);
+  --text-secondary: var(--graphite);
+  --text-tertiary: #6e6d78;
+
+  --border-subtle: var(--rule);
+  --border-strong: #c4c4bd;
+
+  --accent: var(--baton);
+  --accent-bg: var(--baton-tint);
+  --success: var(--moss);
+  --success-bg: var(--moss-tint);
+  --warning: var(--amber-text);
+  --warning-bg: var(--amber-tint);
+  --danger: var(--brick);
+  --danger-bg: var(--brick-tint);
+
+  --shadow-pop: 0 8px 24px rgba(28, 27, 34, 0.14);
+  --code-bg: #f7f7f4;
+  --selection: rgba(57, 64, 216, 0.18);
 
   /* Terminal mirror: the 16 ANSI colours an agent's TUI is drawn with. */
   --term-bg: #ffffff;
@@ -64,32 +103,35 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
-    --bg-app: #0d1117;
-    --bg-canvas: #161b22;
-    --bg-panel: #1c2128;
-    --bg-panel-alt: #262c36;
-    --bg-hover: #21262d;
-    --bg-active: #2d333b;
+    --paper: #18181d;
+    --sheet: #212128;
+    --ink: #ecebf2;
+    --graphite: #a09fab;
+    --rule: #33333c;
+    --rule-soft: #2a2a33;
+    --baton: #8c91ff;
+    --baton-tint: rgba(140, 145, 255, 0.16);
+    --amber: #e3a142;
+    --amber-text: #e3a142;
+    --amber-ink: #f2c27d;
+    --amber-tint: rgba(227, 161, 66, 0.16);
+    --brick: #f0776b;
+    --brick-tint: rgba(240, 119, 107, 0.16);
+    --moss: #5fbf86;
+    --moss-tint: rgba(95, 191, 134, 0.16);
+    --track: #45454f;
+    --tick: #7a7985;
 
-    --text-primary: #e6edf3;
-    --text-secondary: #9da7b3;
-    --text-tertiary: #768390;
+    --bg-panel: #26262e;
+    --bg-panel-alt: #2c2c35;
+    --bg-hover: #2a2a33;
+    --bg-active: #33333c;
+    --text-tertiary: #8e8d99;
+    --border-strong: #45454f;
 
-    --border-subtle: #3d444d;
-    --border-strong: #545d68;
-
-    --accent: #4493f8;
-    --accent-bg: rgba(68, 147, 248, 0.16);
-    --success: #3fb950;
-    --success-bg: rgba(63, 185, 80, 0.16);
-    --warning: #d29922;
-    --warning-bg: rgba(210, 153, 34, 0.16);
-    --danger: #f85149;
-    --danger-bg: rgba(248, 81, 73, 0.16);
-
-    --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.55);
-    --code-bg: #0d1117;
-    --selection: rgba(68, 147, 248, 0.28);
+    --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5);
+    --code-bg: #18181d;
+    --selection: rgba(140, 145, 255, 0.28);
 
     --term-bg: #0d1117;
     --term-fg: #e6edf3;
@@ -116,46 +158,54 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg-app: #0d1117;
-  --bg-canvas: #161b22;
-  --bg-panel: #1c2128;
-  --bg-panel-alt: #262c36;
-  --bg-hover: #21262d;
-  --bg-active: #2d333b;
-  --text-primary: #e6edf3;
-  --text-secondary: #9da7b3;
-  --text-tertiary: #768390;
-  --border-subtle: #3d444d;
-  --border-strong: #545d68;
-  --accent: #4493f8;
-  --accent-bg: rgba(68, 147, 248, 0.16);
-  --success: #3fb950;
-  --success-bg: rgba(63, 185, 80, 0.16);
-  --warning: #d29922;
-  --warning-bg: rgba(210, 153, 34, 0.16);
-  --danger: #f85149;
-  --danger-bg: rgba(248, 81, 73, 0.16);
-  --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.55);
-  --code-bg: #0d1117;
-  --selection: rgba(68, 147, 248, 0.28);
-  --term-bg: #0d1117;
-  --term-fg: #e6edf3;
-  --term-0: #484f58;
-  --term-1: #ff7b72;
-  --term-2: #3fb950;
-  --term-3: #d29922;
-  --term-4: #58a6ff;
-  --term-5: #bc8cff;
-  --term-6: #39c5cf;
-  --term-7: #b1bac4;
-  --term-8: #6e7681;
-  --term-9: #ffa198;
-  --term-10: #56d364;
-  --term-11: #e3b341;
-  --term-12: #79c0ff;
-  --term-13: #d2a8ff;
-  --term-14: #56d4dd;
-  --term-15: #f0f6fc;
+    --paper: #18181d;
+    --sheet: #212128;
+    --ink: #ecebf2;
+    --graphite: #a09fab;
+    --rule: #33333c;
+    --rule-soft: #2a2a33;
+    --baton: #8c91ff;
+    --baton-tint: rgba(140, 145, 255, 0.16);
+    --amber: #e3a142;
+    --amber-text: #e3a142;
+    --amber-ink: #f2c27d;
+    --amber-tint: rgba(227, 161, 66, 0.16);
+    --brick: #f0776b;
+    --brick-tint: rgba(240, 119, 107, 0.16);
+    --moss: #5fbf86;
+    --moss-tint: rgba(95, 191, 134, 0.16);
+    --track: #45454f;
+    --tick: #7a7985;
+
+    --bg-panel: #26262e;
+    --bg-panel-alt: #2c2c35;
+    --bg-hover: #2a2a33;
+    --bg-active: #33333c;
+    --text-tertiary: #8e8d99;
+    --border-strong: #45454f;
+
+    --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5);
+    --code-bg: #18181d;
+    --selection: rgba(140, 145, 255, 0.28);
+
+    --term-bg: #0d1117;
+    --term-fg: #e6edf3;
+    --term-0: #484f58;
+    --term-1: #ff7b72;
+    --term-2: #3fb950;
+    --term-3: #d29922;
+    --term-4: #58a6ff;
+    --term-5: #bc8cff;
+    --term-6: #39c5cf;
+    --term-7: #b1bac4;
+    --term-8: #6e7681;
+    --term-9: #ffa198;
+    --term-10: #56d364;
+    --term-11: #e3b341;
+    --term-12: #79c0ff;
+    --term-13: #d2a8ff;
+    --term-14: #56d4dd;
+    --term-15: #f0f6fc;
 }
 
 *,
@@ -180,6 +230,7 @@ body {
   font-size: 14px;
   line-height: 1.5;
   -webkit-font-smoothing: antialiased;
+  font-variant-numeric: tabular-nums;
   overflow: hidden;
 }
 
@@ -209,7 +260,7 @@ kbd {
 
 :focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 
 /* Rendered markdown */

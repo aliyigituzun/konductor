@@ -14,7 +14,7 @@ import type {
   TransportCapabilities,
   TransportKind,
 } from "@konductor/schema";
-import { MemoryKindSchema, MemoryStatusSchema, SessionStatusSchema } from "@konductor/schema";
+import { MemoryKindSchema, MemoryStatusSchema, SessionStatusSchema, userProjectPermissions, type Actor } from "@konductor/schema";
 import {
   getEnvironment,
   getSession,
@@ -24,6 +24,7 @@ import {
   listRunsForSession,
   listSessions,
   readBlob,
+  readRunLog,
   searchMemory,
 } from "@konductor/store";
 import {
@@ -66,11 +67,35 @@ export function transportCapabilities(kind: TransportKind): TransportCapabilitie
  * Whether a viewer may see a session. Without authentication everything is
  * visible; with it, a private session belongs to its owner and admins.
  */
+/**
+ * Steerers (R4): the requester, administrators, and members holding
+ * `agents.remote.steer` on the project. Steering is message, interrupt, resume,
+ * takeover, hand-back, permission answers, stop, archive, and sharing changes.
+ */
+export function canSteerSession(session: Session, principal: AuthPrincipal | null, authRequired: boolean): boolean {
+  if (!authRequired) return true;
+  if (!principal || principal.user.status === "disabled") return false;
+  if (principal.user.role === "admin") return true;
+  if (session.owner_user_id && session.owner_user_id === principal.user.id) return true;
+  return userProjectPermissions(principal.user, session.project_id).has("agents.remote.steer");
+}
+
+/** Project-visible sessions are readable by the space; private ones only by steerers. */
 export function canSeeSession(session: Session, principal: AuthPrincipal | null, authRequired: boolean): boolean {
   if (session.visibility === "project") return true;
-  if (!authRequired) return true;
-  if (!principal) return false;
-  return principal.user.role === "admin" || session.owner_user_id === principal.user.id;
+  return canSteerSession(session, principal, authRequired);
+}
+
+/** R3 actor for a dashboard user; null when authentication is off. */
+export function humanActor(principal: AuthPrincipal | null): Actor | null {
+  if (!principal) return null;
+  return {
+    kind: "human",
+    user_id: principal.user.id,
+    token_id: null,
+    on_behalf_of_user_id: null,
+    label: principal.user.display_name || principal.user.email,
+  };
 }
 
 /** Permission requests of the attached run that have not been answered. */
@@ -95,6 +120,18 @@ export async function sessionDetail(session: Session): Promise<SessionDetail> {
     pendingPermissions(session),
   ]);
   return { session, runs, environment, capabilities: transportCapabilities(session.transport), pending_permissions: pending };
+}
+
+/** Characters of each run log returned; the end of a log is the part worth reading. */
+const RUN_LOG_TAIL = 200_000;
+
+/**
+ * Host logs of a session's runs, oldest first. Sessions migrated from pre-v2 runs
+ * have no events, so this is the only history they carry.
+ */
+export async function sessionRunLogs(session: Session): Promise<Array<{ run_id: string; log: string }>> {
+  const runs = await listRunsForSession(session.id);
+  return Promise.all(runs.map(async (run) => ({ run_id: run.id, log: (await readRunLog(run.id)).slice(-RUN_LOG_TAIL) })));
 }
 
 export async function requireSessionRecord(id: string): Promise<Session> {
@@ -209,7 +246,7 @@ export async function patchMemoryEntry(
 }
 
 /** Create a memory entry from an operator. */
-export async function createMemoryEntry(projectId: string, body: unknown, author: string | null): Promise<MemoryEntry> {
+export async function createMemoryEntry(projectId: string, body: unknown, author: string | null, authorUserId: string | null = null): Promise<MemoryEntry> {
   const { writeMemory } = await import("@konductor/store");
   const { MemoryWriteSchema } = await import("@konductor/schema");
   const parsed = MemoryWriteSchema.safeParse(body ?? {});
@@ -217,7 +254,7 @@ export async function createMemoryEntry(projectId: string, body: unknown, author
     throw new ApiError("Memory entry is invalid.", { status: 400, code: "MEMORY_INVALID", details: parsed.error.errors.map((issue) => `${issue.path.join(".")}: ${issue.message}`) });
   }
   try {
-    return await writeMemory(projectId, parsed.data, { author });
+    return await writeMemory(projectId, parsed.data, { author, author_user_id: authorUserId });
   } catch (error) {
     throw new ApiError(error instanceof Error ? error.message : String(error), { status: 400, code: "MEMORY_INVALID" });
   }

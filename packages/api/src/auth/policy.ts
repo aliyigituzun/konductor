@@ -19,8 +19,14 @@ type Rule = {
 const RULES: Rule[] = [
   { test: /^\/api\/config\/[^/]+\/[^/]+\/auth\/users(\/|$)/, read: "config:read", write: "users:manage" },
   { test: /^\/api\/config\/[^/]+\/[^/]+\/tokens(\/|$)/, read: "config:read", write: "tokens:manage" },
-  { test: /^\/api\/access-tokens\//, read: "config:read", write: "tokens:manage" },
+  // Revoking checks per project in the handler: a member with tokens.manage on every
+  // project the token covers may revoke it.
+  { test: /^\/api\/access-tokens\//, read: "config:read", write: "config:read" },
+  // Approvals are resolved by people; the handlers check approver rights per project.
+  { test: /^\/api\/approvals(\/|$)/, read: "runs:read", write: "runs:read" },
   { test: /^\/api\/config\//, read: "config:read", write: "config:write" },
+  // The instance's GitHub App (registration, status) is configuration.
+  { test: /^\/api\/github(\/|$)/, read: "config:read", write: "config:write" },
   { test: /^\/api\/host\//, read: "runs:read", write: "runs:manage" },
   { test: /^\/api\/(agents|agent|run)(\/|$)/, read: "runs:read", write: "runs:manage" },
   // Sessions and their environments drive harnesses, like runs.

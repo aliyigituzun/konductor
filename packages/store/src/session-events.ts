@@ -2,7 +2,10 @@ import type { Database } from "bun:sqlite";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import {
+  ActorSchema,
   SessionEventPayloadSchema,
+  type Actor,
+  type Session,
   type SessionEvent,
   type SessionEventPayload,
   type SessionEventType,
@@ -26,7 +29,7 @@ export interface ListEventsOptions {
   types?: SessionEventType[];
 }
 
-type EventRow = { session_id: string; seq: number; run_id: string | null; at: number; payload: string };
+type EventRow = { session_id: string; seq: number; run_id: string | null; at: number; actor: string | null; payload: string };
 
 function rowToEvent(row: EventRow): SessionEvent {
   return {
@@ -34,6 +37,7 @@ function rowToEvent(row: EventRow): SessionEvent {
     seq: row.seq,
     run_id: row.run_id,
     at: new Date(row.at).toISOString(),
+    actor: row.actor ? ActorSchema.parse(JSON.parse(row.actor)) : null,
     payload: JSON.parse(row.payload) as SessionEventPayload,
   };
 }
@@ -78,6 +82,7 @@ export function insertEvents(
   runId: string | null,
   payloads: SessionEventPayloadInput[],
   now = new Date(),
+  actor: Actor | null | ReadonlyArray<Actor | null> = null,
 ): SessionEvent[] {
   const session = selectSession(db, sessionId);
   if (!session) throw new Error(`Session not found: ${sessionId}`);
@@ -87,10 +92,16 @@ export function insertEvents(
     "SELECT MAX(seq) AS seq FROM session_events WHERE session_id = ?",
   ).get(sessionId)?.seq ?? 0;
   const insert = db.query(
-    "INSERT INTO session_events (session_id, seq, run_id, at, type, payload) VALUES (?, ?, ?, ?, ?, ?)",
+    "INSERT INTO session_events (session_id, seq, run_id, at, type, payload, actor) VALUES (?, ?, ?, ?, ?, ?, ?)",
   );
+  const actorAt = (index: number): Actor | null => {
+    const value = Array.isArray(actor) ? actor[index] ?? null : actor as Actor | null;
+    return value ? ActorSchema.parse(value) : null;
+  };
   const at = now.getTime();
   let usageDelta: TokenUsage | null = null;
+  let context: Session["context"] | undefined;
+  let reportedModel: string | null = null;
   const events: SessionEvent[] = [];
   parsed.forEach((original, index) => {
     const seq = last + index + 1;
@@ -102,8 +113,14 @@ export function insertEvents(
       payload = { ...payload, output: head, blob_ref: blobRef };
     }
     if (payload.type === "usage") usageDelta = addUsage(usageDelta ?? ZERO_USAGE, payload.usage);
-    insert.run(sessionId, seq, runId, at, payload.type, JSON.stringify(payload));
-    events.push({ session_id: sessionId, seq, run_id: runId, at: now.toISOString(), payload });
+    if (payload.type === "model.reported") reportedModel = payload.model;
+    // Occupancy replaces, never sums: the last report in the batch wins.
+    if (payload.type === "context.updated") {
+      context = { used_tokens: payload.used_tokens, window_tokens: payload.window_tokens, at: now.toISOString() };
+    }
+    const eventActor = actorAt(index);
+    insert.run(sessionId, seq, runId, at, payload.type, JSON.stringify(payload), eventActor ? JSON.stringify(eventActor) : null);
+    events.push({ session_id: sessionId, seq, run_id: runId, at: now.toISOString(), actor: eventActor, payload });
   });
   const iso = now.toISOString();
   putSession(db, {
@@ -112,6 +129,8 @@ export function insertEvents(
     last_activity_at: iso,
     updated_at: iso,
     usage: usageDelta ? addUsage(session.usage, usageDelta) : session.usage,
+    context: context !== undefined ? context : session.context ?? null,
+    reported_model: reportedModel ?? session.reported_model ?? null,
   });
   if (usageDelta && runId) {
     const row = db.query<{ body: string }, [string]>("SELECT body FROM runs WHERE id = ?").get(runId);
@@ -133,9 +152,11 @@ export async function appendEvents(
   sessionId: string,
   runId: string | null,
   payloads: SessionEventPayloadInput[],
+  /** One actor for every event, or one per payload. */
+  actor: Actor | null | ReadonlyArray<Actor | null> = null,
 ): Promise<SessionEvent[]> {
   const events = withDatabase(GLOBAL_DATABASE, (db) =>
-    db.transaction(() => insertEvents(db, sessionId, runId, payloads)).immediate());
+    db.transaction(() => insertEvents(db, sessionId, runId, payloads, new Date(), actor)).immediate());
   publish(sessionId, events);
   return events;
 }
@@ -151,7 +172,7 @@ function selectEvents(db: Database, sessionId: string, options: ListEventsOption
     clauses.push(`type IN (${options.types.map(() => "?").join(", ")})`);
     params.push(...options.types);
   }
-  let sql = `SELECT session_id, seq, run_id, at, payload FROM session_events WHERE ${clauses.join(" AND ")} ORDER BY seq`;
+  let sql = `SELECT session_id, seq, run_id, at, actor, payload FROM session_events WHERE ${clauses.join(" AND ")} ORDER BY seq`;
   if (options.limit !== undefined) {
     sql += " LIMIT ?";
     params.push(options.limit);

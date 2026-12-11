@@ -1,6 +1,8 @@
 import {
   MemorySearchSchema,
   MemoryWriteSchema,
+  newErrorReference,
+  toErrorEnvelope,
   type TokenPermission,
 } from "@konductor/schema";
 import {
@@ -14,6 +16,7 @@ import { bearerToken } from "./run-context.js";
 import type { RateLimiter } from "./rate-limit.js";
 import { CONSOLIDATION_PROFILE_ID, findTool, toolAuthorization } from "./tools/index.js";
 import { ToolError, type CallContext, type ToolAuthorization } from "./types.js";
+import { DESTRUCTIVE_TOOLS, approvalStatus, approvalView, gateToolCall, parseActionRequest, requestAction } from "./approvals.js";
 
 /**
  * The host's token-authenticated agent API.
@@ -44,6 +47,8 @@ export type AgentRoute = {
   tool: string | ToolAuthorization;
   upload?: boolean;
   status?: number;
+  /** The tool-shaped arguments of this request, for deferring a destructive call. */
+  toolArgs?: (params: Record<string, string>, body: Body) => Record<string, unknown>;
   handler: (backend: LocalBackend, ctx: CallContext, params: Record<string, string>, body: Body, url: URL) => Promise<unknown>;
 };
 
@@ -137,7 +142,7 @@ export const AGENT_ROUTES: AgentRoute[] = [
     }).then((decisions) => ({ decisions })),
   },
   { method: "POST", path: "/decisions", tool: "create_decision", status: 201, handler: (b, ctx, _p, body) => b.createDecision(body ?? {}, ctx).then((decision) => ({ decision })) },
-  { method: "POST", path: "/decisions/:decisionId/resolve", tool: "resolve_decision", handler: (b, ctx, p, body) => b.resolveDecision(p["decisionId"]!, body ?? {}, ctx).then((decision) => ({ decision })) },
+  { method: "POST", path: "/decisions/:decisionId/resolve", tool: "resolve_decision", toolArgs: (p, body) => ({ ...(body ?? {}), id: p["decisionId"] }), handler: (b, ctx, p, body) => b.resolveDecision(p["decisionId"]!, body ?? {}, ctx).then((decision) => ({ decision })) },
   { method: "GET", path: "/assets", tool: "get_asset_context", handler: (b, ctx) => b.assets.context(ctx) },
   { method: "POST", path: "/assets/requests", tool: "request_asset", status: 201, handler: (b, ctx, _p, body) => b.assets.request(body ?? {}, ctx) },
   { method: "POST", path: "/assets", tool: "create_asset", upload: true, status: 201, handler: (b, ctx, _p, body) => b.assets.create(body ?? {}, ctx) },
@@ -150,8 +155,8 @@ export const AGENT_ROUTES: AgentRoute[] = [
       return b.assets.setVariationUsed(p["assetId"]!, p["variationId"]!, body.used, ctx);
     },
   },
-  { method: "DELETE", path: "/assets/:assetId/variations/:variationId", tool: "delete_asset_variation", handler: (b, ctx, p) => b.assets.deleteVariation(p["assetId"]!, p["variationId"]!, ctx).then(() => ({ success: true, deleted: p["variationId"] })) },
-  { method: "DELETE", path: "/assets/:assetId", tool: "delete_asset", handler: (b, ctx, p) => b.assets.delete(p["assetId"]!, ctx).then(() => ({ success: true, deleted: p["assetId"] })) },
+  { method: "DELETE", path: "/assets/:assetId/variations/:variationId", tool: "delete_asset_variation", toolArgs: (p) => ({ asset_id: p["assetId"], variation_id: p["variationId"] }), handler: (b, ctx, p) => b.assets.deleteVariation(p["assetId"]!, p["variationId"]!, ctx).then(() => ({ success: true, deleted: p["variationId"] })) },
+  { method: "DELETE", path: "/assets/:assetId", tool: "delete_asset", toolArgs: (p) => ({ asset_id: p["assetId"] }), handler: (b, ctx, p) => b.assets.delete(p["assetId"]!, ctx).then(() => ({ success: true, deleted: p["assetId"] })) },
   // Project memory.
   { method: "POST", path: "/memory/search", tool: "memory_search", handler: (b, ctx, _p, body) => memory(b).search(MemorySearchSchema.parse(body ?? {}), ctx).then((entries) => ({ entries })) },
   { method: "POST", path: "/memory", tool: "memory_write", status: 201, handler: (b, ctx, _p, body) => memory(b).write(MemoryWriteSchema.parse(body ?? {}), ctx).then((entry) => ({ entry })) },
@@ -168,8 +173,17 @@ export const AGENT_ROUTES: AgentRoute[] = [
       return { digest: await memory(b).writeDigest!(text, ids, ctx) };
     },
   },
-  { method: "POST", path: "/memory/:entryId/forget", tool: "memory_forget", handler: (b, ctx, p, body) => memory(b).forget(p["entryId"]!, typeof body?.reason === "string" ? body.reason : null, ctx).then(() => ({ success: true })) },
+  { method: "POST", path: "/memory/:entryId/forget", tool: "memory_forget", toolArgs: (p, body) => ({ id: p["entryId"], ...(typeof body?.reason === "string" ? { reason: body.reason } : {}) }), handler: (b, ctx, p, body) => memory(b).forget(p["entryId"]!, typeof body?.reason === "string" ? body.reason : null, ctx).then(() => ({ success: true })) },
   ...sessionRoutes(),
+  // Boundary actions: ask, and read back. Never resolve.
+  {
+    method: "POST", path: "/actions", tool: "request_action", status: 201,
+    handler: async (b, ctx, _p, body) => ({ approval: approvalView(await requestAction(b.token, ctx.identity, parseActionRequest(body))) }),
+  },
+  {
+    method: "GET", path: "/actions/:approvalId", tool: "approval_status",
+    handler: async (_b, ctx, p) => ({ approval: approvalView(await approvalStatus(p["approvalId"]!, ctx)) }),
+  },
 ];
 
 type CompiledRoute = AgentRoute & { pattern: RegExp; keys: string[] };
@@ -186,7 +200,7 @@ function compile(route: AgentRoute): CompiledRoute {
 const COMPILED = AGENT_ROUTES.map(compile);
 
 function json(data: unknown, status = 200, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(data ?? null), {
+  return new Response(JSON.stringify(toErrorEnvelope(data, status) ?? null), {
     status,
     headers: { "Content-Type": "application/json", "Cache-Control": "no-store", ...headers },
   });
@@ -314,7 +328,11 @@ export async function handleAgentApiRequest(request: Request, options: AgentApiO
     const values = subpath.match(route.pattern)!.slice(1).map((value) => decodeURIComponent(value));
     const params = Object.fromEntries(route.keys.map((key, index) => [key, values[index]!]));
     const backend = await openHostBackend(token, projectId, { ...options, transport: "agent_api" });
-    const ctx = await backend.authorize(authorizationFor(route.tool));
+    const authorization = authorizationFor(route.tool);
+    const ctx = await backend.authorize(authorization);
+    if (DESTRUCTIVE_TOOLS.has(authorization.name)) {
+      await gateToolCall(authorization.name, route.toolArgs?.(params, body) ?? {}, ctx, backend.cwd);
+    }
     const result = await route.handler(backend, ctx, params, body, url);
     return json(result, route.status ?? 200);
   } catch (error) {
@@ -329,9 +347,18 @@ export function errorResponse(error: unknown): Response {
     return json({ ...error.body, ...(error.compact ? { compact: true } : {}) }, error.status, retry ? { "Retry-After": retry } : {});
   }
   if (error instanceof Error && error.name === "ZodError") {
-    return json({ error: "Request body is invalid.", details: (error as Error & { errors?: unknown }).errors }, 400);
+    const issues = (error as Error & { errors?: Array<{ path?: PropertyKey[]; message?: string }> }).errors ?? [];
+    return json({
+      error: "Request body is invalid.",
+      code: "REQUEST_INVALID",
+      category: "invalid",
+      details: issues.map((issue) => `${(issue.path ?? []).map(String).join(".") || "body"}: ${issue.message ?? "invalid"}`),
+    }, 400);
   }
-  return json({ error: error instanceof Error ? error.message : String(error), code: "AGENT_API_ERROR" }, 500);
+  // A fault, not an answer: log it under a reference and keep internals out of the response.
+  const reference = newErrorReference();
+  console.error(`[konductor-agent-api] ${reference} unexpected error`, error);
+  return json({ error: "Something went wrong in the agent API.", code: "AGENT_API_ERROR", category: "internal", reference }, 500);
 }
 
 async function sessionResponse(token: string, projectId: string, url: URL, options: AgentApiOptions): Promise<Response> {

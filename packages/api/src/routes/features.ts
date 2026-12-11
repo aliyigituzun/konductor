@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { appendUpdate, createTodo, deleteTodo, diffStatusSnapshots, readAssetLibrary, readStatus, readTodo, updateTodo, writeStatus } from "@konductor/store";
+import { appendUpdate, createTodo, deleteTodo, setFeatureIssueLink, diffStatusSnapshots, readAssetLibrary, readStatus, readTodo, updateTodo, writeStatus } from "@konductor/store";
 import type { FeatureCategory, FeatureItemStatus, FeaturePhase, StatusSnapshot } from "@konductor/schema";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 import { requireProject } from "./projects.js";
+import { afterFeatureCreated, afterFeatureRenamed } from "./github.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -386,14 +387,15 @@ export function registerFeatureRoutes(router: Router): void {
     return json({ feature_item_id: params["featureId"], phase_ids: phaseIds });
   });
 
-  router.post("/api/project/:id/features", async ({ params, request }) => {
+  router.post("/api/project/:id/features", async ({ params, request, principal }) => {
     const entry = await requireProject(params["id"]!);
     const body = await readJsonBody<CreateFeatureBody>(request);
     const created = await createFeatureItem(entry.repo_path, body);
+    await afterFeatureCreated(params["id"]!, created.feature_item_id, principal);
     return json({ category_id: created.category_id, feature_item_id: created.feature_item_id });
   });
 
-  router.put("/api/project/:id/features/:featureId", async ({ params, request }) => {
+  router.put("/api/project/:id/features/:featureId", async ({ params, request, principal }) => {
     const entry = await requireProject(params["id"]!);
     const body = await readJsonBody<UpdateFeatureBody>(request);
     const status = await readStatus(entry.repo_path);
@@ -453,6 +455,7 @@ export function registerFeatureRoutes(router: Router): void {
       return category;
     });
     await writeStatus(entry.repo_path, { ...status, features: nextFeatures });
+    if (title !== item.title) await afterFeatureRenamed(params["id"]!, featureId, item.title, title, principal);
 
     if (item.todo_id) {
       const existingTodo = await readTodo(entry.repo_path, item.todo_id);
@@ -512,6 +515,7 @@ export function registerFeatureRoutes(router: Router): void {
         : category
     ));
     await writeStatus(entry.repo_path, { ...status, features: nextFeatures });
+    await setFeatureIssueLink(entry.repo_path, featureId, null);
 
     if (item.todo_id) {
       await deleteTodo(entry.repo_path, item.todo_id);

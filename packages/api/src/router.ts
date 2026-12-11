@@ -6,7 +6,7 @@
  * Request/Response), so the dashboard's backend exists exactly once.
  */
 
-import type { AuthPrincipal } from "@konductor/schema";
+import { ERROR_CODES, errorStatusOf, isErrorCode, newErrorReference, type AuthPrincipal, type ErrorCategory, type ErrorCode } from "@konductor/schema";
 
 export type RouteParams = Record<string, string>;
 
@@ -39,20 +39,39 @@ type Route = {
 
 export class ApiError extends Error {
   readonly status: number;
-  readonly code: string;
+  readonly code: ErrorCode;
   readonly hint: string | null;
   readonly details: string[];
 
   constructor(
     message: string,
-    options: { status?: number; code?: string; hint?: string | null; details?: string[] } = {},
+    options: { status?: number; code?: ErrorCode; hint?: string | null; details?: string[] } = {},
   ) {
     super(message);
     this.name = "ApiError";
-    this.status = options.status ?? 400;
     this.code = options.code ?? "API_ERROR";
+    this.status = options.status ?? errorStatusOf(this.code);
     this.hint = options.hint ?? null;
     this.details = options.details ?? [];
+  }
+
+  get category(): ErrorCategory {
+    return ERROR_CODES[this.code];
+  }
+
+  /**
+   * Rebuild an error a peer (the host) already reported, keeping its code. A code this
+   * build does not know (a newer host) is kept as-is in the response but typed loosely.
+   */
+  static fromPeer(body: { error?: unknown; code?: unknown; hint?: unknown; details?: unknown }, status: number, fallback: string): ApiError {
+    const error = new ApiError(typeof body.error === "string" && body.error ? body.error : fallback, {
+      status,
+      ...(isErrorCode(body.code) ? { code: body.code } : {}),
+      hint: typeof body.hint === "string" ? body.hint : null,
+      details: Array.isArray(body.details) ? body.details.map(String) : [],
+    });
+    if (typeof body.code === "string" && !isErrorCode(body.code)) (error as { code: string }).code = body.code;
+    return error;
   }
 }
 
@@ -63,16 +82,38 @@ export function json(data: unknown, status = 200): Response {
   });
 }
 
-/** One error shape for the whole product. */
+/**
+ * One error shape for the whole product (ApiErrorBodySchema in @konductor/schema).
+ * Anything that is not an ApiError is a fault, not an answer: its message can carry
+ * paths, SQL or stack fragments, so the response says only that something went wrong
+ * and gives a reference; the full error goes to the log under that reference.
+ */
 export function errorResponse(error: unknown): Response {
   if (error instanceof ApiError) {
     return json(
-      { error: error.message, code: error.code, hint: error.hint, details: error.details },
+      {
+        error: error.message,
+        code: error.code,
+        category: isErrorCode(error.code) ? ERROR_CODES[error.code] : undefined,
+        hint: error.hint,
+        details: error.details,
+      },
       error.status,
     );
   }
-  const message = error instanceof Error ? error.message : String(error);
-  return json({ error: message, code: "API_ERROR", hint: null, details: [] }, 500);
+  const reference = newErrorReference();
+  console.error(`[konductor] ${reference} unexpected error`, error);
+  return json(
+    {
+      error: "Something went wrong on the server.",
+      code: "INTERNAL_ERROR" satisfies ErrorCode,
+      category: "internal" satisfies ErrorCategory,
+      hint: "Try again. If it keeps happening, share the reference with whoever runs this Konductor.",
+      details: [],
+      reference,
+    },
+    500,
+  );
 }
 
 /** `/api/project/:id/docs` — `:name` segments are captured into params. */

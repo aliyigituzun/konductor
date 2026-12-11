@@ -1,0 +1,122 @@
+/* Now (DASHBOARD_REDESIGN_IMPLEMENTATION.md, section 4). */
+.now__body { container-type: inline-size; }
+.now__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "run" "needs" "latest" "assets";
+  gap: 24px;
+  align-items: start;
+}
+/* Wide: needs you spans the right column. The last row is 1fr so a tall
+   needs list grows that row instead of opening gaps between left sections. */
+@container (min-width: 1000px) {
+  .now__grid {
+    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-rows: auto auto 1fr;
+    grid-template-areas: "run needs" "latest needs" "assets needs";
+  }
+}
+
+/* 4.1 phase header */
+.now__head { display: flex; flex-wrap: wrap; gap: 24px 48px; align-items: flex-end; }
+.now__head-text { flex: 1 1 420px; min-width: 0; }
+.now__phases { flex: 1 1 440px; min-width: 0; }
+.now__bar { display: flex; gap: 4px; height: 10px; }
+.now__bar--labels { height: auto; margin-top: 10px; font-size: 13px; line-height: 18px; }
+.now__seg { border-radius: 3px; background: var(--rule); overflow: hidden; min-width: 0; }
+.now__seg-fill { height: 100%; }
+.now__seg--done .now__seg-fill { background: var(--ink); }
+.now__seg--current .now__seg-fill { background: var(--baton); }
+.now__seg--later .now__seg-fill { background: var(--tick); }
+.now__seg-label { min-width: 0; }
+.now__seg-title { font-weight: 600; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* sheets share one header style */
+.now__sheet-head { display: flex; align-items: baseline; gap: 12px; margin-bottom: 14px; }
+
+/* 4.2 the score */
+.now__score { grid-area: run; min-width: 0; padding: 20px 24px 18px; }
+.now__score--empty { padding: 0; display: grid; gap: 8px; }
+.now__score--empty .k-section-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.now__axis { display: grid; grid-template-columns: 220px minmax(0, 1fr); font-size: 12px; color: var(--graphite); }
+.now__axis-track { position: relative; height: 20px; container-type: inline-size; }
+@container (max-width: 320px) { .now__axis-track span[data-crowded] { display: none; } }
+.now__axis-track > span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.now__axis-track > .now__axis-now { left: auto; right: 0; transform: translateX(50%); color: var(--baton); font-weight: 600; }
+.now__lanes { list-style: none; }
+.now__lane { display: grid; grid-template-columns: 220px minmax(0, 1fr); border-top: 1px solid var(--rule-soft); }
+.now__lane-label {
+  display: grid;
+  align-content: center;
+  gap: 1px;
+  padding: 14px 16px 14px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+}
+.now__lane-label > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.now__lane-label:hover .now__lane-title { color: var(--baton); }
+.now__lane-title { font-weight: 600; }
+.now__lane-state { font-size: var(--text-small); line-height: 18px; font-weight: 600; color: var(--graphite); }
+.now__lane-state--waiting { color: var(--amber-text); }
+.now__lane-state--working { color: var(--baton); }
+.now__lane-state--done { color: var(--moss); }
+.now__lane-state--failed { color: var(--brick); }
+.now__lane-track { position: relative; min-height: 72px; cursor: pointer; }
+/* The track is inset so marks at the edges are not clipped by the label column. */
+.now__lane-track, .now__axis-track { margin-right: 16px; }
+.now__track { position: absolute; top: 35px; height: 2px; background: var(--track); }
+.now__lane--working .now__track { background: var(--baton); }
+.now__band { position: absolute; top: 31px; height: 10px; border-radius: 5px; background: var(--baton-tint); }
+.now__mark { position: absolute; animation: now-fade 150ms ease-out; }
+.now__tick { top: 31px; width: 1px; height: 10px; background: var(--tick); }
+.now__lane--working .now__tick { background: var(--baton); }
+.now__commit { top: 31px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--ink); }
+.now__failure { top: 31px; width: 10px; height: 10px; margin-left: -5px; border-radius: 1.5px; background: var(--brick); }
+.now__approval { top: 29px; width: 14px; height: 14px; margin-left: -7px; transform: rotate(45deg); background: var(--amber); border: 2px solid var(--sheet); box-sizing: content-box; }
+.now__nowline { position: absolute; top: 0; bottom: 0; right: 0; border-left: 1.5px dashed var(--baton); }
+.now__working { top: 30px; right: -6px; width: 12px; height: 12px; border-radius: 50%; background: var(--baton); border: 2px solid var(--sheet); box-sizing: content-box; margin-top: -2px; }
+.now__more { margin: 8px 0 0; font-weight: 600; }
+.now__legend { display: flex; flex-wrap: wrap; gap: 8px 20px; padding-top: 12px; border-top: 1px solid var(--rule-soft); font-size: var(--text-small); color: var(--graphite); }
+.now__legend > span { display: flex; align-items: center; gap: 6px; }
+.now__legend-tick { width: 1px; height: 10px; background: var(--tick); }
+@keyframes now-fade { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .now__mark { animation: none; } }
+
+/* 4.3 needs you */
+.now__needs { grid-area: needs; min-width: 0; padding: 20px 24px 8px; scroll-margin-top: 24px; }
+.now__needs .now__sheet-head { margin-bottom: 4px; }
+.now__needs-empty { padding: 8px 0 16px; }
+.now__needs-list { list-style: none; }
+.now__need { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 0 12px; padding: 16px 0; border-bottom: 1px solid var(--rule-soft); }
+.now__need:last-child { border-bottom: none; }
+.now__need > svg { margin-top: 3px; }
+.now__need-title { font-weight: 600; color: var(--ink); }
+.now__need-meta { font-size: 13px; color: var(--graphite); }
+.now__need-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.now__decide { font-weight: 600; }
+
+/* 4.4 latest and new assets */
+.now__latest { grid-area: latest; min-width: 0; }
+.now__latest > h2 { margin-bottom: 8px; }
+.now__feed { list-style: none; }
+.now__feed > li { display: grid; grid-template-columns: 56px minmax(0, 1fr); gap: 0 12px; padding: 10px 0; border-top: 1px solid var(--rule); }
+.now__feed-time { color: var(--graphite); }
+.now__deps { margin-top: 12px; }
+.now__assets { grid-area: assets; min-width: 0; }
+.now__assets-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.now__link { color: var(--baton); font-weight: 600; }
+.now__link:hover { text-decoration: underline; }
+.now__thumbs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.now__thumb { aspect-ratio: 1; border-radius: var(--radius); background: var(--bg-panel-alt); display: grid; place-items: center; overflow: hidden; color: var(--graphite); font-size: 12px; font-weight: 600; }
+.now__thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.now__assets-line { margin-top: 10px; }
+
+@media (max-width: 599px) {
+  .now__axis, .now__lane { grid-template-columns: 140px minmax(0, 1fr); }
+}
+
+.now__history { display: grid; gap: 16px; }

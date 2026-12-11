@@ -134,6 +134,7 @@ export class CodexAppServerSession extends BaseTransportSession {
     });
     void proc.exited.then((code) => this.onExit(code));
 
+    let reported: string | null = null;
     try {
       await this.conn.request("initialize", {
         clientInfo: { name: "konductor", title: "Konductor", version: "0.1.0" },
@@ -170,7 +171,8 @@ export class CodexAppServerSession extends BaseTransportSession {
       }
       const thread = asRecord(response.thread);
       this.harnessId = str(thread.id);
-      this.model = str(response.model) ?? this.model;
+      reported = str(response.model);
+      this.model = reported ?? this.model;
       if (!this.harnessId) throw new Error("Codex app-server returned no thread id.");
     } catch (error) {
       const message = `Codex app-server failed to start: ${errorMessage(error)}`;
@@ -187,6 +189,7 @@ export class CodexAppServerSession extends BaseTransportSession {
       transport: this.kind,
       harness_session_id: this.harnessId,
     });
+    this.reportModel(reported);
     if (spec.initial_prompt) await this.send(spec.initial_prompt, spec.initial_prompt_author ?? "konductor");
   }
 
@@ -198,6 +201,8 @@ export class CodexAppServerSession extends BaseTransportSession {
       await this.conn.request("turn/start", {
         threadId: this.harnessId,
         input: [{ type: "text", text, text_elements: [] }],
+        // TurnStartParams.effort; unverified against a live app-server.
+        ...(this.spec.effort && this.spec.effort !== "max" ? { effort: this.spec.effort } : {}),
       }),
     );
     const turnId = str(asRecord(response.turn).id);
@@ -425,6 +430,13 @@ export class CodexAppServerSession extends BaseTransportSession {
    */
   private onTokenUsage(usage: Json): void {
     const total = asRecord(usage.total);
+    // Occupancy: the latest turn's total against the model window (unverified fields).
+    const last = asRecord(usage.last);
+    const lastTotal = num(last.totalTokens) || num(last.inputTokens) + num(last.outputTokens);
+    const window = num(usage.modelContextWindow);
+    if (lastTotal > 0) {
+      this.emit({ type: "context.updated", used_tokens: lastTotal, window_tokens: window > 0 ? window : null });
+    }
     const next = {
       input: num(total.inputTokens),
       cached: num(total.cachedInputTokens),

@@ -9,7 +9,7 @@ import {
   defaultPromptPack,
   reconcileInternalProfileTokens,
 } from "@konductor/store";
-import { MemorySettingsSchema, type KonductorConfig } from "@konductor/schema";
+import { AgentPolicySettingsSchema, ProjectGitHubSettingsSchema, MemorySettingsSchema, type KonductorConfig } from "@konductor/schema";
 import { resolveAdapter, resolveAdapterBinary, setupAdapter } from "@konductor/agents";
 import { fmt, header } from "../ui/format.js";
 
@@ -113,6 +113,8 @@ export async function runInit(args: string[]): Promise<void> {
     telemetry: { provider: "opentelemetry", mode: "collector" },
     host: { port: 4096, log_retention: 50, auto_start: false, tmux_session: "konductor" },
     memory: MemorySettingsSchema.parse({}),
+    agent_policy: AgentPolicySettingsSchema.parse({}),
+    github: ProjectGitHubSettingsSchema.parse({}),
   };
   await writeConfig(cwd, config);
 

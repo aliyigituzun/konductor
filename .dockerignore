@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/*.tsbuildinfo
+.git
+.konductor
+.claude
+.agents
+.env
+.env.*
+**/*.log
+**/.DS_Store
+deploy/docker/.env

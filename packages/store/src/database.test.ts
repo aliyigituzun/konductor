@@ -293,7 +293,7 @@ test("a failed transaction preserves committed state and newer database versions
     expect(db.query("SELECT * FROM documents").all()).toEqual([]);
   });
   const db = new Database(path);
-  db.exec("PRAGMA user_version = 12");
+  db.exec("PRAGMA user_version = 14");
   db.close();
   expect(() => withDatabase(path, () => null)).toThrow("Unsupported Konductor database version");
 });
@@ -312,4 +312,23 @@ test("run feature assignments migrate into the durable relation", async () => {
     expect(migrated.query<{ feature_item_id: string }, []>("SELECT feature_item_id FROM run_feature_items ORDER BY feature_item_id").all())
       .toEqual([{ feature_item_id: "login" }, { feature_item_id: "refresh" }]);
   });
+});
+
+test("permission sets saved before account permissions existed are given them once", async () => {
+  await worker(`
+    import { Database } from "bun:sqlite";
+    const scope = { scope_type: "project_space", scope_id: "team" };
+    const add = (name, permission_sets = []) => store.createAuthUser({ ...scope, display_name: name, email: name + "@example.test", password: "correct horse battery staple", permission_sets });
+    const held = async (name) => (await store.readConfigurationState("project_space", "team")).users.find((user) => user.display_name === name).permission_sets.map((set) => set.permissions);
+    await add("owner");
+    await add("old", [{ id: crypto.randomUUID(), name: "Build", permissions: ["todos.add"], project_ids: ["p1"] }]);
+    await add("bare");
+    // A set chosen after the upgrade is left alone.
+    expect(await held("old")).toEqual([["todos.add"]]);
+    const db = new Database(store.GLOBAL_DATABASE);
+    db.exec("DELETE FROM imports WHERE source = 'auth_users#account-permissions'");
+    db.close();
+    expect(await held("old")).toEqual([["todos.add", "account.name.edit", "account.details.edit", "account.avatar.edit"]]);
+    expect(await held("bare")).toEqual([]);
+  `);
 });

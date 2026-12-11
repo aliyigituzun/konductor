@@ -18,11 +18,14 @@ import type { FeatureItemStatus } from "../lib/types.js";
 import { itemStatusColor } from "../styles/ui.js";
 
 export {
+  ArchiveIcon,
   ArrowLeftIcon,
   CheckCircleFillIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
+  EyeClosedIcon,
+  EyeIcon,
   FileDirectoryFillIcon,
   GearIcon,
   InfoIcon,

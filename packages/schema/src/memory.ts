@@ -10,6 +10,8 @@ export const MemorySourceSchema = z.object({
   run_id: z.string().nullable().default(null),
   /** Dashboard user, access-token identity, or "konductor" for consolidation. */
   author: z.string().nullable().default(null),
+  /** The member the write is attributed to: the person, or the person an agent acts for. */
+  author_user_id: z.string().nullable().default(null),
 });
 
 export const MemoryEntrySchema = z.object({

@@ -3,6 +3,8 @@ import { TransportError } from "./types.js";
 export type PermissionAnswer = {
   decision: "allow" | "deny" | "cancelled";
   option_id: string | null;
+  /** Told to the harness with a denial, when its protocol carries one. */
+  message?: string | null;
 };
 
 /**
@@ -25,11 +27,11 @@ export class PermissionBroker {
     return this.open.size;
   }
 
-  resolve(requestId: string, decision: "allow" | "deny" | "cancelled", optionId: string | null = null): void {
+  resolve(requestId: string, decision: "allow" | "deny" | "cancelled", optionId: string | null = null, message: string | null = null): void {
     const settle = this.open.get(requestId);
     if (!settle) throw new TransportError(`No open permission request "${requestId}".`);
     this.open.delete(requestId);
-    settle({ decision, option_id: optionId });
+    settle({ decision, option_id: optionId, message });
   }
 
   /** Settles every open request as cancelled; returns their ids. */

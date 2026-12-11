@@ -117,9 +117,10 @@ describe("ClaudeAgentSdkDriver", () => {
     fake.out.push(assistant("msg_1", [{ type: "tool_use", id: "toolu_1", name: "Edit", input: { file_path: "/repo/a.ts", old_string: "a", new_string: "b" } }]));
 
     const mid = await collectUntil(events, (e) => e.type === "tool.started");
-    expect(mid.map((e) => e.type)).toEqual(["message.delta", "thinking", "message.assistant", "tool.started"]);
-    expect(mid[0]).toMatchObject({ message_id: "msg_1", text: "Rea" });
-    expect(mid[3]).toMatchObject({ tool_call_id: "toolu_1", name: "Edit", paths: ["/repo/a.ts"] });
+    expect(mid.map((e) => e.type)).toEqual(["model.reported", "message.delta", "thinking", "message.assistant", "tool.started"]);
+    expect(mid[0]).toMatchObject({ model: "claude-opus-5" });
+    expect(mid[1]).toMatchObject({ message_id: "msg_1", text: "Rea" });
+    expect(mid[4]).toMatchObject({ tool_call_id: "toolu_1", name: "Edit", paths: ["/repo/a.ts"] });
 
     // canUseTool → permission.requested → respondPermission → PermissionResult.
     const ac = new AbortController();
@@ -250,5 +251,75 @@ describe("ClaudeAgentSdkDriver", () => {
     const ended = await collectUntil(s2.events(), (e) => e.type === "run.ended");
     expect(ended.filter((e) => e.type === "run.ended")).toEqual([{ type: "run.ended", outcome: "stopped", exit_code: null, error: null }]);
     expect(other.state.closed).toBe(true);
+  });
+});
+
+describe("ClaudeAgentSdkDriver run policy", () => {
+  test("passes effort and native limits, and reports a reached budget", async () => {
+    const fake = fakeQuery();
+    const session = await new ClaudeAgentSdkDriver({ query: fake.fn }).start(
+      testSpec(new FakeLauncher("/repo"), adapter, {
+        initial_prompt: "Go",
+        effort: "high",
+        limits: { max_budget_usd: 1, max_turns: 12 },
+      }),
+    );
+    const options = fake.state.options!;
+    expect(options.effort).toBe("high");
+    expect(options.maxBudgetUsd).toBe(1);
+    expect(options.maxTurns).toBe(12);
+    expect(Object.keys(options.hooks ?? {})).toEqual(expect.arrayContaining(["PreToolUse", "SubagentStart", "SubagentStop"]));
+
+    const events = session.events();
+    fake.out.push(assistant("msg_1", [{ type: "text", text: "Working" }]));
+    fake.out.push({ ...assistant("msg_1", []), message: { id: "msg_1", type: "message", role: "assistant", model: "claude-opus-5", content: [], usage: { input_tokens: 10, cache_read_input_tokens: 900, cache_creation_input_tokens: 50, output_tokens: 40 } } } as unknown as SDKMessage);
+    fake.out.push(result(usage(10, 40, 900, 50, 1.2), 1.2, "error_max_budget_usd"));
+    const all = await collectUntil(events, (e) => e.type === "run.ended");
+    const context = all.find((e) => e.type === "context.updated");
+    expect(context).toMatchObject({ used_tokens: 1000, window_tokens: 1000000 });
+    const limit = all.find((e) => e.type === "limit.reached");
+    expect(limit).toMatchObject({ limit: "budget", enforcement: "native", limit_value: 1, observed: 1.2 });
+    expect(all.at(-1)).toMatchObject({ type: "run.ended", outcome: "stopped" });
+  });
+
+  test("turn limit ends the turn but keeps the session", async () => {
+    const fake = fakeQuery();
+    const session = await new ClaudeAgentSdkDriver({ query: fake.fn }).start(
+      testSpec(new FakeLauncher("/repo"), adapter, { initial_prompt: "Go", limits: { max_budget_usd: null, max_turns: 3 } }),
+    );
+    const events = session.events();
+    fake.out.push(result(usage(10, 10, 0, 0, 0.1), 0.1, "error_max_turns"));
+    const turn = await collectUntil(events, (e) => e.type === "turn.completed");
+    expect(turn.find((e) => e.type === "limit.reached")).toMatchObject({ limit: "turns", enforcement: "native", limit_value: 3 });
+    expect(turn.some((e) => e.type === "error")).toBe(false);
+    await session.send("Continue");
+    await session.stop();
+  });
+
+  test("subagent cap denies starts past the limit, whatever the model asks", async () => {
+    const fake = fakeQuery();
+    const session = await new ClaudeAgentSdkDriver({ query: fake.fn }).start(
+      testSpec(new FakeLauncher("/repo"), adapter, { initial_prompt: "Go", permission_mode: "bypass", max_subagents: 1 }),
+    );
+    const hooks = fake.state.options!.hooks!;
+    const pre = hooks.PreToolUse![0]!.hooks[0]!;
+    const start = hooks.SubagentStart![0]!.hooks[0]!;
+    const stop = hooks.SubagentStop![0]!.hooks[0]!;
+    const signal = new AbortController().signal;
+    const common = { session_id: "s", transcript_path: "/t", cwd: "/repo" };
+    const call = (id: string) => pre({ ...common, hook_event_name: "PreToolUse", tool_name: "Agent", tool_input: {}, tool_use_id: id } as never, id, { signal });
+
+    expect(await call("t1")).toEqual({ continue: true });
+    const denied = await call("t2") as { hookSpecificOutput?: { permissionDecision?: string } };
+    expect(denied.hookSpecificOutput?.permissionDecision).toBe("deny");
+
+    await start({ ...common, hook_event_name: "SubagentStart", agent_id: "a1", agent_type: "general-purpose" } as never, undefined, { signal });
+    await stop({ ...common, hook_event_name: "SubagentStop", agent_id: "a1", agent_type: "general-purpose", stop_hook_active: false, agent_transcript_path: "/t" } as never, undefined, { signal });
+    expect(await call("t3")).toEqual({ continue: true });
+
+    const events = session.events();
+    const seen = await collectUntil(events, (e) => e.type === "subagent.changed" && e.state === "stopped");
+    expect(seen.find((e) => e.type === "limit.reached")).toMatchObject({ limit: "subagents", enforcement: "konductor", limit_value: 1 });
+    await session.stop();
   });
 });

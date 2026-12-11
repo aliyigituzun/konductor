@@ -4,6 +4,8 @@ import { saveHostFeatureFlags } from "../lib/registry.js";
 import { fetchInstanceInfo, submitInstanceSetup } from "../lib/instance.js";
 import { useAuth } from "../AuthContext.js";
 import "./OnboardingPage.css";
+import { ErrorNotice } from "../components/ErrorNotice.js";
+import { formatApiError } from "../lib/errors.js";
 
 export const ONBOARDING_COMPLETE_KEY = "konductor-onboarding-complete";
 export const ONBOARDING_PREFERENCES_KEY = "konductor-onboarding-preferences";
@@ -155,7 +157,7 @@ export function OnboardingPage({ onProceed }: { onProceed: () => void }) {
         },
       });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause));
+      setError(formatApiError(cause));
       setBusy(false);
       return;
     }
@@ -424,7 +426,7 @@ export function OnboardingPage({ onProceed }: { onProceed: () => void }) {
             </fieldset>
           )}
 
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions onboarding__actions">
             <button className="k-btn k-btn--ghost" onClick={back} disabled={stepIndex === 0 || busy}>Back</button>
             <button className="k-btn k-btn--primary" onClick={next} disabled={!canContinue}>

@@ -51,12 +51,16 @@ and reports project state. Agents run in tmux panes.
   steps. Interactive by default; `--public-url`, `--bind host[:port]`, `--tls`,
   `--admin-email`, `--admin-name`, `--admin-password-file`, `--default-environment`,
   `--e2b-key-file`, `--daytona-key-file`, `--modal-token-file`,
-  `--anthropic-key-file`, `--service systemd|launchd|none`, and `--yes` answer every
+  `--anthropic-key-file`, `--service systemd|launchd|none`, `--github-owner <org>`,
+  `--no-github`, and `--yes` answer every
   prompt. Idempotent. Plain `konductor setup` is unchanged apart from a hint.
 - `konductor connect <url> [--name] [--token <t>|--token-file <path>] [--email]
   [--no-use]` validates `GET /api/instance`, signs in and calls
   `POST /api/auth/cli-token` when no token is given, and saves a `Remote` in
-  `<KONDUCTOR_HOME>/remotes.json` with the token in `secrets/remotes/<name>`.
+  `<KONDUCTOR_HOME>/remotes.json` with the token in `secrets/remotes/<name>`. The
+  server mints two tokens: the member's own (acting for them) and a delegated agent
+  token (`secrets/remotes/<name>.agent`) that `mcp serve --remote` uses, so agents on
+  the member's machine never hold the member's own token.
 - `konductor remote list|use <name>|remove <name>` manages saved remotes; removal
   deletes the local token file.
 
@@ -71,9 +75,12 @@ konductor agent start --slug login --task "Fix the failing login tests"
 It accepts `--task` or `--task-file`, plus `--profile`, `--packs`, `--feature`,
 `--slug`, `--provider`, `--model`, and `--worktree`. `--orchestrate` launches the
 agent as an orchestrator; `--max-subagents <n>` (1–32) and `--subagent-model <id>`
-override the profile's `orchestration` defaults. The selected adapter manifest
-validates the provider/model (and the subagent model) and controls the harness
-invocation.
+override the profile's `orchestration` defaults. `--effort <level>`,
+`--max-budget <usd>`, and `--max-turns <n>` override the profile's reasoning effort
+and run limits for this run only; the startup log says how each is enforced on the
+transport the host picked (see "Agent profiles and run policy" in IMPLEMENTATION.md).
+The selected adapter manifest validates the provider/model (and the subagent model)
+and controls the harness invocation.
 
 Every launch creates a session; `agent start` prints its id and the transport the
 host chose (a structured transport when the adapter declares one, otherwise tmux).
@@ -110,6 +117,35 @@ Konductor-owned area through each harness's supported environment. Pi setup also
 installs `pi-mcp-adapter` in its isolated `PI_CODING_AGENT_DIR`.
 The built-in set spans several provider ecosystems; the command is the current
 authoritative inventory.
+
+### Approvals
+
+`konductor approvals list [--all]|show <id>|approve <id> [--scope once|session|rule]
+[--reason <text>]|deny <id> [--reason <text>]` works on agent requests waiting for a
+person. `list` shows pending requests unless `--all`. With sign-in on (or with
+`--remote`), `approve` and `deny` print the request's dashboard link and wait up
+to 15 minutes for the outcome: the decision is made in the browser, where the
+person is signed in. A local instance without sign-in resolves directly. Reading
+works with `--remote` and the member's own token; resolving never takes a token.
+
+### GitHub
+
+`konductor github` runs on the host machine against its own store, because GitHub
+setup is the operator's job, like `setup --server`. From another machine, use the
+dashboard.
+
+- `status` shows the App (server) or the local credential, each connected
+  project's repository and credential, and the last webhook deliveries.
+- `resync [--project <id>]` re-reads linked issues and to-do branches, PRs, and
+  checks, and reports errors per project.
+- `link <owner/name> [--link-features] [--auto-create-issues] [--branch-prefix <p>]
+  [--label-mapping]` connects the current project to its primary repository and
+  looks up the App installation. `unlink` disconnects it.
+- `app [--owner <org>]` prints a one-hour link that registers this server's GitHub
+  App through the manifest flow. It needs server mode with a public URL.
+
+`setup --server` prints the same link once a public URL is set, unless you pass
+`--no-github`; `--github-owner` registers the App under an organization.
 
 ### Previews and ports
 
@@ -171,6 +207,22 @@ its bytes. Project memory tools (`memory_search`, `memory_get`, `memory_write`,
 `konductor mcp serve …` command. Blocks reference `KONDUCTOR_ACCESS_TOKEN`; no token
 is printed. Without a remote or host it uses the instance's public URL, else the
 local host.
+
+## Errors
+
+A failed request prints one block to stderr and exits 1:
+
+```
+✗ Session ses_bad not found.
+  Check the id with `konductor session list`.
+  · per-item detail, when there is one
+  reference err_3k9x2m7q        (internal errors only)
+  SESSION_NOT_FOUND · not found
+```
+
+The last line is the code from the shared catalog (`ERROR_CODES` in
+`packages/schema/src/errors.ts`) and its category. Scripts should match on the code,
+never on the message. See [IMPLEMENTATION.md](./IMPLEMENTATION.md#errors).
 
 ## Storage and lifecycle
 

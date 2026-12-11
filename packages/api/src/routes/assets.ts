@@ -19,7 +19,7 @@ import {
   readStatus,
   repoLocal,
   resolveAssetRequest,
-  setAssetVariationUsed,
+  updateAssetVariation,
   updateAssetBucketMetadata,
   updateAssetBucketSettings,
   updateManagedAssetMetadata,
@@ -318,20 +318,35 @@ export function registerAssetRoutes(router: Router): void {
     "/api/project/:id/assets/items/:assetId/variations/:variationId",
     async ({ params, request }) => {
       const entry = await requireProject(params["id"]!);
-      const body = await readJsonBody<{ used?: boolean }>(request);
-      if (typeof body.used !== "boolean") {
+      const body = await readJsonBody<{ used?: boolean; approval?: string }>(request);
+      if (body.used !== undefined && typeof body.used !== "boolean") {
         throw new ApiError("used must be a boolean.", {
+          status: 400,
+          code: "ASSET_USED_REQUIRED",
+        });
+      }
+      if (body.approval !== undefined && body.approval !== "approved" && body.approval !== "refused" && body.approval !== "pending") {
+        throw new ApiError("approval must be approved, refused or pending.", {
+          status: 400,
+          code: "ASSET_APPROVAL_INVALID",
+        });
+      }
+      if (body.used === undefined && body.approval === undefined) {
+        throw new ApiError("Send used or approval.", {
           status: 400,
           code: "ASSET_USED_REQUIRED",
         });
       }
       try {
         return json(
-          await setAssetVariationUsed(
+          await updateAssetVariation(
             entry.repo_path,
             params["assetId"]!,
             params["variationId"]!,
-            body.used,
+            {
+              ...(body.used !== undefined ? { used: body.used } : {}),
+              ...(body.approval !== undefined ? { approval: body.approval as "approved" | "refused" | "pending" } : {}),
+            },
           ),
         );
       } catch (error) {

@@ -1,4 +1,4 @@
-.ft__layout { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(340px, 0.9fr); gap: 24px; align-items: start; }
+.ft__layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
 .ft__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; align-content: start; }
 .ft__phasebar {
   min-height: 40px;
@@ -23,7 +23,7 @@
 }
 .ft__phase-tab:hover,
 .ft__phase-add:hover { color: var(--text-primary); background: var(--bg-hover); }
-.ft__phase-tab--active { color: var(--text-primary); border-bottom-color: var(--accent); font-weight: 600; }
+.ft__phase-tab--active { color: var(--ink); border-bottom-color: var(--ink); font-weight: 600; }
 .ft__phase-tab--draggable { cursor: grab; }
 .ft__phase-tab--draggable:active { cursor: grabbing; }
 .ft__phase-tab--dragging { color: transparent; text-shadow: none; }
@@ -63,7 +63,7 @@
 .ft__phasebar > .k-spacer { min-width: 12px; }
 .ft__phasebar > :last-child { align-self: center; margin-right: 8px; }
 .ft__card { display: grid; align-content: start; overflow: hidden; }
-.ft__card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 16px 12px; }
+.ft__card-head { display: flex; align-items: flex-start; justify-content: flex-start; gap: 8px; padding: 16px 20px 12px 12px; }
 .ft__card-toggle {
   flex: 0 0 auto;
   width: 22px;
@@ -79,8 +79,8 @@
 .ft__card-toggle[aria-expanded="false"] svg { transform: rotate(-90deg); }
 .ft__card-toggle:hover { color: var(--text-primary); background: var(--bg-hover); }
 .ft__card-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.ft__card-meta { display: grid; gap: 4px; min-width: 0; font-size: 13px; }
-.ft__card-title { font-size: 15px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ft__card-meta { flex: 1; display: grid; gap: 2px; min-width: 0; font-size: 13px; }
+.ft__card-title { font-size: var(--text-title); font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ft__card-title:hover { color: var(--accent); }
 .ft__items { display: grid; max-height: 380px; overflow-y: auto; scrollbar-gutter: stable; }
 .ft__item {
@@ -123,7 +123,6 @@
 .fc__feature:hover .ft__item-edit,
 .ft__item-edit:focus-visible { opacity: 1; }
 .ft__item-edit:hover { background: var(--bg-active); color: var(--text-primary); }
-.ft__launcher { position: sticky; top: 24px; display: grid; gap: 20px; }
 .ft__selected { display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--bg-panel); font-size: 14px; }
 .k-dialog.ft__agent-context-dialog { width: min(760px, 100%); height: auto; grid-template-rows: auto auto; }
 .ft__agent-context-body { display: grid; gap: 16px; max-height: min(680px, calc(100vh - 140px)); overflow-y: auto; }
@@ -148,7 +147,6 @@
 
 @media (max-width: 1023px) {
   .ft__layout { grid-template-columns: minmax(0, 1fr); }
-  .ft__launcher { position: static; }
 }
 
 /* Category page */
@@ -186,3 +184,5 @@
   .fc__list { border-right: none; border-bottom: 1px solid var(--border-subtle); }
 }
 .ft__todo-toggle { display: flex; gap: 9px; align-items: center; min-height: 38px; color: var(--text-secondary); font-size: 14px; }
+.ft__page, .td.k-page { width: 100%; max-width: 1280px; margin: 0 auto; padding: 40px 32px 64px; }
+@media (max-width: 839px) { .ft__page, .td.k-page { padding: 24px 16px 48px; } }

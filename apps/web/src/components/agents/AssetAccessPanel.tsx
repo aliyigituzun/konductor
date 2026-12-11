@@ -6,6 +6,7 @@ import {
   type AssetWorkspaceData,
 } from "../../lib/registry.js";
 import type { AgentProfile } from "../../lib/types.js";
+import { ErrorNotice } from "../ErrorNotice.js";
 
 interface AssetAccessPanelProps {
   projectId: string;
@@ -29,7 +30,7 @@ export function AssetAccessPanel({ projectId, profiles }: AssetAccessPanelProps)
     return () => { cancelled = true; };
   }, [projectId]);
 
-  if (!settings) return <p className={error ? "k-error" : "k-empty"}>{error ?? "…"}</p>;
+  if (!settings) return error ? <ErrorNotice error={error} /> : <p className="k-empty">…</p>;
 
   const toggleProfile = (profileId: string) => {
     setMessage(null);
@@ -89,7 +90,7 @@ export function AssetAccessPanel({ projectId, profiles }: AssetAccessPanelProps)
               </select>
             </div>
           </div>
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions">
             <button type="button" className="k-btn k-btn--primary" disabled={busy || settings.selected_profile_ids.length === 0} onClick={() => void save()}>
               {busy ? "Saving…" : "Save"}

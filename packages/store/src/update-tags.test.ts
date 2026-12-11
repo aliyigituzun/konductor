@@ -77,7 +77,7 @@ test("migration backfills tags on existing rows and reconstructs feature history
     ["b", "agent", undefined],
     ["c", undefined, undefined],
   ]);
-  expect(new Database(paths.database).query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(11);
+  expect(new Database(paths.database).query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version).toBe(13);
 });
 
 test("appendUpdate tags untagged agent notes at write time", async () => {

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { PassThrough } from "node:stream";
-import { containerName, createDockerProvider, dockerRunArgs, DOCKER_WORKDIR } from "./docker.js";
+import { assertSafeMount, containerName, createDockerProvider, dockerRunArgs, DOCKER_WORKDIR } from "./docker.js";
 import { collectProcess, runHostCommand, type CommandRunner, type EnvProcess, type ExecResult, type ProcessSpawner } from "./process.js";
 import { context, settings, tempRepo } from "./test-helpers.js";
 
@@ -84,6 +84,18 @@ describe("docker provider", () => {
     expect(containerName("e/1")).toBe("konductor-env-e-1");
   });
 
+  test("never mounts the host home, KONDUCTOR_HOME, or the root", () => {
+    const forbidden = ["/home/ann", "/home/ann/.konductor"];
+    expect(() => assertSafeMount("/home/ann", forbidden)).toThrow();
+    expect(() => assertSafeMount("/home/ann/.konductor", forbidden)).toThrow();
+    expect(() => assertSafeMount("/home", forbidden)).toThrow();
+    expect(() => assertSafeMount("/", forbidden)).toThrow();
+    expect(() => assertSafeMount("/home/ann/.konductor/worktrees/p1/s1", forbidden)).not.toThrow();
+    expect(() => assertSafeMount("/home/ann/code/repo", forbidden)).not.toThrow();
+    const home = process.env["HOME"]!;
+    expect(() => dockerRunArgs({ id: "e", image: "img", hostPath: home, network: null, env: {} })).toThrow();
+  });
+
   test("provision, spawn, exec, suspend/resume, status, takeover, destroy", async () => {
     const made = tempRepo();
     cleanups.push(made.cleanup);
@@ -112,6 +124,10 @@ describe("docker provider", () => {
     expect(await handle.status()).toBe("suspended");
     await handle.resume();
     expect(await handle.status()).toBe("ready");
+    expect(await handle.attachSupport()).toEqual({ ok: true });
+    fake.setState("paused");
+    expect((await handle.attachSupport()).ok).toBe(false);
+    fake.setState("running");
     expect(handle.takeoverCommand(["bash"])?.slice(0, 4)).toEqual(["docker", "exec", "-it", "-w"]);
 
     const workdir = (await createDockerProvider({ run: fake.run, spawn: fake.spawn }).reattach({

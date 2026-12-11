@@ -5,6 +5,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import * as store from "@konductor/store";
+import { TOKEN_ROLE_PERMISSIONS } from "@konductor/schema";
 
 const root = process.argv[2]!;
 const out: Record<string, unknown> = {};
@@ -29,7 +30,10 @@ const ids: Record<string, string> = {};
 const token = async (name: string, projects: string[], role: "contributor" | "observer" = "contributor") => {
   const issued = await store.createAccessToken({
     kind: "external", name, created_by: "test",
-    grants: projects.map((project_id) => ({ project_id, role })),
+    // Contributors cannot resolve decisions; the contract exercises resolving too.
+    grants: projects.map((project_id) => role === "contributor"
+      ? { project_id, role: "custom" as const, permissions: [...TOKEN_ROLE_PERMISSIONS.contributor, "decisions.resolve" as const] }
+      : { project_id, role }),
   });
   ids[name] = issued.record.id;
   return issued.token;

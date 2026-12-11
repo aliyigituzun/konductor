@@ -17,7 +17,7 @@ details:not([open]) > .td__group-summary .td__chevron { transform: rotate(0deg);
 .td__todo:hover { background: var(--bg-hover); }
 .td__todo--active { background: var(--bg-active); border-left-color: var(--accent); }
 .td__todo-select { min-width: 0; display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border: 0; background: transparent; color: var(--text-primary); font: inherit; text-align: left; cursor: pointer; }
-.td__todo-select span:last-child { min-width: 0; display: grid; gap: 3px; }
+.td__todo-select > span:last-child { min-width: 0; display: grid; gap: 3px; }
 .td__todo-select strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .td__todo-select small { color: var(--text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .td__status { width: 132px; margin-right: 14px; }

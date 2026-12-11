@@ -152,6 +152,15 @@ export class TmuxTransport {
     return !(pane?.dead ?? false);
   }
 
+  /**
+   * The agent's window as it is now, or null when there is nothing left to attach to:
+   * the tmux session is gone, the pane was closed, or its process exited.
+   */
+  async attachable(handle: AgentHandle): Promise<AgentHandle | null> {
+    const pane = await findPane(handle.session_name, handle.pane_id);
+    return pane && !pane.dead ? { ...handle, window_id: pane.window_id } : null;
+  }
+
   /** The paste-ready command that puts an operator in front of this agent. */
   attachCommand(handle: AgentHandle): string {
     return attachCommand(handle.session_name, handle.window_id);

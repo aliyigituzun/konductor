@@ -131,6 +131,27 @@ export function splitSessions(sessions: Session[]): { active: Session[]; complet
   };
 }
 
+/**
+ * What a row is called. Runs launched without a name were titled after their id, which
+ * says nothing, so their task stands in when it is known.
+ */
+export function sessionDisplayTitle(session: Pick<Session, "title">, task: string | null | undefined): string {
+  const firstLine = task?.trim().split("\n")[0]?.trim();
+  return firstLine && /^run-[0-9a-f]{8}$/.test(session.title) ? firstLine : session.title;
+}
+
+/** "45s", "12m", "3h 20m"; "" when the run has no usable end. */
+export function runDurationLabel(startedAt: string, endedAt: string | null | undefined): string {
+  if (!endedAt) return "";
+  const seconds = Math.round((Date.parse(endedAt) - Date.parse(startedAt)) / 1000);
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
+}
+
 function activityTime(session: Session): number {
   return Date.parse(session.last_activity_at ?? session.updated_at ?? session.created_at) || 0;
 }
@@ -146,6 +167,14 @@ export function formatTokenCount(n: number): string {
   if (n < 1000) return String(n);
   if (n < 1_000_000) return `${(n / 1000).toFixed(n < 10_000 ? 1 : 0)}k`;
   return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/** "Context 42k / 200k · 21%" from the session's last occupancy report, or "". */
+export function contextLabel(context: Session["context"] | null | undefined): string {
+  if (!context) return "";
+  if (!context.window_tokens) return `Context ${formatTokenCount(context.used_tokens)}`;
+  const share = Math.round((context.used_tokens / context.window_tokens) * 100);
+  return `Context ${formatTokenCount(context.used_tokens)} / ${formatTokenCount(context.window_tokens)} · ${share}%`;
 }
 
 /** "12k tok", "~3.4k tok" for estimates, or "" when nothing was used. */
@@ -266,6 +295,9 @@ export type TimelineItem = ItemBase & (
   | { kind: "memory"; action: "search" | "read" | "write" | "forget"; entry_ids: string[]; query: string | null }
   | { kind: "environment"; environment_id: string; state: string }
   | { kind: "error"; message: string; fatal: boolean }
+  /** Limits reached, compaction, and subagent changes. */
+  | { kind: "notice"; tone: "warning" | "meta"; text: string }
+  | { kind: "approval"; approval_id: string; phase: "requested" | "resolved" | "executed"; text: string; ok: boolean | null; by: string | null }
 );
 
 export type TimelineKind = TimelineItem["kind"];
@@ -429,6 +461,32 @@ export function reduceTimeline(events: SessionEvent[], sessionId: string): Timel
       case "error":
         items.push({ ...base, kind: "error", message: payload.message, fatal: payload.fatal ?? false });
         break;
+      case "approval.requested":
+        items.push({ ...base, kind: "approval", approval_id: payload.approval_id, phase: "requested", text: `${payload.tier} ${payload.class} · ${payload.summary}`, ok: null, by: event.actor?.label ?? null });
+        break;
+      case "approval.resolved":
+        items.push({ ...base, kind: "approval", approval_id: payload.approval_id, phase: "resolved", text: `${payload.status}${payload.reason ? ` · ${payload.reason}` : ""}`, ok: payload.status === "approved", by: payload.by ?? null });
+        break;
+      case "approval.executed":
+        items.push({ ...base, kind: "approval", approval_id: payload.approval_id, phase: "executed", text: payload.detail, ok: payload.ok, by: null });
+        break;
+      case "limit.reached":
+        items.push({ ...base, kind: "notice", tone: "warning", text: payload.message });
+        break;
+      case "context.compacted": {
+        const pre = payload.pre_tokens ?? null;
+        const post = payload.post_tokens ?? null;
+        const sizes = pre !== null ? ` · ${formatTokenCount(pre)}${post !== null ? ` to ${formatTokenCount(post)}` : ""} tok` : "";
+        items.push({ ...base, kind: "notice", tone: "meta", text: `Context compacted${sizes}` });
+        break;
+      }
+      case "subagent.changed":
+        items.push({
+          ...base, kind: "notice", tone: "meta",
+          text: `Subagent ${payload.state}${payload.agent_type ? ` · ${payload.agent_type}` : ""} · ${payload.active} running`,
+        });
+        break;
+      case "context.updated":
       case "raw":
         break;
     }

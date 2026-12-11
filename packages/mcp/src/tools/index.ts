@@ -1,5 +1,6 @@
 import type { TokenPermission } from "@konductor/schema";
 import type { Backend, ToolAuthorization } from "../types.js";
+import { approvalTools } from "./approvals.js";
 import { assetTools } from "./assets.js";
 import { decisionTools } from "./decisions.js";
 import type { ToolDefinition } from "./define.js";
@@ -23,6 +24,7 @@ export const TOOLS: ToolDefinition[] = [
   ...assetTools,
   ...memoryTools,
   ...sessionTools,
+  ...approvalTools,
 ];
 
 const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));

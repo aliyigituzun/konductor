@@ -1,3 +1,4 @@
+import { GitHubIssueLinkSchema, TodoGitSchema } from "./github.js";
 import { z } from "zod";
 import { RunContextSchema, RunSourceSchema, RunTaskStateSchema } from "./run.js";
 
@@ -149,6 +150,8 @@ export const FeatureItemSchema = z.object({
   phase_ids: z.array(z.string()).optional(),
   related_asset_ids: z.array(z.string()).optional(),
   todo_id: z.string().optional(),
+  /** Linked GitHub issue. Kept in the project database and overlaid on read. */
+  github_issue: GitHubIssueLinkSchema.nullable().optional(),
 });
 
 export const FeatureCategorySchema = z.object({
@@ -176,6 +179,8 @@ export const TodoItemSchema = z.object({
   kind: z.enum(["work", "asset_request"]).default("work"),
   /** The managed asset an asset-request to-do asks for. */
   requested_asset_id: z.string().nullable().default(null),
+  /** The to-do's branch and its PR and CI state, from GitHub. */
+  git: TodoGitSchema.nullable().default(null),
 });
 
 export const StatusSnapshotSchema = z.object({

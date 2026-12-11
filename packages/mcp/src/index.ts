@@ -21,3 +21,4 @@ export {
 export { createMcpHttpHandler, MCP_HTTP_PATH, type McpHttpHandler } from "./mcp-http.js";
 export * from "./host-local.js";
 export * from "./config-blocks.js";
+export * from "./approvals.js";

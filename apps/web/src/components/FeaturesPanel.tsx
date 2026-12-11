@@ -12,6 +12,7 @@ import "./Features.css";
 import { ModalBackdrop } from "./ModalBackdrop.js";
 import { ItemStatusOptions } from "./ItemStatusOptions.js";
 import { ChevronDownIcon, ItemStatusIcon, LawIcon, PencilIcon, XIcon } from "./icons.js";
+import { ErrorNotice } from "./ErrorNotice.js";
 
 
 interface LaunchPayload {
@@ -23,12 +24,17 @@ interface LaunchPayload {
 
 interface FeaturesPanelProps {
   projectId: string;
+  /** The Plan tab's header; receives this view's page actions. */
+  renderHeader?: (actions: React.ReactNode) => React.ReactNode;
+  /** "Start an agent" in the header: opens the Agents composer with these features attached. */
+  onStartAgent?: (featureIds: string[]) => void;
   snap: StatusSnapshot | null;
   config: KonductorConfig | null;
   runs: RunSummary[];
   decisions: Decision[];
   onDecisionsChanged: () => Promise<void>;
-  onStartRun: (payload: LaunchPayload) => Promise<RunSummary>;
+  /** Null when the launch waits for approval first. */
+  onStartRun: (payload: LaunchPayload) => Promise<RunSummary | null>;
   onCreateFeature: (payload: {
     title: string;
     description?: string;
@@ -243,7 +249,7 @@ function FeatureContextDialog({
           <section className="k-section">
             <div className="k-section__header">Assets{selectedAssetIds.length > 0 ? <span className="k-section__count">{selectedAssetIds.length}</span> : null}</div>
             <div className="k-section__body ft__context-form">
-              {assetError ? <p className="k-error">{assetError}</p> : !library ? (
+              {assetError ? <ErrorNotice error={assetError} /> : !library ? (
                 <p className="k-empty">Loading assets…</p>
               ) : (
                 <>
@@ -267,7 +273,7 @@ function FeatureContextDialog({
               )}
             </div>
           </section>
-          {saveError ? <p className="k-error">{saveError}</p> : null}
+          <ErrorNotice error={saveError} />
           <div className="k-actions">
             <button type="submit" className="k-btn k-btn--primary" disabled={saving || !title.trim()}>{saving ? "Saving…" : "Save changes"}</button>
             <button type="button" className="k-btn k-btn--ghost" disabled={saving} onClick={requestClose}>Cancel</button>
@@ -350,7 +356,7 @@ function EditPhasesDialog({
             {draft.length === 0 ? <p className="k-empty">No phases yet. Add one to organize feature work.</p> : null}
           </div>
           <button type="button" className="k-btn k-btn--sm" disabled={saving} onClick={add}>Add phase</button>
-          {validationError || error ? <p className="k-error">{validationError ?? error}</p> : null}
+          <ErrorNotice error={validationError ?? error} />
           <div className="k-actions">
             <button type="submit" className="k-btn k-btn--primary" disabled={saving}>{saving ? "Saving…" : "Save phases"}</button>
             <button type="button" className="k-btn k-btn--ghost" disabled={saving} onClick={onClose}>Cancel</button>
@@ -406,7 +412,7 @@ function NameDialog({
               autoFocus
             />
           </div>
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions">
             <button type="submit" className="k-btn k-btn--primary" disabled={submitting || !value.trim()}>
               {submitting ? "Adding…" : "Add"}
@@ -433,6 +439,8 @@ export function FeaturesPanel({
   onUpdateTodo,
   decisions,
   onDecisionsChanged,
+  renderHeader,
+  onStartAgent,
 }: FeaturesPanelProps) {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -548,7 +556,7 @@ export function FeaturesPanel({
         prompt,
       });
       setPrompt("");
-      setLaunchMessage(`Started ${run.slug}`);
+      setLaunchMessage(run ? `Started ${run.slug}` : "Waiting for approval");
     } catch (event) {
       setError(formatApiError(event));
     } finally {
@@ -705,8 +713,17 @@ export function FeaturesPanel({
   const phaseDropZone = (index: number) => (
     <span key={`drop-${index}`} className={`ft__phase-dropzone${phaseDropIndex === index ? " ft__phase-dropzone--active" : ""}`} data-phase-drop-index={index} aria-hidden="true" />
   );
+  const headerActions = (
+    <>
+      <button type="button" className="k-btn k-btn--ghost" onClick={() => { setDialogError(null); setDialog("category"); }}>New category</button>
+      <button type="button" className="k-btn" disabled={categories.length === 0} onClick={() => { setCreateError(null); setFeaturePhaseId(defaultFeaturePhaseId(selectedPhaseIds)); setFeatureDialogOpen(true); }}>New feature</button>
+      {onStartAgent ? <button type="button" className="k-btn k-btn--primary" onClick={() => onStartAgent(featureSelectionEnabled ? selectedFeatureIds : [])}>{featureSelectionEnabled && selectedFeatureIds.length > 0 ? `Start an agent on ${selectedFeatureIds.length}` : "Start an agent"}</button> : null}
+    </>
+  );
   return (
-    <div className="k-page">
+    <div className="k-page ft__page">
+      {renderHeader ? renderHeader(headerActions) : null}
+      {createMessage ? <span className="k-note">{createMessage}</span> : null}
       <div className={`ft__phasebar${draggedPhaseId ? " ft__phasebar--reordering" : ""}`} aria-label="Choose feature phases to show">
         <button
           type="button"
@@ -782,7 +799,6 @@ export function FeaturesPanel({
                     <Link className="ft__card-title" to={categoryPath} title="Open feature category">{category.title}</Link>
                     <span className="k-faint">{done}/{total} done</span>
                   </div>
-                  <Link to={categoryPath} className="k-btn k-btn--ghost k-btn--sm">Open</Link>
                 </div>
                 {!collapsed ? <>
                   <div className="k-progress" style={{ borderRadius: 0, height: 4 }}>
@@ -795,7 +811,7 @@ export function FeaturesPanel({
                       className={`ft__item${selectedItemId === item.id ? " ft__item--active" : ""}`}
                     >
                       {featureSelectionEnabled ? <button type="button" className={`ft__item-select-toggle${selectedFeatureIds.includes(item.id) ? " ft__item-select-toggle--selected" : ""}`} aria-label={`${selectedFeatureIds.includes(item.id) ? "Unselect" : "Select"} ${item.title}`} aria-pressed={selectedFeatureIds.includes(item.id)} onClick={() => toggleFeatureSelection(item.id)} /> : null}
-                      <button type="button" className="ft__item-main" onClick={() => setSelectedItemId(item.id)}>
+                      <button type="button" className="ft__item-main" onClick={() => featureSelectionEnabled ? toggleFeatureSelection(item.id) : setContextFeatureId(item.id)}>
                         <ItemStatusIcon status={item.status} />
                         <span className="ft__item-title">{item.title}</span>
                         {item.phase_ids?.[0] && phaseTitles.has(item.phase_ids[0]) ? <span className="ft__item-phase">{phaseTitles.get(item.phase_ids[0])}</span> : null}
@@ -824,64 +840,6 @@ export function FeaturesPanel({
           })}
         </div>
 
-        <aside className="ft__launcher">
-          <section className="k-section">
-            <div className="k-section__header">Start agent</div>
-            <div className="k-section__body ft__form">
-              {launchFeatureIds.length === 0 ? (
-                <p className="k-empty" style={{ padding: 0 }}>Select a feature on the left</p>
-              ) : (
-                <>
-                  <div className="ft__selected">
-                    <ItemStatusIcon status={selectedFeatures[0]!.status} />
-                    <div style={{ minWidth: 0 }}>
-                      <strong>{selectedFeatures.length === 1 ? selectedFeatures[0]!.title : `${selectedFeatures.length} selected features`}</strong>
-                      <div className="k-faint" style={{ fontSize: 13 }}>{selectedFeatures.length === 1 ? `${selectedFeatures[0]!.category_title} · ${selectedFeatures[0]!.status.replace("_", " ")}` : "Included in one brief"}</div>
-                      {selectedFeatures.length === 1 && selectedFeatures[0]!.description ? <div className="k-note" style={{ marginTop: 4 }}>{selectedFeatures[0]!.description}</div> : null}
-                    </div>
-                  </div>
-                  {selectedFeatures.length === 1 ? <FeatureDecisions
-                    projectId={projectId}
-                    featureItemId={selectedFeatures[0]!.id}
-                    decisions={decisions}
-                    snap={snap}
-                    config={config}
-                    onChanged={onDecisionsChanged}
-                  /> : null}
-                  <div className="k-field">
-                    <label className="k-label" htmlFor="ft-profile">Profile</label>
-                    <select id="ft-profile" className="k-select" value={selectedProfileId} onChange={(event) => setSelectedProfileId(event.target.value)}>
-                      {profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.title}</option>)}
-                    </select>
-                  </div>
-                  <PromptPackField packs={packs} selected={selectedPacks} onChange={setSelectedPacks} />
-                  <div className="k-field">
-                    <label className="k-label" htmlFor="ft-prompt">Task</label>
-                    <textarea id="ft-prompt" className="k-textarea" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="What should the agent do with this feature?" />
-                  </div>
-                  {error ? <p className="k-error">{error}</p> : null}
-                  <button type="button" className="k-btn k-btn--primary k-btn--block" disabled={submitting} onClick={handleSubmit}>
-                    {submitting ? "Starting…" : "Start agent"}
-                  </button>
-                  {launchMessage ? <span className="k-note">{launchMessage}</span> : null}
-                </>
-              )}
-            </div>
-          </section>
-
-          <section className="k-section">
-            <div className="k-section__header">Features</div>
-            <div className="k-section__body ft__form">
-              <button type="button" className="k-btn k-btn--block" disabled={categories.length === 0} onClick={() => { setCreateError(null); setFeaturePhaseId(defaultFeaturePhaseId(selectedPhaseIds)); setFeatureDialogOpen(true); }}>
-                New feature
-              </button>
-              <button type="button" className="k-btn k-btn--ghost k-btn--block" onClick={() => { setDialogError(null); setDialog("category"); }}>
-                New feature category
-              </button>
-              {createMessage ? <span className="k-note">{createMessage}</span> : null}
-            </div>
-          </section>
-        </aside>
       </div>
 
       {featureDialogOpen ? (
@@ -933,7 +891,7 @@ export function FeaturesPanel({
                 </select>
               </div>
               <label className="ft__todo-toggle"><input type="checkbox" checked={createTodo} onChange={(event) => setCreateTodo(event.target.checked)} /> Create a linked to-do</label>
-              {createError ? <p className="k-error">{createError}</p> : null}
+              <ErrorNotice error={createError} />
               <div className="k-actions">
                 <button type="submit" className="k-btn k-btn--primary" disabled={creatingFeature || !featureTitle.trim() || !selectedCategoryId}>
                   {creatingFeature ? "Adding…" : "Add feature"}

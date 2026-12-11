@@ -1,4 +1,5 @@
-import type { RunSummary } from "@konductor/schema";
+import type { Actor, RunSummary, Session } from "@konductor/schema";
+import { ActorSchema } from "@konductor/schema";
 import {
   archiveMemory,
   getMemory,
@@ -22,6 +23,7 @@ import {
 } from "@konductor/api";
 import { TmuxTransport } from "@konductor/agents";
 import { HostApiError } from "../errors.js";
+import { assertTokenSteers, callerOf } from "../caller.js";
 import type { MemoryConsolidator } from "../memory/consolidation.js";
 import type { EnvironmentManager } from "./environments.js";
 import { requireProjectEntry, type LaunchRunRequest } from "./launch-plan.js";
@@ -118,16 +120,41 @@ export function createHostRoutes(ctx: HostRouteContext) {
     return { agents: rows };
   }
 
-  async function launchBody(req: Request): Promise<LaunchRunRequest> {
+  /**
+   * A launch body with its owner and actor settled: the dashboard API (host-local
+   * key) states them; a bearer-token caller is who its token says, whatever the body
+   * claims (R1, R3).
+   */
+  async function launchBody(req: Request, projectId: string): Promise<LaunchRunRequest> {
     const data = await body<LaunchRunRequest>(req);
-    return { ...data, prompt: typeof data.prompt === "string" ? data.prompt : "" };
+    const launch = { ...data, prompt: typeof data.prompt === "string" ? data.prompt : "" };
+    const caller = await callerOf(req, projectId);
+    if (caller.kind === "token") return { ...launch, owner_user_id: caller.user?.id ?? null, actor: caller.actor };
+    const actor = ActorSchema.safeParse(data.actor);
+    return { ...launch, actor: actor.success ? actor.data : null };
+  }
+
+  /** The actor for a session mutation, after R4 for token callers. */
+  async function sessionActor(req: Request, sessionId: string, data: Record<string, unknown> = {}): Promise<Actor | null> {
+    const session: Session = await requireSessionRecord(sessionId);
+    const caller = await callerOf(req, session.project_id);
+    if (caller.kind === "token") {
+      assertTokenSteers(caller, session);
+      return caller.actor;
+    }
+    const actor = ActorSchema.safeParse(data["actor"]);
+    return actor.success ? actor.data : null;
+  }
+
+  async function liveActor(req: Request, live: LiveRun): Promise<Actor | null> {
+    return sessionActor(req, live.sessionId);
   }
 
   const routes: Route[] = [
     // ---- v1 runs and fleet ---------------------------------------------------------
     {
       method: "POST", pattern: /^\/projects\/([^/]+)\/runs$/, handler: async (m, req) => {
-        const { run } = await supervisor.launch(d(m[1]!), await launchBody(req));
+        const { run } = await supervisor.launch(d(m[1]!), await launchBody(req, d(m[1]!)));
         return json(run, 201);
       },
     },
@@ -149,7 +176,13 @@ export function createHostRoutes(ctx: HostRouteContext) {
         return json(run);
       },
     },
-    { method: "POST", pattern: /^\/runs\/([^/]+)\/stop$/, handler: async (m) => json(await supervisor.stopRun(d(m[1]!))) },
+    {
+      method: "POST", pattern: /^\/runs\/([^/]+)\/stop$/, handler: async (m, req) => {
+        const live = supervisor.liveByRun(d(m[1]!));
+        if (live) await supervisor.stop(live.sessionId, "stop", await liveActor(req, live));
+        return json(await supervisor.stopRun(d(m[1]!)));
+      },
+    },
     {
       method: "GET", pattern: /^\/runs\/([^/]+)\/terminal$/, handler: async (m) => {
         const run = await readGlobalRunSummary(d(m[1]!));
@@ -164,7 +197,7 @@ export function createHostRoutes(ctx: HostRouteContext) {
         const message = str(text);
         if (!message) throw new HostApiError("A message is required.", { status: 400, code: "MESSAGE_REQUIRED" });
         const live = liveAgent(d(m[1]!));
-        await supervisor.send(live.sessionId, message, null);
+        await supervisor.send(live.sessionId, message, null, await liveActor(req, live));
         return json({ slug: live.slug, sent: message });
       },
     },
@@ -175,6 +208,7 @@ export function createHostRoutes(ctx: HostRouteContext) {
           throw new HostApiError("Response action must be accept or cancel.", { code: "INVALID_DIALOG_ACTION" });
         }
         const live = liveAgent(d(m[1]!));
+        const actor = await liveActor(req, live);
         if (live.tmux) {
           const status = await tmux.status(live.tmux.handle, live.manifest);
           if (status.status !== "blocked") throw new HostApiError("The agent is not waiting on a recognized dialog.", { code: "AGENT_NOT_BLOCKED" });
@@ -184,7 +218,7 @@ export function createHostRoutes(ctx: HostRouteContext) {
           // A structured run's "dialog" is its oldest open permission request.
           const pending = supervisor.pendingPermissions(live.sessionId).sort((a, b) => a.seq - b.seq)[0];
           if (!pending) throw new HostApiError("The agent is not waiting on a permission request.", { code: "AGENT_NOT_BLOCKED" });
-          await supervisor.respondPermission(live.sessionId, pending.request_id, action === "accept" ? "allow" : "deny", null, null);
+          await supervisor.respondPermission(live.sessionId, pending.request_id, action === "accept" ? "allow" : "deny", null, null, actor);
         }
         return json({ slug: live.slug, action });
       },
@@ -223,8 +257,11 @@ export function createHostRoutes(ctx: HostRouteContext) {
       },
     },
     {
-      method: "POST", pattern: /^\/agents\/([^/]+)\/stop$/, handler: async (m) =>
-        json(await supervisor.stopRun(liveAgent(d(m[1]!)).runId)),
+      method: "POST", pattern: /^\/agents\/([^/]+)\/stop$/, handler: async (m, req) => {
+        const live = liveAgent(d(m[1]!));
+        await supervisor.stop(live.sessionId, "stop", await liveActor(req, live));
+        return json(await supervisor.stopRun(live.runId));
+      },
     },
     {
       method: "GET", pattern: /^\/agents\/([^/]+)$/, handler: async (m) => json(await fleetRow(liveAgent(d(m[1]!)))),
@@ -239,12 +276,18 @@ export function createHostRoutes(ctx: HostRouteContext) {
     },
     {
       method: "POST", pattern: /^\/projects\/([^/]+)\/sessions$/, handler: async (m, req) => {
-        const { session } = await supervisor.launch(d(m[1]!), await launchBody(req));
+        const { session } = await supervisor.launch(d(m[1]!), await launchBody(req, d(m[1]!)));
         return json(session, 201);
       },
     },
     { method: "GET", pattern: /^\/sessions\/([^/]+)$/, handler: async (m) => json(await sessionDetail(await requireSessionRecord(d(m[1]!)))) },
-    { method: "PATCH", pattern: /^\/sessions\/([^/]+)$/, handler: async (m, req) => json(await supervisor.patch(d(m[1]!), await body(req))) },
+    {
+      method: "PATCH", pattern: /^\/sessions\/([^/]+)$/, handler: async (m, req) => {
+        const data = await body(req);
+        await sessionActor(req, d(m[1]!), data);
+        return json(await supervisor.patch(d(m[1]!), data));
+      },
+    },
     {
       method: "GET", pattern: /^\/sessions\/([^/]+)\/events$/, handler: async (m, _req, url) => {
         const session = await requireSessionRecord(d(m[1]!));
@@ -262,32 +305,55 @@ export function createHostRoutes(ctx: HostRouteContext) {
         const data = await body<{ text?: unknown; by?: unknown }>(req);
         const text = str(data.text);
         if (!text) throw new HostApiError("A message is required.", { status: 400, code: "MESSAGE_REQUIRED" });
-        return json((await supervisor.send(d(m[1]!), text, str(data.by))).session);
+        const actor = await sessionActor(req, d(m[1]!), data);
+        return json((await supervisor.send(d(m[1]!), text, str(data.by), actor)).session);
       },
     },
-    { method: "POST", pattern: /^\/sessions\/([^/]+)\/interrupt$/, handler: async (m) => json(await supervisor.interrupt(d(m[1]!))) },
-    { method: "POST", pattern: /^\/sessions\/([^/]+)\/stop$/, handler: async (m) => json(await supervisor.stop(d(m[1]!))) },
-    { method: "POST", pattern: /^\/sessions\/([^/]+)\/archive$/, handler: async (m) => json(await supervisor.archive(d(m[1]!))) },
+    {
+      method: "POST", pattern: /^\/sessions\/([^/]+)\/interrupt$/, handler: async (m, req) => {
+        await sessionActor(req, d(m[1]!), await body(req));
+        return json(await supervisor.interrupt(d(m[1]!)));
+      },
+    },
+    {
+      method: "POST", pattern: /^\/sessions\/([^/]+)\/stop$/, handler: async (m, req) =>
+        json(await supervisor.stop(d(m[1]!), "stop", await sessionActor(req, d(m[1]!), await body(req)))),
+    },
+    {
+      method: "POST", pattern: /^\/sessions\/([^/]+)\/archive$/, handler: async (m, req) =>
+        json(await supervisor.archive(d(m[1]!), await sessionActor(req, d(m[1]!), await body(req)))),
+    },
     {
       method: "POST", pattern: /^\/sessions\/([^/]+)\/permissions\/([^/]+)$/, handler: async (m, req) => {
         const data = await body<{ decision?: unknown; option_id?: unknown; by?: unknown }>(req);
         if (data.decision !== "allow" && data.decision !== "deny") {
           throw new HostApiError("Decision must be allow or deny.", { status: 400, code: "INVALID_DECISION" });
         }
-        return json(await supervisor.respondPermission(d(m[1]!), d(m[2]!), data.decision, str(data.option_id), str(data.by)));
+        const actor = await sessionActor(req, d(m[1]!), data);
+        return json(await supervisor.respondPermission(d(m[1]!), d(m[2]!), data.decision, str(data.option_id), str(data.by), actor));
       },
     },
     {
       method: "POST", pattern: /^\/sessions\/([^/]+)\/resume$/, handler: async (m, req) => {
         const data = await body<{ prompt?: unknown; by?: unknown }>(req);
-        return json(await supervisor.resume(d(m[1]!), { prompt: str(data.prompt), author: str(data.by) }));
+        const actor = await sessionActor(req, d(m[1]!), data);
+        return json(await supervisor.resume(d(m[1]!), { prompt: str(data.prompt), author: str(data.by), actor }));
       },
     },
     {
       method: "POST", pattern: /^\/sessions\/([^/]+)\/fork$/, handler: async (m, req) => {
-        const data = await body<{ seq?: unknown; title?: unknown; prompt?: unknown; start?: unknown; owner_user_id?: unknown }>(req);
+        const data = await body<{ seq?: unknown; title?: unknown; prompt?: unknown; start?: unknown; owner_user_id?: unknown; actor?: unknown }>(req);
         const seq = typeof data.seq === "number" ? data.seq : Number.NaN;
+        // R5: the forker owns the fork. A token caller is whoever its token acts for.
+        const source = await requireSessionRecord(d(m[1]!));
+        const caller = await callerOf(req, source.project_id);
+        if (caller.kind === "token") {
+          data.owner_user_id = caller.user?.id ?? null;
+          data.actor = caller.actor;
+        }
+        const actor = ActorSchema.safeParse(data.actor);
         return json(await supervisor.fork(d(m[1]!), {
+          actor: actor.success ? actor.data : null,
           seq,
           ...(str(data.title) ? { title: str(data.title)! } : {}),
           ...(str(data.prompt) ? { prompt: str(data.prompt)! } : {}),
@@ -297,15 +363,24 @@ export function createHostRoutes(ctx: HostRouteContext) {
       },
     },
     {
+      // Names the machine and its SSH destination, so it is for those who may steer.
+      method: "GET", pattern: /^\/sessions\/([^/]+)\/takeover$/, handler: async (m, req) => {
+        await sessionActor(req, d(m[1]!));
+        return json(await supervisor.takeoverStatus(d(m[1]!)));
+      },
+    },
+    {
       method: "POST", pattern: /^\/sessions\/([^/]+)\/takeover$/, handler: async (m, req) => {
         const data = await body<{ interrupt?: unknown; by?: unknown }>(req);
-        return json(await supervisor.takeover(d(m[1]!), { interrupt: data.interrupt === true, by: str(data.by) }));
+        const actor = await sessionActor(req, d(m[1]!), data);
+        return json(await supervisor.takeover(d(m[1]!), { interrupt: data.interrupt === true, by: str(data.by), actor }));
       },
     },
     {
       method: "POST", pattern: /^\/sessions\/([^/]+)\/handback$/, handler: async (m, req) => {
         const data = await body<{ by?: unknown }>(req);
-        return json(await supervisor.handback(d(m[1]!), str(data.by)));
+        const actor = await sessionActor(req, d(m[1]!), data);
+        return json(await supervisor.handback(d(m[1]!), str(data.by), actor));
       },
     },
 

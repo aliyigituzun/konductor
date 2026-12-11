@@ -3,6 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ApiError, fetchProjectFileText, projectFileUrl } from "../../lib/registry.js";
 import { formatBytes } from "../../styles/ui.js";
+import { formatApiError } from "../../lib/errors.js";
 
 type Kind = "markdown" | "image" | "pdf" | "text";
 
@@ -47,7 +48,7 @@ export function FileViewer({ projectId, path }: FileViewerProps) {
       .catch((err: unknown) => {
         if (cancelled) return;
         if (err instanceof ApiError && err.status === 413) setError("File too large to view");
-        else setError(err instanceof Error ? err.message : String(err));
+        else setError(formatApiError(err));
       })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };

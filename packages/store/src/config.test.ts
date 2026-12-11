@@ -76,3 +76,18 @@ test("normalization preserves a profile's orchestration defaults", () => {
   });
   expect(config.agents?.profiles[0]?.orchestration).toEqual({ max_subagents: 3, subagent_model: "claude-sonnet-5" });
 });
+
+test("normalizeConfig keeps the session cap and profile policy fields", () => {
+  const config = normalizeConfig({
+    project_id: "p",
+    project_name: "P",
+    agents: {
+      default_profile: "c",
+      profiles: [{ id: "c", title: "C", adapter: "claude_code", effort: "high", limits: { max_budget_usd: 3, max_turns: 9 }, context: { max_brief_tokens: 9000 } }],
+      prompt_packs: [],
+      max_concurrent_sessions: 2,
+    },
+  });
+  expect(config.agents?.max_concurrent_sessions).toBe(2);
+  expect(config.agents?.profiles[0]).toMatchObject({ effort: "high", limits: { max_budget_usd: 3, max_turns: 9 }, context: { max_brief_tokens: 9000 } });
+});

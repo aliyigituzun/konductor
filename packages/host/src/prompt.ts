@@ -1,7 +1,18 @@
 import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import type { AgentProfile, MemoryDigest, MemoryEntry, MemorySettings, PromptPack, RunOrchestration } from "@konductor/schema";
+import { isAbsolute, normalize, relative, resolve } from "node:path";
+import {
+  DEFAULT_BRIEF_TOKENS,
+  DEFAULT_FILE_REF_TOKENS,
+  type AgentProfile,
+  type KickoffOmission,
+  type KickoffReport,
+  type MemoryDigest,
+  type MemoryEntry,
+  type MemorySettings,
+  type PromptPack,
+  type RunOrchestration,
+} from "@konductor/schema";
 import { latestDigest, listDecisions, listMemory, readAssetLibrary, readDecision, readStatus } from "@konductor/store";
 
 /**
@@ -25,23 +36,18 @@ export async function composePrompt(
   orchestration: RunOrchestration | null = null,
   /** The "Project memory" block (see `projectMemoryBlock`); null leaves it out. */
   memory: string | null = null,
-): Promise<{ text: string; feature_item_title: string | null }> {
+  /** Kickoff budget; absent fields use the profile's `context`, then the defaults. */
+  budget: Partial<ContextBudget> = {},
+): Promise<{ text: string; feature_item_title: string | null; kickoff: KickoffReport }> {
+  const limits: ContextBudget = {
+    max_brief_tokens: budget.max_brief_tokens ?? profile.context?.max_brief_tokens ?? DEFAULT_BRIEF_TOKENS,
+    max_file_ref_tokens: budget.max_file_ref_tokens ?? profile.context?.max_file_ref_tokens ?? DEFAULT_FILE_REF_TOKENS,
+  };
   const featureContexts = await Promise.all(featureItemIds.map((featureItemId) => resolveFeatureContext(repoPath, featureItemId, projectId)));
   const todoBlock = await resolveTodoContext(repoPath, projectId, todoIds);
   const decisionBlock = await resolveDecisionContext(repoPath, decisionId);
-  const packBlocks = await Promise.all(
-    packs.map(async (pack) => {
-      const refs = await fileRefBlock(repoPath, pack);
-      return [
-        `## Prompt Pack: ${pack.title}`,
-        pack.instructions,
-        pack.mcp_reminder ?? null,
-        refs || null,
-      ]
-        .filter(Boolean)
-        .join("\n\n");
-    }),
-  );
+  const packHeads = packs.map((pack) =>
+    [`## Prompt Pack: ${pack.title}`, pack.instructions, pack.mcp_reminder ?? null].filter(Boolean).join("\n\n"));
   const featureBlocks = featureContexts.map((context) => context.feature_block).filter(Boolean);
 
   // To-dos are the work; features describe the scope that work belongs to. The
@@ -68,7 +74,7 @@ export async function composePrompt(
     ].join("\n\n")
     : null;
 
-  const text = [
+  const assemble = (packBlocks: string[]) => [
     `You are running inside a Konductor-managed ${agentTitle} session.`,
     todoBlock || null,
     featureBlock,
@@ -108,10 +114,105 @@ export async function composePrompt(
     .filter(Boolean)
     .join("\n\n");
 
+  // File references fill whatever the rest of the brief leaves of the budget.
+  const base = assemble(packHeads);
+  const refs = await fileRefBlocks(repoPath, packs, limits, Math.max(0, limits.max_brief_tokens - estimateTokens(base)));
+  const text = assemble(packHeads.map((head, index) => [head, refs.blocks[index] || null].filter(Boolean).join("\n\n")));
+
   return {
     text,
     feature_item_title: featureContexts[0]?.feature_item_title ?? null,
+    kickoff: {
+      estimated_tokens: estimateTokens(text),
+      budget_tokens: limits.max_brief_tokens,
+      file_ref_budget_tokens: limits.max_file_ref_tokens,
+      omitted: refs.omitted,
+    },
   };
+}
+
+export type ContextBudget = { max_brief_tokens: number; max_file_ref_tokens: number };
+
+/**
+ * A deliberately simple estimate (about four characters a token for English and
+ * code). It sizes the brief for budgeting; it is not a billing count.
+ */
+export function estimateTokens(text: string): number {
+  return Math.ceil(text.length / 4);
+}
+
+/**
+ * Embed prompt-pack file references within budget, deterministically: references
+ * are taken in pack order, duplicates and paths outside the repository are
+ * skipped, each file is cut at `max_file_ref_tokens`, and once the brief budget
+ * is spent the remaining files are listed by path for the agent to read itself.
+ * Everything left out is reported, never dropped silently.
+ */
+export async function fileRefBlocks(
+  repoPath: string,
+  packs: PromptPack[],
+  limits: ContextBudget,
+  availableTokens: number,
+): Promise<{ blocks: string[]; omitted: KickoffOmission[] }> {
+  const seen = new Set<string>();
+  const omitted: KickoffOmission[] = [];
+  let remaining = availableTokens;
+  const perFileChars = limits.max_file_ref_tokens * 4;
+  const root = resolve(repoPath);
+  const blocks: string[] = [];
+  for (const pack of packs) {
+    const parts: string[] = [];
+    const deferred: string[] = [];
+    for (const rawRef of pack.file_refs) {
+      const ref = normalize(rawRef.trim()).replace(/^\.\//, "");
+      if (!ref) continue;
+      if (seen.has(ref)) {
+        omitted.push({ ref, reason: "duplicate", omitted_chars: 0 });
+        continue;
+      }
+      seen.add(ref);
+      const filePath = resolve(root, ref);
+      const rel = relative(root, filePath);
+      if (isAbsolute(ref) || rel.startsWith("..") || isAbsolute(rel)) {
+        omitted.push({ ref, reason: "outside_repo", omitted_chars: 0 });
+        continue;
+      }
+      if (!existsSync(filePath)) {
+        omitted.push({ ref, reason: "missing", omitted_chars: 0 });
+        continue;
+      }
+      let content: string;
+      try {
+        content = await readFile(filePath, "utf-8");
+      } catch {
+        omitted.push({ ref, reason: "unreadable", omitted_chars: 0 });
+        continue;
+      }
+      const header = `## File Reference: ${ref}\n`;
+      const allowedChars = Math.min(perFileChars, Math.max(0, remaining * 4 - header.length - 120));
+      if (allowedChars < Math.min(400, content.length)) {
+        // Not even a useful slice fits: point at the file instead.
+        deferred.push(ref);
+        omitted.push({ ref, reason: "over_budget", omitted_chars: content.length });
+        continue;
+      }
+      let body = content;
+      if (content.length > allowedChars) {
+        const cut = content.lastIndexOf("\n", allowedChars);
+        const end = cut > allowedChars / 2 ? cut : allowedChars;
+        body = `${content.slice(0, end)}\n[… truncated by Konductor: ${content.length - end} more characters. Read ${ref} for the rest.]`;
+        omitted.push({ ref, reason: "truncated", omitted_chars: content.length - end });
+      }
+      const block = `${header}${body}`;
+      remaining -= estimateTokens(block) + 1;
+      parts.push(block);
+    }
+    if (deferred.length > 0) {
+      parts.push(["## Files to read", "These references did not fit the kickoff budget; read them from the repository when you need them:", ...deferred.map((ref) => `- ${ref}`)].join("\n"));
+    }
+    blocks.push(parts.join("\n\n"));
+  }
+  return { blocks, omitted };
 }
 
 /**
@@ -160,22 +261,6 @@ export async function resolveTodoContext(repoPath: string, projectId: string, to
       : `These ${todoIds.length} to-dos are the work for this run. Their related features and managed-asset routes are the working context.`,
     ...sections,
   ].join("\n\n");
-}
-
-export async function fileRefBlock(repoPath: string, pack: PromptPack): Promise<string> {
-  if (pack.file_refs.length === 0) return "";
-  const parts: string[] = [];
-  for (const fileRef of pack.file_refs) {
-    const filePath = join(repoPath, fileRef);
-    if (!existsSync(filePath)) continue;
-    try {
-      const content = await readFile(filePath, "utf-8");
-      parts.push(`## File Reference: ${fileRef}\n${content}`);
-    } catch {
-      // Best effort only.
-    }
-  }
-  return parts.join("\n\n");
 }
 
 export async function resolveFeatureContext(repoPath: string, featureItemId: string | null | undefined, projectId = ""): Promise<{

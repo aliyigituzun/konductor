@@ -4,13 +4,15 @@ import { AgentProfilesPanel } from "./AgentProfilesPanel.js";
 import { AssetAccessPanel } from "./AssetAccessPanel.js";
 import { ProviderConnectionsPanel, type ProviderConnectionDraft } from "./ProviderConnectionsPanel.js";
 import type { ProfileDraft, PromptPackDraft } from "./helpers.js";
+import { ModelsPanel } from "./ModelsPanel.js";
 import { PromptPacksPanel } from "./PromptPacksPanel.js";
 import { SkillProfilesPanel } from "./SkillProfilesPanel.js";
 import "./Agents.css";
 import { ModalBackdrop } from "../ModalBackdrop.js";
 import { XIcon } from "../icons.js";
+import { ErrorNotice } from "../ErrorNotice.js";
 
-export type ConfigurationSection = "profiles" | "providers" | "prompts" | "skills" | "assets";
+export type ConfigurationSection = "profiles" | "models" | "providers" | "prompts" | "skills" | "assets";
 
 interface AgentConfigurationDialogProps {
   open: boolean;
@@ -27,8 +29,13 @@ interface AgentConfigurationDialogProps {
   profileDraft: ProfileDraft;
   onProfileDraftChange: (draft: ProfileDraft) => void;
   onAddProfile: () => void;
+  onEditProfile: (id: string) => void;
+  onDuplicateProfile: (id: string) => void;
+  onCancelProfileEdit: () => void;
   onDeleteProfile: (id: string) => void;
   onSetDefaultProfile: (id: string) => void;
+  maxConcurrentSessions: number | null;
+  onSetMaxConcurrentSessions: (value: number | null) => void;
   providerConnections: import("../../lib/types.js").ProviderConnection[];
   providerDraft: ProviderConnectionDraft;
   onProviderDraftChange: (draft: ProviderConnectionDraft) => void;
@@ -57,6 +64,7 @@ interface AgentConfigurationDialogProps {
 
 const sections: Array<{ id: ConfigurationSection; label: string }> = [
   { id: "profiles", label: "Profiles" },
+  { id: "models", label: "Models" },
   { id: "providers", label: "Providers" },
   { id: "prompts", label: "Prompt packs" },
   { id: "skills", label: "Skills" },
@@ -99,16 +107,12 @@ export function AgentConfigurationDialog(props: AgentConfigurationDialogProps) {
 
         <div className="k-dialog__body">
           {props.adaptersError ? (
-            <div className="ag__msg ag__msg--error">
-              <span>{props.adaptersError}</span>
-              <button type="button" className="k-btn k-btn--ghost k-btn--sm" onClick={props.onRetryAdapters}>
-                Retry harnesses
-              </button>
-            </div>
-          ) : props.error ? <div className="ag__msg ag__msg--error">{props.error}</div>
+            <ErrorNotice error={props.adaptersError} onRetry={props.onRetryAdapters} className="ag__notice" />
+          ) : props.error ? <ErrorNotice error={props.error} className="ag__notice" />
             : props.message ? <div className="ag__msg">{props.message}</div> : null}
           {props.section === "profiles" ? (
             <AgentProfilesPanel
+              projectId={props.projectId}
               profiles={props.profiles}
               defaultProfile={props.defaultProfile}
               adapters={props.adapters}
@@ -118,11 +122,17 @@ export function AgentConfigurationDialog(props: AgentConfigurationDialogProps) {
               draft={props.profileDraft}
               onDraftChange={props.onProfileDraftChange}
               onAdd={props.onAddProfile}
+              onEdit={props.onEditProfile}
+              onDuplicate={props.onDuplicateProfile}
+              onCancelEdit={props.onCancelProfileEdit}
               onDelete={props.onDeleteProfile}
               onSetDefault={props.onSetDefaultProfile}
+              maxConcurrentSessions={props.maxConcurrentSessions}
+              onSetMaxConcurrentSessions={props.onSetMaxConcurrentSessions}
               busy={props.busy}
             />
           ) : null}
+          {props.section === "models" ? <ModelsPanel adapters={props.adapters} loading={props.adaptersLoading} /> : null}
           {props.section === "providers" ? <ProviderConnectionsPanel connections={props.providerConnections} adapters={props.adapters} draft={props.providerDraft} onDraftChange={props.onProviderDraftChange} onAdd={props.onAddProvider} onToggle={props.onToggleProvider} onDelete={props.onDeleteProvider} busy={props.busy} /> : null}
           {props.section === "prompts" ? (
             <PromptPacksPanel

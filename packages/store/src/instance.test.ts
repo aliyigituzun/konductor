@@ -88,7 +88,7 @@ test("remotes store tokens out of band and resolve by name, env, or current", as
     expect(listed.remotes.map((r) => r.name)).toEqual(["team", "other"]);
     expect(readFileSync(home + "/remotes.json", "utf-8").includes("knd_ext_aaa")).toBe(false);
     expect(statSync(home + "/secrets/remotes/team").mode & 0o777).toBe(0o600);
-    expect(await store.resolveRemote()).toEqual({ name: "team", url: "https://k.example.com", token: "knd_ext_aaa", default_project_id: null });
+    expect(await store.resolveRemote()).toEqual({ name: "team", url: "https://k.example.com", token: "knd_ext_aaa", agent_token: "knd_ext_aaa", default_project_id: null });
     expect((await store.resolveRemote("other")).token).toBe("knd_ext_bbb");
     await store.useRemote("other");
     expect((await store.resolveRemote()).name).toBe("other");

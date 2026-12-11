@@ -10,7 +10,7 @@ import {
 import type { RootStatus } from "@konductor/schema";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 import { clearedRootSessionCookie, readCookie, ROOT_SESSION_COOKIE, rootSessionCookie } from "../auth/cookies.js";
-import { clearLoginFailures, loginBlocked, recordLoginFailure } from "../auth/rate-limit.js";
+import { clearLoginFailures, loginBlocked, recordLoginFailure, retryHint } from "../auth/rate-limit.js";
 
 /** All root throttling shares one bucket: the key is one shared secret, not per-user. */
 const ROOT_THROTTLE_KEY = "root";
@@ -45,7 +45,7 @@ export function registerRootRoutes(router: Router): void {
       throw new ApiError("Too many attempts. Try again later.", {
         status: 429,
         code: "ROOT_THROTTLED",
-        hint: `Retry in about ${Math.ceil(throttle.retry_after_seconds / 60)} minute(s).`,
+        hint: retryHint(throttle.retry_after_seconds),
       });
     }
     if (!(await verifyRootKey(key))) {

@@ -4,10 +4,12 @@ import { cloneScript, gitSyncBack } from "./git.js";
 import { createBridgedProcess, type BridgedRemote, type BridgeSinks, type EnvProcess, type ExecOptions, type ExecResult } from "./process.js";
 import {
   EnvironmentError,
+  attachUnsupported,
   type Availability,
   type EnvironmentHandle,
   type ProvisionContext,
   type SecretReader,
+  type SyncBackOptions,
   type SyncBackResult,
 } from "./types.js";
 import { environmentSlug } from "./worktree.js";
@@ -108,7 +110,7 @@ export class RemoteSandboxHandle implements EnvironmentHandle {
     });
   }
 
-  async syncBack(opts: { branch: string; message?: string }): Promise<SyncBackResult> {
+  async syncBack(opts: SyncBackOptions): Promise<SyncBackResult> {
     const token = await gitToken(this.settings, this.secrets);
     return gitSyncBack((argv, execOpts) => this.exec(argv, execOpts), this.workdir, opts, { token });
   }
@@ -132,6 +134,10 @@ export class RemoteSandboxHandle implements EnvironmentHandle {
   /** Remote sandboxes have no host-side attach command; takeover goes through the provider. */
   takeoverCommand(): null {
     return null;
+  }
+
+  async attachSupport(): Promise<Availability> {
+    return attachUnsupported(this.kind);
   }
 }
 

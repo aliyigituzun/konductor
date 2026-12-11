@@ -5,6 +5,7 @@ import {
   FeatureFlagsSchema,
   HOST_SCOPE_ID,
   RemoteAccessSettingsSchema,
+  SshAccessSchema,
   ThemePreferenceSchema,
   TokenPermissionSchema,
   TokenRoleSchema,
@@ -28,6 +29,11 @@ import {
   readConfigurationState,
   revokeAccessToken,
   setAuthenticationEnabled,
+  setAuthUserStatus,
+  deleteAuthUser,
+  assertAuthUserRemovable,
+  AuthUserRemovalError,
+  offboardUserRecords,
   updateFeatureFlags,
   updateGeneralConfiguration,
   updateRemoteConfiguration,
@@ -39,10 +45,48 @@ import {
   writeEnvironmentProviderSettings,
   writeInstanceSettings,
   writeSecret,
+  readGitHubApp,
 } from "@konductor/store";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 import { verifyGitHubToken } from "../github.js";
 import { profileApiError, readProfilePatch } from "./user-profile-helpers.js";
+import { principalHas } from "../auth/project-policy.js";
+import { fetchHostHealth, proxyToHost } from "../host-client.js";
+import type { AuthPrincipal } from "@konductor/schema";
+
+/**
+ * Offboarding (R6): pause the member's live sessions, revoke their tokens, cancel
+ * their pending approvals, and hand their sessions to an administrator: whoever is
+ * doing it, or another active one when they are removing themselves or nobody is
+ * signed in (authentication off). The last user leaves their sessions unowned.
+ * The host does all of it when it runs (it owns live sessions); otherwise only
+ * records exist. The guard has already authorized the request.
+ */
+async function offboard(scopeType: ConfigurationScopeType, scopeId: string, userId: string, principal: AuthPrincipal | null): Promise<unknown> {
+  const actor = principal?.user;
+  const admin = actor?.role === "admin" && actor.id !== userId
+    ? actor
+    : (await readConfigurationState(scopeType, scopeId)).users
+      .find((user) => user.id !== userId && user.role === "admin" && user.status === "active") ?? null;
+  const health = await fetchHostHealth().catch(() => null);
+  if (health?.ok) {
+    const response = await proxyToHost(`/users/${encodeURIComponent(userId)}/offboard`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ admin_user_id: admin?.id ?? null }),
+    });
+    const body = await response.json().catch(() => null) as Record<string, unknown> | null;
+    if (!response.ok) throw new ApiError(String(body?.["error"] ?? "The host could not offboard the member."), { status: response.status, code: "OFFBOARD_FAILED" });
+    return body;
+  }
+  const result = await offboardUserRecords(userId, { user_id: admin?.id ?? null, label: admin ? admin.display_name || admin.email : "Local operator" });
+  return {
+    paused_sessions: [],
+    reassigned_sessions: result.sessions.map((session) => session.id),
+    revoked_tokens: result.revoked_tokens,
+    cancelled_approvals: result.cancelled_approvals.map((approval) => approval.id),
+  };
+}
 
 async function resolveScope(rawType: string, scopeId: string): Promise<ConfigurationScopeType> {
   const parsed = ConfigurationScopeTypeSchema.safeParse(rawType);
@@ -205,6 +249,27 @@ export function registerConfigurationRoutes(router: Router): void {
     return json(await updatePortSettings(scopeType, scopeId, ports));
   });
 
+  // How people reach this machine over SSH, for takeover commands. `ssh: null` clears it.
+  router.put("/api/config/:scopeType/:scopeId/ssh", async ({ params, request }) => {
+    const scopeId = params["scopeId"]!;
+    const scopeType = await resolveScope(params["scopeType"]!, scopeId);
+    if (scopeType !== "host") {
+      throw new ApiError("SSH access is host-wide; use the host/local scope.", { status: 400, code: "SSH_SCOPE_INVALID" });
+    }
+    const body = await readJsonBody<{ ssh?: unknown }>(request);
+    const parsed = SshAccessSchema.nullable().safeParse(body.ssh);
+    if (!parsed.success) {
+      const labels: Record<string, string> = { host: "SSH host", user: "SSH user", port: "SSH port", container: "Container" };
+      throw new ApiError("SSH settings are invalid.", {
+        status: 400,
+        code: "SSH_SETTINGS_INVALID",
+        details: parsed.error.errors.map((issue) => `${labels[String(issue.path[0])] ?? "SSH"}: ${issue.message}`),
+      });
+    }
+    writeInstanceSettings({ ssh_access: parsed.data });
+    return json(await readConfigurationState(scopeType, scopeId));
+  });
+
   // Which tabs show up in the dashboard is host-wide, same as ports.
   router.put("/api/config/:scopeType/:scopeId/features", async ({ params, request }) => {
     const scopeId = params["scopeId"]!;
@@ -311,6 +376,10 @@ export function registerConfigurationRoutes(router: Router): void {
   router.post("/api/config/:scopeType/:scopeId/integrations/github", async ({ params, request }) => {
     const scopeId = params["scopeId"]!;
     const scopeType = await resolveScope(params["scopeType"]!, scopeId);
+    // Stored personal access tokens are retired once the instance has a GitHub App.
+    if (await readGitHubApp()) {
+      throw new ApiError("This instance uses its GitHub App; connect repositories from the project's GitHub settings.", { status: 409, code: "GITHUB_APP_REQUIRED" });
+    }
     const body = await readJsonBody<{ token?: unknown }>(request);
     const { token, account } = await verifyGitHubToken(body.token);
     const connection = {
@@ -398,6 +467,48 @@ export function registerConfigurationRoutes(router: Router): void {
     }
   });
 
+  /** Disable (offboards) or re-enable a member. */
+  router.put("/api/config/:scopeType/:scopeId/auth/users/:userId/status", async ({ params, request, principal }) => {
+    const scopeId = params["scopeId"]!;
+    const scopeType = await resolveScope(params["scopeType"]!, scopeId);
+    requireProjectSpace(scopeType, "User management");
+    const body = await readJsonBody<{ status?: unknown }>(request);
+    if (body.status !== "active" && body.status !== "disabled") {
+      throw new ApiError("Status must be active or disabled.", { status: 400, code: "AUTH_USER_STATUS_INVALID" });
+    }
+    if (body.status === "disabled" && principal?.user.id === params["userId"]) {
+      throw new ApiError("You cannot disable yourself.", { status: 400, code: "OFFBOARD_SELF" });
+    }
+    let result: Awaited<ReturnType<typeof setAuthUserStatus>>;
+    try {
+      result = await setAuthUserStatus({ scope_type: scopeType, scope_id: scopeId, user_id: params["userId"]!, status: body.status });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new ApiError(message, message.includes("not found") ? { status: 404, code: "AUTH_USER_NOT_FOUND" } : { status: 400, code: "AUTH_USER_STATUS_INVALID" });
+    }
+    const offboarding = body.status === "disabled" && result.changed ? await offboard(scopeType, scopeId, params["userId"]!, principal) : null;
+    return json({ state: result.state, offboarding });
+  });
+
+  /** Remove a user: check it is allowed, offboard, then delete the account and its sign-ins. */
+  router.delete("/api/config/:scopeType/:scopeId/auth/users/:userId", async ({ params, principal }) => {
+    const scopeId = params["scopeId"]!;
+    const scopeType = await resolveScope(params["scopeType"]!, scopeId);
+    requireProjectSpace(scopeType, "User management");
+    const target = { scope_type: scopeType, scope_id: scopeId, user_id: params["userId"]! };
+    try {
+      await assertAuthUserRemovable(target);
+      const offboarding = await offboard(scopeType, scopeId, target.user_id, principal);
+      const result = await deleteAuthUser(target);
+      return json({ state: result.state, offboarding });
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      if (error instanceof AuthUserRemovalError) throw new ApiError(error.message, { status: 409, code: error.code });
+      const message = error instanceof Error ? error.message : String(error);
+      throw new ApiError(message, message.includes("not found") ? { status: 404, code: "AUTH_USER_NOT_FOUND" } : { status: 400, code: "AUTH_USER_DELETE_INVALID" });
+    }
+  });
+
   /** Administrators edit a member's names and profile details within their space. */
   router.patch("/api/config/:scopeType/:scopeId/auth/users/:userId/profile", async ({ params, request }) => {
     const scopeId = params["scopeId"]!;
@@ -444,7 +555,7 @@ export function registerConfigurationRoutes(router: Router): void {
     });
   });
 
-  router.post("/api/config/:scopeType/:scopeId/tokens", async ({ params, request }) => {
+  router.post("/api/config/:scopeType/:scopeId/tokens", async ({ params, request, principal }) => {
     const scopeId = params["scopeId"]!;
     await resolveScope(params["scopeType"]!, scopeId);
     const body = await readJsonBody<{
@@ -490,6 +601,16 @@ export function registerConfigurationRoutes(router: Router): void {
         details: missing,
       });
     }
+    // A member mints only for projects their sets let them manage tokens on, and the
+    // token acts for them (R1), so it can never outgrow their own permissions.
+    const denied = projectIds.filter((id) => !principalHas(principal, id, "tokens.manage"));
+    if (denied.length > 0) {
+      throw new ApiError("You can only create tokens for projects where you manage tokens.", {
+        status: 403,
+        code: "PROJECT_PERMISSION_DENIED",
+        details: denied,
+      });
+    }
     const expiresAt = body.expires_at ?? null;
     if (expiresAt && (!Number.isFinite(Date.parse(expiresAt)) || Date.parse(expiresAt) <= Date.now())) {
       throw new ApiError("Token expiry must be a future date/time.", {
@@ -505,15 +626,27 @@ export function registerConfigurationRoutes(router: Router): void {
         role: role.data,
         permissions: permissions.map((permission) => permission.data as TokenPermission),
       })),
-      created_by: "local-dashboard",
+      created_by: principal ? `user:${principal.user.id}` : "local-dashboard",
+      on_behalf_of_user_id: principal && principal.user.role !== "admin" ? principal.user.id : null,
       expires_at: expiresAt,
     });
     return json(issued, 201);
   });
 
-  router.delete("/api/access-tokens/:tokenId", async ({ params }) => {
+  router.delete("/api/access-tokens/:tokenId", async ({ params, principal }) => {
+    const record = (await listAccessTokens()).find((token) => token.id === params["tokenId"]);
+    if (record && principal && principal.user.role !== "admin") {
+      const manageable = record.kind !== "internal"
+        && record.grants.every((grant) => principalHas(principal, grant.project_id, "tokens.manage"));
+      if (!manageable) {
+        throw new ApiError("You can only revoke tokens for projects where you manage tokens.", {
+          status: 403,
+          code: "PROJECT_PERMISSION_DENIED",
+        });
+      }
+    }
     const revoked = await revokeAccessToken(params["tokenId"]!, {
-      revoked_by: "local-dashboard",
+      revoked_by: principal ? `user:${principal.user.id}` : "local-dashboard",
       reason: "Revoked from configuration UI.",
     });
     if (!revoked) {

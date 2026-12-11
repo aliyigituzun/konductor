@@ -12,6 +12,7 @@ import { relativeTime } from "../styles/ui.js";
 import "./RootPage.css";
 import { ModalBackdrop } from "../components/ModalBackdrop.js";
 import { XIcon } from "../components/icons.js";
+import { ErrorNotice } from "../components/ErrorNotice.js";
 
 export function RootPage() {
   const [authenticated, setAuthenticated] = useState<boolean | null>(null);
@@ -66,7 +67,7 @@ function RootLogin({ onSignedIn }: { onSignedIn: () => void }) {
               onChange={(event) => setKey(event.target.value)}
             />
           </div>
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions">
             <button className="k-btn k-btn--primary" disabled={busy || !key.trim()}>
               {busy ? "Checking…" : "Continue"}
@@ -107,7 +108,7 @@ function RootConsole({ onSignedOut }: { onSignedOut: () => void }) {
       </div>
 
       <div className="k-page">
-        {error ? <p className="k-error">{error}</p> : null}
+        <ErrorNotice error={error} />
         {!spaces ? (
           <p className="k-loading">Loading…</p>
         ) : spaces.length === 0 ? (
@@ -201,7 +202,7 @@ function NewSpaceDialog({ onClose, onCreated }: { onClose: () => void; onCreated
             <input id="admin-password" className="k-input" type="password" autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} />
             <span className="k-hint">At least 12 characters.</span>
           </div>
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions">
             <button type="button" className="k-btn k-btn--ghost" onClick={onClose}>Cancel</button>
             <button className="k-btn k-btn--primary" disabled={busy || !valid}>{busy ? "Creating…" : "Create space"}</button>

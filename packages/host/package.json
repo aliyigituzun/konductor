@@ -15,6 +15,7 @@
     "@konductor/agents": "workspace:*",
     "@konductor/api": "workspace:*",
     "@konductor/environments": "workspace:*",
+    "@konductor/github": "workspace:*",
     "@konductor/mcp": "workspace:*",
     "@konductor/schema": "workspace:*",
     "@konductor/store": "workspace:*"

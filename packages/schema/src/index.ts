@@ -1,6 +1,7 @@
 export * from "./status.js";
 export * from "./decision.js";
 export * from "./agent.js";
+export * from "./models.js";
 export * from "./config.js";
 export * from "./registry.js";
 export * from "./telemetry.js";
@@ -17,3 +18,8 @@ export * from "./session.js";
 export * from "./environment.js";
 export * from "./memory.js";
 export * from "./instance.js";
+export * from "./takeover.js";
+export * from "./approvals.js";
+export * from "./github.js";
+export * from "./errors.js";
+export * from "./profile-policy.js";

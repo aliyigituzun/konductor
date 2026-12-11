@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import type { AuthPermission, TokenPermission } from "@konductor/schema";
+import { toErrorEnvelope, type AuthPermission, type TokenPermission } from "@konductor/schema";
 import {
   authenticateAccessToken,
   isAuthenticationRequired,
@@ -65,7 +65,8 @@ export function nativeRoute(method: string, pathname: string): NativeRoute | nul
   if ((match = pathname.match(/^\/sessions\/([^/]+)(\/[a-z]+)?(\/[^/]+)?$/))) {
     const target: NativeTarget = { kind: "session", id: id(match[1]!) };
     const action = match[2] ?? "";
-    if (method === "GET") return read(target);
+    // The takeover preview names the host's SSH destination; dashboard users reach it through `/api`.
+    if (method === "GET" && action !== "/takeover") return read(target);
     if (action === "/messages" || action === "/permissions" || action === "/interrupt") return write(target, "runs.message");
     if (action === "/stop" || action === "/archive") return write(target, "runs.stop");
     return write(target, "runs.launch");
@@ -115,7 +116,7 @@ export async function nativeGuardActive(bindHost: string): Promise<boolean> {
 }
 
 function json(data: unknown, status: number, headers: Record<string, string> = {}): Response {
-  return new Response(JSON.stringify(data), { status, headers: { "Content-Type": "application/json", ...headers } });
+  return new Response(JSON.stringify(toErrorEnvelope(data, status)), { status, headers: { "Content-Type": "application/json", ...headers } });
 }
 
 function sameSecret(presented: string, expected: string): boolean {

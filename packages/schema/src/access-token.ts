@@ -12,6 +12,8 @@ export const TokenPermissionSchema = z.enum([
   "status.write",
   "decisions.read",
   "decisions.write",
+  // Resolving a decision settles it for the team, so it is separate from raising one.
+  "decisions.resolve",
   "updates.read",
   "updates.write",
   "runs.read",
@@ -77,6 +79,7 @@ export const TOKEN_ROLE_PERMISSIONS = {
     "status.write",
     "decisions.read",
     "decisions.write",
+    "decisions.resolve",
     "updates.read",
     "updates.write",
     "runs.read",
@@ -97,6 +100,9 @@ export const TOKEN_ROLE_PERMISSIONS = {
   administrator: TokenPermissionSchema.options,
 } as const satisfies Record<Exclude<z.infer<typeof TokenRoleSchema>, "custom">, readonly z.infer<typeof TokenPermissionSchema>[]>;
 
+/** What `konductor connect` gives agents on a member's machine: contributor, never resolve/manage/delete. */
+export const DELEGATED_TOKEN_PERMISSIONS: readonly z.infer<typeof TokenPermissionSchema>[] = TOKEN_ROLE_PERMISSIONS.contributor;
+
 export const TokenProjectGrantSchema = z.object({
   /** Stable project id from konductor.config.json / the machine registry. */
   project_id: z.string().min(1),
@@ -107,7 +113,14 @@ export const TokenProjectGrantSchema = z.object({
   permissions: z.array(TokenPermissionSchema),
 });
 
-export const AccessTokenKindSchema = z.enum(["internal", "external"]);
+/**
+ * `internal`: Konductor-managed, bound to one agent profile (and, for an instance
+ * session with a requester, to that session). `external`: issued to a person or
+ * tool. `delegated`: issued by `konductor connect` for agents on a member's own
+ * machine; it acts for that member and never carries decision, memory-manage, or
+ * asset-delete authority.
+ */
+export const AccessTokenKindSchema = z.enum(["internal", "external", "delegated"]);
 
 export const AccessTokenRecordSchema = z.object({
   schema_version: z.literal("0.1.0"),
@@ -118,6 +131,13 @@ export const AccessTokenRecordSchema = z.object({
   name: z.string().min(1),
   /** Set only for Konductor-managed internal agent identities. */
   agent_profile_id: z.string().min(1).nullable(),
+  /** Instance session this internal token was minted for; null for profile-wide tokens. */
+  session_id: z.string().min(1).nullable().default(null),
+  /**
+   * The person this token acts for. Every call is capped by that user's current
+   * project permissions (rule R1), and disabling the user stops the token.
+   */
+  on_behalf_of_user_id: z.string().min(1).nullable().default(null),
   grants: z.array(TokenProjectGrantSchema).min(1),
   created_at: z.string().datetime(),
   created_by: z.string().min(1),
@@ -138,7 +158,7 @@ export const TokenAuditEventSchema = z.object({
   id: z.string().uuid(),
   at: z.string().datetime(),
   actor_token_id: z.string().uuid().nullable(),
-  actor_kind: z.enum(["internal", "external", "local_operator", "system"]),
+  actor_kind: z.enum(["internal", "external", "delegated", "local_operator", "system"]),
   actor_label: z.string().min(1),
   project_id: z.string().nullable(),
   agent_profile_id: z.string().nullable(),

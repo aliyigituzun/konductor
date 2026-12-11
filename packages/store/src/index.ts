@@ -30,3 +30,6 @@ export * from "./session-events.js";
 export { legacySessionId } from "./session-backfill.js";
 export * from "./environments.js";
 export * from "./memory.js";
+export * from "./approvals.js";
+export * from "./offboarding.js";
+export * from "./github.js";

@@ -342,11 +342,28 @@ export async function setAssetVariationUsed(
   variationId: string,
   used: boolean,
 ): Promise<AssetVariation> {
+  return updateAssetVariation(cwd, assetId, variationId, { used });
+}
+
+/**
+ * Marks a variation used and/or records the operator's verdict on it. Agent uploads
+ * arrive `pending`; the dashboard approves or refuses them here.
+ */
+export async function updateAssetVariation(
+  cwd: string,
+  assetId: string,
+  variationId: string,
+  patch: { used?: boolean; approval?: AssetVariation["approval"] },
+): Promise<AssetVariation> {
   return mutateLibrary(cwd, (library) => {
   const asset = library.assets.find((item) => item.id === assetId);
   const variation = asset?.variations.find((item) => item.id === variationId);
   if (!asset || !variation) throw new Error(`Asset variation "${variationId}" was not found.`);
-  const updatedVariation = { ...variation, used };
+  const updatedVariation = {
+    ...variation,
+    ...(patch.used !== undefined ? { used: patch.used } : {}),
+    ...(patch.approval !== undefined ? { approval: patch.approval } : {}),
+  };
   const updatedAsset = {
     ...asset,
     variations: asset.variations.map((item) => item.id === variationId ? updatedVariation : item),

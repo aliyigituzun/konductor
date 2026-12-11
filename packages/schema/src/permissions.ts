@@ -1,11 +1,12 @@
 import { z } from "zod";
+import type { TokenPermission } from "./access-token.js";
 
 /**
- * Fine-grained dashboard permissions granted to a user per project. This catalog is
- * stored on users today and is not yet enforced: routes still gate on the coarse
- * `AuthPermissionSchema` via role expansion. Enforcement will map these onto that
- * table in a later step, so add new capabilities here rather than widening
- * existing ones.
+ * Fine-grained dashboard permissions granted to a user per project through
+ * permission sets. Administrators hold all of them everywhere. The dashboard guard
+ * (`packages/api/src/auth/project-policy.ts`) maps project-scoped writes onto these,
+ * and `userAllowsTokenPermission` caps what an agent acting for the user may do.
+ * Add new capabilities here rather than widening existing ones.
  */
 export const UserPermissionSchema = z.enum([
   // Assets. Folder-specific grants come later through `assets.grant`.
@@ -25,6 +26,14 @@ export const UserPermissionSchema = z.enum([
   "agents.remote.providers.edit",
   "agents.remote.harness_downloads.edit",
   "agents.remote.skill_permissions.edit",
+  // Steering other members' instance sessions: message, interrupt, resume, takeover, stop.
+  "agents.remote.steer",
+  // Resolving T2 approvals in the project.
+  "agents.remote.approve",
+  // Launching on the server's own checkout (`local` / `worktree`) in server mode.
+  "agents.remote.host_environments",
+  "agents.remote.budgets.edit",
+  "agents.remote.policy.edit",
   // Features, categories, and phases.
   "features.add",
   "features.delete",
@@ -53,6 +62,10 @@ export const UserPermissionSchema = z.enum([
   // Reviews.
   "reviews.reserve_port",
   "reviews.launch_instance",
+  // The member's own profile. Not tied to a project: any set grants it everywhere.
+  "account.name.edit",
+  "account.details.edit",
+  "account.avatar.edit",
 ]);
 
 export const USER_PERMISSIONS = UserPermissionSchema.options;
@@ -101,6 +114,11 @@ export const USER_PERMISSION_GROUPS: readonly UserPermissionGroup[] = [
       { id: "agents.remote.providers.edit", label: "Edit providers", help: "Provider tokens stay hidden after setup." },
       { id: "agents.remote.harness_downloads.edit", label: "Edit harness downloads" },
       { id: "agents.remote.skill_permissions.edit", label: "Edit skill permission levels", help: "Skill and skill-pack levels in the repository." },
+      { id: "agents.remote.steer", label: "Steer others' agents", help: "Message, interrupt, resume, take over, and stop sessions other members started." },
+      { id: "agents.remote.approve", label: "Approve agent actions", help: "Resolve approval requests from other members' agents." },
+      { id: "agents.remote.host_environments", label: "Run agents on the server checkout", help: "Local and worktree environments; each launch still needs approval." },
+      { id: "agents.remote.budgets.edit", label: "Edit agent budgets" },
+      { id: "agents.remote.policy.edit", label: "Edit agent approval policy" },
     ],
   },
   {
@@ -156,6 +174,16 @@ export const USER_PERMISSION_GROUPS: readonly UserPermissionGroup[] = [
       { id: "reviews.launch_instance", label: "Launch instance" },
     ],
   },
+  {
+    id: "account",
+    label: "Own account",
+    note: "Not limited to the projects above.",
+    items: [
+      { id: "account.name.edit", label: "Change own name", help: "Display name, full name, and username." },
+      { id: "account.details.edit", label: "Edit own details", help: "Pronouns, title, location, time zone, and bio." },
+      { id: "account.avatar.edit", label: "Change own picture" },
+    ],
+  },
 ];
 
 /** A named bundle of permissions and the projects it applies to for one user. */
@@ -198,4 +226,88 @@ export function validatePermissionSets(
     }
   });
   return errors;
+}
+
+/**
+ * The user permissions a user holds on one project: every permission for an
+ * administrator, the covering set's for a member, and none when no set covers it.
+ */
+export function userProjectPermissions(
+  user: { role: "admin" | "member"; status?: "active" | "disabled"; permission_sets: ReadonlyArray<Pick<UserPermissionSet, "permissions" | "project_ids">> },
+  projectId: string,
+): ReadonlySet<UserPermission> {
+  if (user.status === "disabled") return new Set();
+  if (user.role === "admin") return new Set(USER_PERMISSIONS);
+  const set = (user.permission_sets ?? []).find((candidate) => candidate.project_ids.includes(projectId));
+  return new Set(set?.permissions ?? []);
+}
+
+export type AccountPermission = Extract<UserPermission, `account.${string}`>;
+
+/** Account permissions a new permission set starts with, and existing sets were given. */
+export const ACCOUNT_PERMISSIONS: readonly AccountPermission[] = ["account.name.edit", "account.details.edit", "account.avatar.edit"];
+
+/** A profile belongs to the person, so one set granting this is enough whatever its projects. */
+export function userHasAccountPermission(
+  user: Parameters<typeof userProjectPermissions>[0],
+  permission: AccountPermission,
+): boolean {
+  if (user.status === "disabled") return false;
+  return user.role === "admin" || (user.permission_sets ?? []).some((set) => set.permissions.includes(permission));
+}
+
+/** A member takes part in a project when one of their sets covers it; admins always do. */
+export function userParticipates(
+  user: Parameters<typeof userProjectPermissions>[0],
+  projectId: string,
+): boolean {
+  if (user.status === "disabled") return false;
+  return user.role === "admin" || (user.permission_sets ?? []).some((set) => set.project_ids.includes(projectId));
+}
+
+/**
+ * Rule R1: an agent acting for a user may use a token capability only when the
+ * user could do the same through the dashboard. `"participant"` means any member a
+ * permission set places on the project; `"admin"` means no member qualifies.
+ */
+export const TOKEN_PERMISSION_REQUIREMENTS: Record<TokenPermission, "read" | "participant" | "admin" | readonly UserPermission[]> = {
+  "project.read": "read",
+  "project.configure": "admin",
+  "status.read": "read",
+  "status.write": "participant",
+  "decisions.read": "read",
+  "decisions.write": ["decisions.add"],
+  "decisions.resolve": ["decisions.resolve"],
+  "updates.read": "read",
+  "updates.write": "participant",
+  "runs.read": "read",
+  "runs.launch": ["agents.remote.use"],
+  "runs.message": ["agents.remote.use"],
+  "runs.stop": ["agents.remote.use"],
+  "assets.read": "read",
+  "assets.write": ["assets.upload", "assets.create", "assets.edit"],
+  "assets.delete": ["assets.delete"],
+  "files.read": "read",
+  "files.write": "participant",
+  "tokens.read": ["tokens.manage"],
+  "tokens.manage": ["tokens.manage"],
+  "audit.read": "admin",
+  "memory.read": "read",
+  "memory.write": "participant",
+  "memory.manage": "admin",
+};
+
+export function userAllowsTokenPermission(
+  user: Parameters<typeof userProjectPermissions>[0],
+  projectId: string,
+  permission: TokenPermission,
+): boolean {
+  if (user.status === "disabled") return false;
+  if (user.role === "admin") return true;
+  const requirement = TOKEN_PERMISSION_REQUIREMENTS[permission];
+  if (requirement === "read") return true;
+  if (requirement === "admin") return false;
+  if (requirement === "participant") return userParticipates(user, projectId);
+  const held = userProjectPermissions(user, projectId);
+  return requirement.some((item) => held.has(item));
 }

@@ -12,6 +12,9 @@ export interface AppContextValue {
   /** The active Project Space; users, authentication, and remote access are scoped to it. */
   projectProfileId: string;
   setProjectProfileId: (id: string) => void;
+  /** Approvals, open decisions and blockers in the open project; drives the header pill. */
+  needYouCount: number;
+  setNeedYouCount: (count: number) => void;
 }
 
 export const AppContext = createContext<AppContextValue>({
@@ -23,4 +26,6 @@ export const AppContext = createContext<AppContextValue>({
   setProjectProfileName: () => {},
   projectProfileId: "personal",
   setProjectProfileId: () => {},
+  needYouCount: 0,
+  setNeedYouCount: () => {},
 });

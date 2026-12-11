@@ -13,6 +13,8 @@ export type SecretReader = (ref: string) => Promise<string | null>;
 
 export type SyncBackResult = { pushed: boolean; detail: string };
 
+export type SyncBackOptions = { branch: string; message?: string; token?: string | null };
+
 /**
  * A provisioned environment. The host persists `id`, `kind`, `external_id`, and
  * `workdir` into the `environments` table (see `recordFields`); this package never
@@ -24,8 +26,13 @@ export interface EnvironmentHandle extends ProcessLauncher {
   /** Provider-side id: container id, sandbox id, managed environment id. */
   readonly external_id: string | null;
   exec(argv: string[], opts?: ExecOptions): Promise<ExecResult>;
-  /** Push `branch` to the project's remote, committing pending changes first when `message` is given. */
-  syncBack(opts: { branch: string; message?: string }): Promise<SyncBackResult>;
+  /**
+   * Push `branch` to the project's remote, committing pending changes first when
+   * `message` is given. `token` is the GitHub credential the host chose for this
+   * push (the requester's, or the bot's); it is passed to that one git command and
+   * never written into the checkout.
+   */
+  syncBack(opts: SyncBackOptions): Promise<SyncBackResult>;
   suspend(): Promise<void>;
   resume(): Promise<void>;
   /**
@@ -36,6 +43,11 @@ export interface EnvironmentHandle extends ProcessLauncher {
   status(): Promise<EnvironmentState>;
   /** argv that opens an interactive shell/tmux inside the env for takeover, or null. */
   takeoverCommand(innerArgv: string[]): string[] | null;
+  /**
+   * Whether a person can attach a terminal to an agent in this environment right now.
+   * Checked before a takeover stops the running agent; `reason` is shown to them.
+   */
+  attachSupport(): Promise<Availability>;
 }
 
 export type ProvisionContext = {
@@ -62,6 +74,12 @@ export interface EnvironmentProvider {
   provision(ctx: ProvisionContext): Promise<EnvironmentHandle>;
   /** Rebuild a handle for an existing environment, e.g. after a host restart. */
   reattach(ctx: ReattachContext): Promise<EnvironmentHandle>;
+}
+
+/** Why a kind without a terminal path cannot be taken over, in operator words. */
+export function attachUnsupported(kind: EnvironmentKind): Availability {
+  const names: Partial<Record<EnvironmentKind, string>> = { e2b: "an E2B sandbox", daytona: "a Daytona sandbox", modal: "a Modal sandbox", managed: "Claude Managed Agents" };
+  return { ok: false, reason: `This agent runs in ${names[kind] ?? `a ${kind} environment`}, which has no terminal to attach to.` };
 }
 
 export class EnvironmentError extends Error {

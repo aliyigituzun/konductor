@@ -291,16 +291,16 @@ export class ManagedAgentsSession extends BaseTransportSession {
     await this.client.beta.sessions.events.send(this.harnessId, { events: [{ type: "user.interrupt" }] });
   }
 
-  async respondPermission(requestId: string, decision: "allow" | "deny", optionId: string | null = null): Promise<void> {
+  async respondPermission(requestId: string, decision: "allow" | "deny", optionId: string | null = null, message: string | null = null): Promise<void> {
     if (!this.harnessId) throw new Error("Managed Agents session is not running.");
-    this.permissions.resolve(requestId, decision, optionId);
+    this.permissions.resolve(requestId, decision, optionId, message);
     await this.client.beta.sessions.events.send(this.harnessId, {
       events: [
         {
           type: "user.tool_confirmation",
           tool_use_id: requestId,
           result: decision,
-          ...(decision === "deny" ? { deny_message: "Denied by the operator." } : {}),
+          ...(decision === "deny" ? { deny_message: message ?? "Denied by the operator." } : {}),
         },
       ],
     });

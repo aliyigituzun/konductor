@@ -3,6 +3,8 @@ import type { FeatureCategory, FeatureItem, FeatureItemStatus, FeaturePhase } fr
 import { ModalBackdrop } from "./ModalBackdrop.js";
 import { ItemStatusOptions } from "./ItemStatusOptions.js";
 import { XIcon } from "./icons.js";
+import { ErrorNotice } from "./ErrorNotice.js";
+import { formatApiError } from "../lib/errors.js";
 
 export interface EditFeatureDialogProps {
   item: FeatureItem;
@@ -31,7 +33,7 @@ export function EditFeatureDialog({ item, categoryId, categories, phases, onClos
     try {
       await onDelete();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(formatApiError(caught));
       setDeleting(false);
     }
   }
@@ -53,7 +55,7 @@ export function EditFeatureDialog({ item, categoryId, categories, phases, onClos
         phase_ids: phaseId ? [phaseId] : [],
       });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(formatApiError(caught));
     } finally {
       setSaving(false);
     }
@@ -102,7 +104,7 @@ export function EditFeatureDialog({ item, categoryId, categories, phases, onClos
               <ItemStatusOptions />
             </select>
           </div>
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions">
             <button type="submit" className="k-btn k-btn--primary" disabled={saving || deleting || !title.trim()}>
               {saving ? "Saving…" : "Save changes"}

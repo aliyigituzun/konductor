@@ -424,7 +424,7 @@ function SessionsSection({ projectId, sessions, previews, requests, busy, onCrea
                 return (
                   <tr key={session.id}>
                     <td>{session.title}</td>
-                    <td className="k-muted k-mono">{preview ? `${preview.branch} · :${preview.port}` : "—"}</td>
+                    <td className="k-muted k-mono">{preview ? `${preview.branch} · :${preview.port}` : ""}</td>
                     <td className="k-muted">{session.pages.map((page) => page.label).join(", ")}</td>
                     <td className="k-num k-muted">{requestCount.get(session.id) ?? 0}</td>
                     <td className="k-muted" title={session.expires_at}>{relativeTime(session.expires_at)}</td>
@@ -454,7 +454,7 @@ function RequestsSection({ requests, sessions, busy, onStatus }: {
   onStatus: (request: ChangeRequest, status: ChangeRequestStatus) => Promise<void>;
 }) {
   const [expanded, setExpanded] = useState<string | null>(null);
-  const sessionTitle = (id: string) => sessions.find((session) => session.id === id)?.title ?? "—";
+  const sessionTitle = (id: string) => sessions.find((session) => session.id === id)?.title ?? "";
   const pageLabel = (request: ChangeRequest) =>
     sessions.find((session) => session.id === request.review_session_id)?.pages.find((page) => page.id === request.page_id)?.label ?? request.page_id;
 

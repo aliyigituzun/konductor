@@ -50,7 +50,8 @@ describe("CodexAppServerDriver", () => {
     const events = session.events();
     const head = await collectUntil(events, (e) => e.type === "message.user");
     expect(head[0]).toMatchObject({ type: "run.started", kind: "launch", transport: "codex_app_server", harness_session_id: "thr_1" });
-    expect(head[1]).toMatchObject({ type: "message.user", text: "Fix the bug", author: "konductor" });
+    expect(head[1]).toEqual({ type: "model.reported", model: "gpt-5.2-codex" });
+    expect(head[2]).toMatchObject({ type: "message.user", text: "Fix the bug", author: "konductor" });
 
     proc.write({ method: "turn/started", params: { threadId: "thr_1", turn: { id: "turn_1" } } });
     proc.write({ method: "item/agentMessage/delta", params: { threadId: "thr_1", turnId: "turn_1", itemId: "msg_1", delta: "Look" } });

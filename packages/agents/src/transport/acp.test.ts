@@ -166,6 +166,15 @@ describe("AcpDriver", () => {
     expect(end.at(-1)).toMatchObject({ outcome: "succeeded" });
   });
 
+  test("a {{free_port}} argument becomes a real port, so the harness never takes the host's", async () => {
+    const launcher = new FakeLauncher("/repo", (proc) => scriptedAgent(proc));
+    await new AcpDriver().start(testSpec(launcher, { ...adapter, argv: ["acp", "--port", "{{free_port}}"] }));
+    const [, , flag, port] = launcher.processes[0]!.argv;
+    expect(flag).toBe("--port");
+    expect(Number(port)).toBeGreaterThan(1023);
+    expect(port).not.toBe("4096");
+  });
+
   test("resume via session/load suppresses replayed history", async () => {
     const launcher = new FakeLauncher("/repo", (proc) => scriptedAgent(proc, { loadSession: true }));
     const session = await new AcpDriver().start(testSpec(launcher, adapter, { resume_harness_session_id: "acp_old" }));
@@ -230,5 +239,60 @@ describe("AcpDriver", () => {
     proc.write({ jsonrpc: "2.0", id: 11, method: "fs/read_text_file", params: { sessionId: "acp_1", path: "/etc/passwd" } });
     await Bun.sleep(5);
     expect(proc.received.find((m) => m.id === 11)).toMatchObject({ error: { code: -32601 } });
+  });
+});
+
+describe("AcpDriver model selection", () => {
+  const bare = { ...adapter, argv: ["acp"] };
+  const option = (currentValue: string) => [{ id: "model", category: "model", type: "select", currentValue, options: [] }];
+
+  /** An agent like OpenCode: no model flag, a `model` option that resets on load. */
+  function optionAgent(proc: FakeProcess, known: string[]) {
+    proc.onMessage((message) => {
+      const { id, method, params } = message as { id?: number; method?: string; params?: Record<string, unknown> };
+      if (!method || id === undefined) return;
+      const reply = (result: unknown) => proc.write({ jsonrpc: "2.0", id, result });
+      if (method === "initialize") return reply({ protocolVersion: 1, agentCapabilities: { loadSession: true } });
+      if (method === "session/new") return reply({ sessionId: "acp_1", configOptions: option("free/default") });
+      if (method === "session/load") return reply({ configOptions: option("free/default") });
+      if (method === "session/set_config_option") {
+        const value = String(params?.value);
+        if (known.includes(value)) return reply({ configOptions: option(value) });
+        proc.write({ jsonrpc: "2.0", id, error: { code: -32602, message: `model not found: ${value}` } });
+      }
+    });
+  }
+
+  const open = async (spec: Parameters<typeof testSpec>[2]) => {
+    const launcher = new FakeLauncher("/repo", (proc) => optionAgent(proc, ["anthropic/claude-x"]));
+    const session = await new AcpDriver().start(testSpec(launcher, bare, spec));
+    return { session, sent: launcher.processes[0]!.received };
+  };
+
+  test("sets the launch's model on a new and on a reopened session, and reports it", async () => {
+    for (const resume of [undefined, "acp_1"]) {
+      const { session, sent } = await open({ model: "anthropic/claude-x", ...(resume ? { resume_harness_session_id: resume } : {}) });
+      expect(sent.find((m) => m.method === "session/set_config_option")!.params)
+        .toEqual({ sessionId: "acp_1", configId: "model", value: "anthropic/claude-x" });
+      const events = await collectUntil(session.events(), (e) => e.type === "model.reported");
+      expect(events.map((e) => e.type)).toEqual(["run.started", "model.reported"]);
+      expect(events[1]).toMatchObject({ model: "anthropic/claude-x" });
+    }
+  });
+
+  test("a refused model is said out loud, with the one that runs instead", async () => {
+    const { session } = await open({ model: "anthropic/sonnet" });
+    const events = await collectUntil(session.events(), (e) => e.type === "error");
+    expect(events.find((e) => e.type === "model.reported")).toMatchObject({ model: "free/default" });
+    expect(events.at(-1)).toMatchObject({ fatal: false });
+    expect((events.at(-1) as { message: string }).message).toContain('did not accept the model "anthropic/sonnet"');
+    expect((events.at(-1) as { message: string }).message).toContain("Running free/default instead.");
+  });
+
+  test("without a requested model the harness default is reported and left alone", async () => {
+    const { session, sent } = await open({});
+    const events = await collectUntil(session.events(), (e) => e.type === "model.reported");
+    expect(events.at(-1)).toMatchObject({ model: "free/default" });
+    expect(sent.some((m) => m.method === "session/set_config_option")).toBe(false);
   });
 });

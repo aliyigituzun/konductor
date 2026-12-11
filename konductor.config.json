@@ -8,7 +8,7 @@
     "primary": "claude_code"
   },
   "agents": {
-    "default_profile": "claude-new",
+    "default_profile": "opencode-ant",
     "profiles": [
       {
         "id": "claude-code-fresh",
@@ -37,6 +37,22 @@
         "default_mcp": true,
         "default_working_dir": "project_root",
         "default_env": {}
+      },
+      {
+        "id": "opencode-ant",
+        "title": "opencode-ant",
+        "adapter": "opencode",
+        "provider": "anthropic",
+        "provider_connection_id": "antrophic-key",
+        "model": "sonnet",
+        "args": [],
+        "worktree": true,
+        "default_mcp": true,
+        "default_working_dir": "project_root",
+        "default_env": {},
+        "orchestration": {
+          "max_subagents": 4
+        }
       }
     ],
     "prompt_packs": [
@@ -136,6 +152,19 @@
         "models": [],
         "auth_env": "MINIMAX_API_KEY",
         "enabled": true
+      },
+      {
+        "id": "antrophic-key",
+        "title": "antrophic-key",
+        "kind": "remote_api",
+        "endpoint": "https://api.anthropic.com",
+        "provider": "anthropic",
+        "compatible_adapters": [
+          "opencode"
+        ],
+        "models": [],
+        "auth_env": "ANTHROPIC_API_KEY",
+        "enabled": true
       }
     ]
   },
@@ -173,5 +202,103 @@
     "ready_path": "/",
     "ready_timeout_ms": 90000,
     "env": {}
+  },
+  "features": {
+    "wiki_enabled": true,
+    "assets_enabled": true,
+    "reviews_enabled": true
+  },
+  "memory": {
+    "enabled": true,
+    "consolidate_every_hours": 24,
+    "consolidate_after_writes": 25,
+    "consolidation_profile_id": null,
+    "digest_max_chars": 6000
+  },
+  "agent_policy": {
+    "rules": [
+      {
+        "id": "rule-apr_7e2d2c2363264b1aad23",
+        "classes": [
+          "environment.host"
+        ],
+        "environment_kinds": [],
+        "profile_ids": [],
+        "requester_user_ids": [],
+        "target": null,
+        "min_cost_usd": null,
+        "tier": "T0",
+        "expiry_hours": null,
+        "note": "From apr_7e2d2c2363264b1aad23 by aliyigituzun",
+        "created_by_approval_id": "apr_7e2d2c2363264b1aad23"
+      },
+      {
+        "id": "rule-apr_782f4b6b908349e9a733",
+        "classes": [
+          "harness.prompt"
+        ],
+        "environment_kinds": [],
+        "profile_ids": [
+          "claude-new"
+        ],
+        "requester_user_ids": [],
+        "target": null,
+        "min_cost_usd": null,
+        "tier": "T0",
+        "expiry_hours": null,
+        "note": "From apr_782f4b6b908349e9a733 by admin",
+        "created_by_approval_id": "apr_782f4b6b908349e9a733"
+      },
+      {
+        "id": "rule-apr_a7baf92e3bcb4fffa541",
+        "classes": [
+          "harness.prompt"
+        ],
+        "environment_kinds": [],
+        "profile_ids": [
+          "claude-new"
+        ],
+        "requester_user_ids": [],
+        "target": null,
+        "min_cost_usd": null,
+        "tier": "T0",
+        "expiry_hours": null,
+        "note": "From apr_a7baf92e3bcb4fffa541 by admin",
+        "created_by_approval_id": "apr_a7baf92e3bcb4fffa541"
+      },
+      {
+        "id": "rule-apr_2f655e19a9a742ebad24",
+        "classes": [
+          "harness.prompt"
+        ],
+        "environment_kinds": [],
+        "profile_ids": [
+          "claude-new"
+        ],
+        "requester_user_ids": [],
+        "target": null,
+        "min_cost_usd": null,
+        "tier": "T0",
+        "expiry_hours": null,
+        "note": "From apr_2f655e19a9a742ebad24 by admin",
+        "created_by_approval_id": "apr_2f655e19a9a742ebad24"
+      }
+    ],
+    "inline_timeout_seconds": 300,
+    "expiry_hours": 24,
+    "budgets": {
+      "session_usd": null,
+      "member_daily_usd": null,
+      "project_monthly_usd": null
+    },
+    "forbid_rules_for_customer_work": true
+  },
+  "github": {
+    "repo": null,
+    "installation_id": null,
+    "branch_prefix": "kd/",
+    "link_features": false,
+    "auto_create_issues": false,
+    "label_mapping": false
   }
 }

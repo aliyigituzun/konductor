@@ -454,6 +454,12 @@ test("asset routes manage settings, categories, items, variations, and serve man
     expect((await call("PUT", "/api/project/demo/assets/items/" + assetId + "/variations/" + second.json.id, { used: "yes" })).json.code).toBe("ASSET_USED_REQUIRED");
     const used = await call("PUT", "/api/project/demo/assets/items/" + assetId + "/variations/" + second.json.id, { used: true });
     expect(used.json.used).toBe(true);
+    expect((await call("PUT", "/api/project/demo/assets/items/" + assetId + "/variations/" + second.json.id, { approval: "maybe" })).json.code).toBe("ASSET_APPROVAL_INVALID");
+    const refused = await call("PUT", "/api/project/demo/assets/items/" + assetId + "/variations/" + second.json.id, { approval: "refused" });
+    expect(refused.json.approval).toBe("refused");
+    expect(refused.json.used).toBe(true);
+    const approved = await call("PUT", "/api/project/demo/assets/items/" + assetId + "/variations/" + second.json.id, { approval: "approved", used: false });
+    expect(approved.json).toMatchObject({ approval: "approved", used: false });
 
     const renamed = await call("PUT", "/api/project/demo/assets/items/" + assetId + "/metadata", { description: "Updated", expose_to_agents: true });
     expect(renamed.json.metadata.description).toBe("Updated");
@@ -661,6 +667,53 @@ test("configuration routes validate scopes and drive theme, users, auth, and rem
   `);
 });
 
+test("account permissions decide what a member may change on their own profile", async () => {
+  await worker(`
+    const base = "/api/config/project_space/team";
+    const password = "correct horse battery staple";
+    const add = async (name, extra = {}) => (await call("POST", base + "/auth/users", { display_name: name, email: name + "@example.test", password, ...extra }));
+    const find = (state, name) => state.json.users.find((user) => user.email === name + "@example.test");
+    await add("owner");
+    const all = ["account.name.edit", "account.details.edit", "account.avatar.edit"];
+    const sets = (...permissions) => ({ permission_sets: [{ name: "Set", permissions, project_ids: ["demo"] }] });
+    await add("free", sets(...all));
+    await add("none");
+    const bound = find(await add("bound", sets("account.details.edit")), "bound");
+    expect((await call("PUT", base + "/auth", { enabled: true })).status).toBe(200);
+    const login = (name) => call("POST", "/api/auth/login", { email: name + "@example.test", password });
+    const picture = async (method) => (await router.handle(new Request("http://localhost/api/auth/me/avatar", {
+      method, headers: { cookie }, ...(method === "PUT" ? { body: new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]) } : {}),
+    }))).status;
+
+    await login("bound");
+    const rename = await call("PATCH", "/api/auth/me/profile", { display_name: "New name", profile: { bio: "Hi" } });
+    expect(rename.status).toBe(403);
+    expect(rename.json.code).toBe("ACCOUNT_PERMISSION_DENIED");
+    expect((await call("PATCH", "/api/auth/me/profile", { profile: { username: "sneaky" } })).status).toBe(403);
+    // The dashboard sends the whole form; unchanged names need no permission.
+    const details = await call("PATCH", "/api/auth/me/profile", { display_name: "bound", profile: { full_name: "", username: "", bio: "Hi" } });
+    expect(details.status).toBe(200);
+    expect(details.json.user).toMatchObject({ display_name: "bound", profile: { bio: "Hi" } });
+    expect(await picture("PUT")).toBe(403);
+    expect(await picture("DELETE")).toBe(403);
+    expect((await call("PUT", base + "/auth/users/" + bound.id + "/permission-sets", sets(...all))).status).toBe(403);
+
+    await login("none");
+    expect((await call("PATCH", "/api/auth/me/profile", { display_name: "Nope" })).status).toBe(403);
+    await login("free");
+    expect((await call("PATCH", "/api/auth/me/profile", { display_name: "Freya" })).status).toBe(200);
+    expect(await picture("PUT")).toBe(200);
+
+    // Administrators rename anyone and change what a member may do.
+    await login("owner");
+    expect((await call("PATCH", base + "/auth/users/" + bound.id + "/profile", { display_name: "Renamed" })).status).toBe(200);
+    await call("PUT", base + "/auth/users/" + bound.id + "/permission-sets", sets("account.name.edit"));
+    await login("bound");
+    expect((await call("PATCH", "/api/auth/me/profile", { display_name: "Mine" })).status).toBe(200);
+    expect((await call("PATCH", "/api/auth/me/profile", { profile: { bio: "No" } })).status).toBe(403);
+  `);
+});
+
 test("users carry names, profile details, a profile picture, and their own GitHub account", async () => {
   await worker(`
     const base = "/api/config/project_space/team";
@@ -788,6 +841,36 @@ test("token routes issue, list per scope, validate grants, and revoke external t
   `);
 });
 
+test("a provider connection lists its models with its saved key, which never leaves the host", async () => {
+  await worker(`
+    let auth = null;
+    const upstream = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (request) => {
+      auth = request.headers.get("authorization");
+      return new URL(request.url).pathname === "/v1/models" ? Response.json({ data: [{ id: "local-1" }] }) : new Response("no", { status: 404 });
+    } });
+    const connection = (id, endpoint) => ({ id, title: id, kind: "local_endpoint", endpoint, provider: "ollama", compatible_adapters: ["opencode"], models: [], enabled: true, auth_env: "HOME" });
+    const base = "http://127.0.0.1:" + upstream.port;
+    await store.writeConfig(repo, { ...config, agents: { ...config.agents, provider_connections: [connection("local", base), connection("broken", base + "/nope")] } });
+
+    // The connection's variable name is not read from the host's environment.
+    const open = await call("GET", "/api/project/demo/provider-connections/local/models");
+    expect(open.json.models).toEqual([{ id: "local-1" }]);
+    expect(auth).toBeNull();
+
+    await store.writeProviderSecret("demo", "local", "sk-local");
+    const listed = await call("GET", "/api/project/demo/provider-connections/local/models");
+    expect(listed.status).toBe(200);
+    expect(auth).toBe("Bearer sk-local");
+    expect(JSON.stringify(listed.json)).not.toContain("sk-local");
+
+    const broken = await call("GET", "/api/project/demo/provider-connections/broken/models");
+    expect([broken.status, broken.json.code]).toEqual([503, "PROVIDER_MODELS_UNAVAILABLE"]);
+    const missing = await call("GET", "/api/project/demo/provider-connections/nope/models");
+    expect([missing.status, missing.json.code]).toEqual([404, "PROVIDER_CONNECTION_NOT_FOUND"]);
+    upstream.stop(true);
+  `);
+});
+
 test("run routes fall back to stored history when the host is unreachable", async () => {
   await worker(`
     const health = await call("GET", "/api/host/health");
@@ -796,6 +879,7 @@ test("run routes fall back to stored history when the host is unreachable", asyn
 
     // Profile creation is configuration, not live process state. The complete
     // harness catalog must remain available while the host is stopped.
+    process.env.KONDUCTOR_MODEL_CATALOG_URL = "off";
     const adapters = await call("GET", "/api/project/demo/adapters");
     expect(adapters.status).toBe(200);
     expect(adapters.json.adapters.map((item) => item.id)).toEqual([

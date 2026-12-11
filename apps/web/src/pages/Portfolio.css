@@ -1,16 +1,37 @@
-.pf__name { font-weight: 500; }
-.pf__name:hover { color: var(--accent); }
-.pf__moved {
-  margin-left: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--warning);
-  border: 1px solid currentColor;
-  border-radius: var(--radius);
-  padding: 0 4px;
-  cursor: help;
+/* Portfolio: one row per project (DASHBOARD_REDESIGN_IMPLEMENTATION.md, section 6). */
+.pf__list { list-style: none; background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--radius-sheet); }
+.pf__row {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) minmax(120px, 1fr) 120px 88px 120px 88px;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 24px;
+  border-bottom: 1px solid var(--rule-soft);
 }
+.pf__row:last-child { border-bottom: none; }
+.pf__row--moved { opacity: 0.65; }
+.pf__main { display: grid; min-width: 0; }
+.pf__main > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pf__name { font-weight: 600; color: var(--ink); }
+.pf__name:hover { color: var(--baton); }
+.pf__moved { margin-left: 8px; color: var(--amber-text); font-weight: 600; cursor: help; }
+.pf__phases { display: flex; gap: 3px; height: 6px; min-width: 0; }
+.pf__seg { border-radius: 2px; background: var(--rule); overflow: hidden; display: block; }
+.pf__seg > span { display: block; height: 100%; }
+.pf__seg--done > span { background: var(--ink); }
+.pf__seg--current > span { background: var(--baton); }
+.pf__seg--later > span { background: var(--tick); }
+.pf__need-link { display: inline-flex; align-items: center; gap: 6px; color: var(--amber-text); font-weight: 600; white-space: nowrap; }
+.pf__need-link:hover { text-decoration: underline; }
+.pf__agents { display: flex; align-items: center; gap: 4px; }
+.pf__sync { white-space: nowrap; }
 .pf__actions { display: flex; gap: 2px; justify-content: flex-end; opacity: 0; }
-.k-table tr:hover .pf__actions, .pf__actions:focus-within { opacity: 1; }
+.pf__row:hover .pf__actions, .pf__actions:focus-within { opacity: 1; }
 .pf__delete:hover { color: var(--danger); }
-.pf__empty { padding: 40px var(--gutter); color: var(--text-tertiary); font-size: 14px; display: grid; gap: 8px; }
+
+@media (max-width: 839px) {
+  .pf__row { grid-template-columns: minmax(0, 1fr) auto; padding: 14px 16px; }
+  .pf__phases { grid-column: 1 / -1; order: 3; }
+  .pf__agents, .pf__sync { display: none; }
+  .pf__actions { opacity: 1; }
+}

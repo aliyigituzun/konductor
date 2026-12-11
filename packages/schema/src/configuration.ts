@@ -129,11 +129,13 @@ export const AuthUserAvatarSchema = z.object({
 export const UserGitHubAccountSchema = GitHubConnectionSchema.extend({
   id: z.number().int().nullable().default(null),
   html_url: z.string().url().nullable().default(null),
+  /** `app_user`: a GitHub App user token (server instances). `pat`: a personal access token (local instances only). */
+  token_kind: z.enum(["app_user", "pat"]).default("pat"),
 });
 
 /**
  * Members carry per-project permission sets; administrators have full access and
- * keep the list empty. Sets are stored but not enforced yet (see permissions.ts).
+ * keep the list empty (see permissions.ts).
  */
 export const AuthUserSchema = z.object({
   schema_version: z.literal("0.1.0"),

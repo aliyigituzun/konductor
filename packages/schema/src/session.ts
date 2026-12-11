@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ActionClassSchema, ActorSchema, ApprovalStatusSchema, ApprovalTierSchema } from "./approvals.js";
 
 /**
  * How Konductor talks to a harness.
@@ -67,6 +68,17 @@ export const TokenUsageSchema = z.object({
   cost_usd: z.number().nonnegative().nullable().default(null),
 });
 
+/**
+ * Live context-window occupancy as last reported by the harness: what the model
+ * is holding now, which is not the same as cumulative usage.
+ */
+export const ContextOccupancySchema = z.object({
+  used_tokens: z.number().int().nonnegative(),
+  /** Model context window, when the harness reports it. */
+  window_tokens: z.number().int().positive().nullable().default(null),
+  at: z.string().datetime(),
+});
+
 export const SessionSchema = z.object({
   schema_version: z.literal("1.0.0").default("1.0.0"),
   id: z.string(),
@@ -82,18 +94,25 @@ export const SessionSchema = z.object({
   /** Dashboard user who owns the session; null on an instance without authentication. */
   owner_user_id: z.string().nullable().default(null),
   visibility: SessionVisibilitySchema.default("project"),
+  /** A deferred approval request for this session is pending (dashboard badge). */
+  waiting_approval: z.boolean().default(false),
   forked_from: SessionForkPointSchema.nullable().default(null),
   status: SessionStatusSchema,
   /** Run currently attached, if any. */
   active_run_id: z.string().nullable().default(null),
   provider: z.string().nullable().default(null),
+  /** The model asked for at launch; null runs the harness's own default. */
   model: z.string().nullable().default(null),
+  /** The model the harness last said it is running; null until it says. */
+  reported_model: z.string().nullable().default(null),
   feature_item_ids: z.array(z.string()).default([]),
   todo_ids: z.array(z.string()).default([]),
   decision_id: z.string().nullable().default(null),
   branch: z.string().nullable().default(null),
   last_seq: z.number().int().nonnegative().default(0),
   usage: TokenUsageSchema.default({}),
+  /** Latest context occupancy; null when the transport does not report it. */
+  context: ContextOccupancySchema.nullable().default(null),
   created_at: z.string().datetime(),
   updated_at: z.string().datetime(),
   last_activity_at: z.string().datetime().nullable().default(null),
@@ -167,7 +186,42 @@ export const SessionEventPayloadSchema = z.discriminatedUnion("type", [
     by: z.string().nullable().default(null),
   }),
   z.object({ type: z.literal("turn.completed"), stop_reason: z.string().nullable().default(null) }),
+  /** The harness named the model it is running, at start or after a change. */
+  z.object({ type: z.literal("model.reported"), model: z.string().min(1) }),
   z.object({ type: z.literal("usage"), usage: TokenUsageSchema, model: z.string().nullable().default(null) }),
+  /** Context-window occupancy after a turn; replaces, never sums. */
+  z.object({
+    type: z.literal("context.updated"),
+    used_tokens: z.number().int().nonnegative(),
+    window_tokens: z.number().int().positive().nullable().default(null),
+  }),
+  /** The harness compacted its conversation. */
+  z.object({
+    type: z.literal("context.compacted"),
+    trigger: z.enum(["auto", "manual"]),
+    pre_tokens: z.number().int().nonnegative().nullable().default(null),
+    post_tokens: z.number().int().nonnegative().nullable().default(null),
+  }),
+  /**
+   * A run limit was reached. `enforcement` says who held it: the harness itself
+   * (`native`) or Konductor stopping the run after observing usage (`konductor`).
+   */
+  z.object({
+    type: z.literal("limit.reached"),
+    limit: z.enum(["budget", "turns", "subagents"]),
+    enforcement: z.enum(["native", "konductor"]),
+    limit_value: z.number(),
+    observed: z.number().nullable().default(null),
+    message: z.string(),
+  }),
+  /** A harness subagent started or stopped (when the transport reports it). */
+  z.object({
+    type: z.literal("subagent.changed"),
+    agent_id: z.string(),
+    agent_type: z.string().nullable().default(null),
+    state: z.enum(["started", "stopped"]),
+    active: z.number().int().nonnegative(),
+  }),
   z.object({
     type: z.literal("transport.handoff"),
     from: TransportKindSchema,
@@ -186,6 +240,37 @@ export const SessionEventPayloadSchema = z.discriminatedUnion("type", [
     environment_id: z.string(),
     state: z.string(),
   }),
+  z.object({
+    type: z.literal("approval.requested"),
+    approval_id: z.string(),
+    class: ActionClassSchema,
+    tier: ApprovalTierSchema,
+    summary: z.string(),
+    delivery: z.enum(["inline", "deferred"]),
+  }),
+  z.object({
+    type: z.literal("approval.resolved"),
+    approval_id: z.string(),
+    status: ApprovalStatusSchema,
+    by: z.string().nullable().default(null),
+    reason: z.string().nullable().default(null),
+  }),
+  z.object({
+    type: z.literal("approval.executed"),
+    approval_id: z.string(),
+    ok: z.boolean(),
+    detail: z.string(),
+  }),
+  /**
+   * A commit the agent made, recognised from a completed `git commit` tool call. The
+   * dashboard's Now score draws these as dots on the session's lane.
+   */
+  z.object({
+    type: z.literal("git.commit"),
+    sha: z.string(),
+    message: z.string(),
+    branch: z.string().nullable().default(null),
+  }),
   z.object({ type: z.literal("error"), message: z.string(), fatal: z.boolean().default(false) }),
   /** Harness-specific record kept for debugging; never required by consumers. */
   z.object({ type: z.literal("raw"), transport: TransportKindSchema, data: z.unknown() }),
@@ -197,6 +282,11 @@ export const SessionEventSchema = z.object({
   seq: z.number().int().positive(),
   run_id: z.string().nullable(),
   at: z.string().datetime(),
+  /**
+   * Who caused the event (rule R3). Null means the session's own agent, acting for
+   * the session's owner, or Konductor itself.
+   */
+  actor: ActorSchema.nullable().default(null),
   payload: SessionEventPayloadSchema,
 });
 
@@ -208,6 +298,7 @@ export type SessionVisibility = z.infer<typeof SessionVisibilitySchema>;
 export type RunKind = z.infer<typeof RunKindSchema>;
 export type SessionForkPoint = z.infer<typeof SessionForkPointSchema>;
 export type TokenUsage = z.infer<typeof TokenUsageSchema>;
+export type ContextOccupancy = z.infer<typeof ContextOccupancySchema>;
 export type Session = z.infer<typeof SessionSchema>;
 export type SessionEventPayload = z.infer<typeof SessionEventPayloadSchema>;
 export type SessionEventType = SessionEventPayload["type"];

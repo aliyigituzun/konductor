@@ -84,8 +84,54 @@ describe("session supervisor", () => {
     expect((out["takeover"] as { terminal_ws: string }).terminal_ws).toMatch(/^\/hostws\/runs\/.+\/attach$/);
   });
 
+  test("reading the takeover starts nothing, and a second takeover returns the same window", () => {
+    expect(out["attach"]).toMatchObject({
+      ready: { state: "ready", attach: null, untouched: true },
+      target: { kind: "local", environment: "local", containerized: false },
+      command: "tmux attach-session -t '=konductor' \\; select-window -t @1",
+      legacy_command: "tmux attach-session -t '=konductor' \\; select-window -t @1",
+      same_run: true,
+      windows_opened: 1,
+    });
+    const { target, hostname } = out["attach"] as { target: { hostname: string }; hostname: string };
+    expect(target.hostname).toBe(hostname);
+  });
+
+  test("an SSH command needs a saved address, and the container's name when the host runs in one", () => {
+    const attach = out["attach"] as Record<string, Record<string, unknown> | string>;
+    expect(attach["no_ssh"]).toEqual({ state: "active", ssh_command: null, problem: "not_configured" });
+    const ssh = attach["ssh"] as { kind: string; command: string };
+    expect(ssh.kind).toBe("remote");
+    expect(ssh.command).toMatch(/^ssh -t -p 2222 dev@agent-host '\S*tmux attach-session -t "=konductor" \\; select-window -t @1'$/);
+    expect(attach["unnamed"]).toEqual({ command: null, problem: "container_unnamed" });
+    expect(attach["named"] as string).toMatch(/^ssh -t agent-host 'docker exec -it konductor-1 \S*tmux attach-session /);
+  });
+
+  test("a closed terminal is reported instead of a dead command", () => {
+    expect((out["attach"] as { stale: unknown }).stale).toEqual({ state: "unavailable", attach: null, post: 409, code: "TAKEOVER_TARGET_GONE" });
+  });
+
+  test("a sandbox refuses takeover with a reason and opens no terminal", () => {
+    expect(out["sandbox"]).toEqual({
+      state: "unavailable", reason: "This agent runs in an E2B sandbox, which has no terminal to attach to.",
+      kind: "environment", post: 400, code: "TAKEOVER_UNSUPPORTED", opened: 0,
+    });
+  });
+
   test("a run that ends on its own is finalized", () => {
     expect(out["finalize"]).toEqual({ session: "done", active: null, exit: 0 });
+  });
+
+  test("profile limits reach the transport, are recorded with their enforcement, and the session cap holds", () => {
+    expect(out["policy"]).toEqual({
+      effort: "high",
+      limits: { max_budget_usd: 2, max_turns: 7 },
+      budget_enforcement: "native",
+      turn_enforcement: "native",
+      kickoff: true,
+      refused: "CONCURRENCY_LIMIT_REACHED",
+      bad_limit: "RUN_LIMITS_INVALID",
+    });
   });
 
   test("remote environment kinds are refused without a public URL", () => {

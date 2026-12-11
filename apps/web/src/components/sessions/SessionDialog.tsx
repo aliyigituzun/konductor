@@ -1,30 +1,33 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
+import { Link } from "react-router-dom";
 import remarkGfm from "remark-gfm";
-import type { AgentProfile, Session } from "@konductor/schema";
+import type { AgentProfile, RunSummary, Session } from "@konductor/schema";
 import { useAuth } from "../../AuthContext.js";
 import { fetchFleet, formatApiError, sendToAgent, stopAgent, type FleetAgent } from "../../lib/registry.js";
 import {
   answerPermission,
   archiveSession,
   fetchSessionBlob,
+  fetchSessionLogs,
   forkSession,
   handBackSession,
   interruptSession,
   resumeSession,
   sendSessionMessage,
   stopSession,
-  takeOverSession,
   updateSession,
-  type TakeoverResult,
 } from "../../lib/sessions.js";
+import { adapterLabel, enforcementLabel } from "../../lib/labels.js";
+import { sessionModel } from "../../lib/models.js";
 import { relativeTime } from "../../styles/ui.js";
+import { pushSessionBranch } from "../../lib/approvals.js";
 import { ModalBackdrop } from "../ModalBackdrop.js";
 import { ChevronRightIcon, XIcon } from "../icons.js";
-import { CopyButton } from "../agents/CopyButton.js";
 import { TerminalDialog } from "../agents/TerminalDialog.js";
 import {
   canResume,
+  contextLabel,
   environmentLabel,
   forkAncestry,
   forkLabel,
@@ -33,6 +36,7 @@ import {
   isLiveSession,
   isStructuredTransport,
   reduceTimeline,
+  runDurationLabel,
   runKindLabel,
   sessionStatusColor,
   sessionStatusLabel,
@@ -42,8 +46,10 @@ import {
   unresolvedPermissions,
   type TimelineItem,
 } from "./timeline.js";
+import { TakeoverCommandDialog } from "./TakeoverCommandDialog.js";
 import { useSessionStream, type StreamState } from "./useSessionStream.js";
 import "./Sessions.css";
+import { ErrorNotice } from "../ErrorNotice.js";
 
 /** Items rendered at first; older ones appear on request so long logs stay fast. */
 const RENDER_WINDOW = 200;
@@ -76,8 +82,9 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
   const [draft, setDraft] = useState("");
   const [visible, setVisible] = useState(RENDER_WINDOW);
   const [forkFrom, setForkFrom] = useState<{ session_id: string; seq: number } | null>(null);
-  const [takeover, setTakeover] = useState<TakeoverResult | null>(null);
+  const [takeoverOpen, setTakeoverOpen] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
+  const [pushResult, setPushResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [fleetAgent, setFleetAgent] = useState<FleetAgent | null>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const stickToBottom = useRef(true);
@@ -104,9 +111,9 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
   const live = session ? isLiveSession(session.status) : false;
   const activeRun = detail?.runs.find((run) => run.id === session?.active_run_id) ?? null;
   const tmuxActive = session?.transport === "tmux" && Boolean(session.active_run_id);
-  const inTakeover = tmuxActive && (activeRun?.run_kind === "takeover" || takeover !== null);
-  const terminalSlug = takeover?.run.slug ?? (tmuxActive ? activeRun?.slug ?? null : null);
-  const terminalRunId = takeover?.run.id ?? (tmuxActive ? session?.active_run_id ?? null : null);
+  const inTakeover = tmuxActive && activeRun?.run_kind === "takeover";
+  const terminalSlug = tmuxActive ? activeRun?.slug ?? null : null;
+  const terminalRunId = tmuxActive ? session?.active_run_id ?? null : null;
   const authEnabled = Boolean(auth?.required);
   const principal = auth?.principal ?? null;
   const canShare = authEnabled && session !== null && (!principal || principal.user.role === "admin" || principal.user.id === session.owner_user_id);
@@ -116,6 +123,13 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
     const element = scroller.current;
     if (element && stickToBottom.current) element.scrollTop = element.scrollHeight;
   }, [items.length, shown[shown.length - 1]]);
+
+  // The stream carries the session, not its runs. A run started elsewhere (a takeover
+  // from the CLI) has to be loaded before Hand back can apply to it.
+  useEffect(() => {
+    const runId = session?.active_run_id;
+    if (runId && detail && !detail.runs.some((run) => run.id === runId)) void stream.refresh().catch(() => undefined);
+  }, [session?.active_run_id]);
 
   // The tmux mirror needs the fleet's view of the pane.
   useEffect(() => {
@@ -176,15 +190,14 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
     });
   };
 
-  const startTakeover = () => void act(async () => {
-    const result = await takeOverSession(sessionId);
-    setTakeover(result);
-    setTerminalOpen(true);
+  const push = () => void act(async () => {
+    setPushResult(null);
+    const approval = await pushSessionBranch(sessionId);
+    setPushResult({ ok: approval.execution?.ok ?? false, text: approval.execution?.detail ?? approval.status });
   });
 
   const handBack = () => void act(async () => {
     await handBackSession(sessionId);
-    setTakeover(null);
     setTerminalOpen(false);
   });
 
@@ -198,11 +211,14 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
                 {session?.title ?? "Session"}
               </button>
               {session ? <span className="k-pill" style={{ color: sessionStatusColor(session.status) }}>{sessionStatusLabel(session.status)}</span> : null}
-              <span className={`ses__stream ses__stream--${stream.state}`}>{STREAM_LABEL[stream.state]}</span>
+              {/* A finished session has nothing to follow, so only trouble is worth a label. */}
+              {live || stream.state === "loading" || stream.state === "closed"
+                ? <span className={`ses__stream ses__stream--${stream.state}`}>{STREAM_LABEL[stream.state]}</span>
+                : null}
             </div>
             {session ? (
               <div className="ses__meta k-truncate">
-                {profile?.title ?? session.profile_id} · {session.adapter_id}{session.model ? ` · ${session.model}` : ""}
+                {[...new Set([profile?.title, adapterLabel(session.adapter_id)].filter(Boolean))].join(" · ")}{" · "}{sessionModel(session).label}
                 {" · "}{transportLabel(session.transport)}
                 {detail?.environment ? ` · ${environmentLabel(detail.environment.kind)}` : ""}
                 {session.branch ? ` · ${session.branch}` : ""}
@@ -231,10 +247,11 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
               </label>
             ) : null}
             {terminalSlug ? <button type="button" className="k-btn k-btn--sm" onClick={() => setTerminalOpen(true)}>Terminal</button> : null}
+            {tmuxActive ? <button type="button" className="k-btn k-btn--sm" onClick={() => setTakeoverOpen(true)}>Attach</button> : null}
             {inTakeover ? (
               <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={handBack}>Hand back</button>
-            ) : session && isStructuredTransport(session.transport) && capabilities?.takeover && live ? (
-              <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={startTakeover}>Take over</button>
+            ) : session && isStructuredTransport(session.transport) && live ? (
+              <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={() => setTakeoverOpen(true)}>Take over</button>
             ) : null}
             {live && capabilities?.interrupt && session?.status === "working" ? (
               <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={() => void act(() => interruptSession(sessionId))}>Interrupt</button>
@@ -245,6 +262,9 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
             {session && canResume(session.status) && (capabilities?.resume ?? true) ? (
               <button type="button" className="k-btn k-btn--sm k-btn--primary" disabled={busy} onClick={() => void act(() => resumeSession(sessionId))}>Resume</button>
             ) : null}
+            {session?.branch && session.status !== "archived" ? (
+              <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={push}>Push</button>
+            ) : null}
             {session && session.status !== "archived" && !live ? (
               <button type="button" className="k-btn k-btn--sm k-btn--ghost" disabled={busy} onClick={archive}>Archive</button>
             ) : null}
@@ -252,15 +272,13 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
           <button type="button" aria-label="Close" className="k-dialog__close" onClick={onClose}><XIcon /></button>
         </header>
 
-        {takeover && inTakeover ? (
-          <div className="term__attach">
-            <span className="fleet__attach-label">Attach</span>
-            <code className="fleet__attach-cmd">{takeover.attach_command}</code>
-            <CopyButton text={takeover.attach_command} />
+        <ErrorNotice error={error ?? stream.error} className="ses__error" />
+        {session?.waiting_approval ? (
+          <div className="k-callout k-callout--warning ses__error">
+            Waiting on approval · <Link className="k-link" to={`/project/${encodeURIComponent(session.project_id)}?tab=agents&view=approvals`}>Approvals</Link>
           </div>
         ) : null}
-
-        {stream.error || error ? <div className="k-callout k-callout--danger ses__error">{error ?? stream.error}</div> : null}
+        {pushResult ? <div className={`k-callout ${pushResult.ok ? "k-callout--success" : "k-callout--danger"} ses__error`}>{pushResult.text}</div> : null}
 
         <div
           className="ses__log"
@@ -286,7 +304,11 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
             </div>
           ) : null}
           {stream.state === "loading" && items.length === 0 ? <p className="k-loading">Loading…</p> : null}
-          {stream.state !== "loading" && items.length === 0 ? <p className="k-empty ses__empty">No events</p> : null}
+          {stream.state !== "loading" && items.length === 0 && !stream.error ? (
+            !live && detail && detail.runs.length > 0
+              ? <RunRecords sessionId={sessionId} runs={detail.runs} />
+              : <p className="k-empty ses__empty">No events</p>
+          ) : null}
           {shown.map((item, index) => {
             const firstOwn = !item.inherited && index > 0 && shown[index - 1]!.inherited;
             return (
@@ -323,12 +345,7 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
         ) : null}
 
         <footer className="ses__composer">
-          {session && totalTokens(session.usage) > 0 ? (
-            <span className="ses__usage" title={`${session.usage.input_tokens.toLocaleString()} in · ${session.usage.output_tokens.toLocaleString()} out · ${session.usage.cache_read_tokens.toLocaleString()} cache read · ${session.usage.cache_write_tokens.toLocaleString()} cache write`}>
-              {isStructuredTransport(session.transport) ? "" : "~"}{formatTokenCount(totalTokens(session.usage))} tok
-              {session.usage.cost_usd !== null ? ` · $${session.usage.cost_usd.toFixed(2)}` : ""}
-            </span>
-          ) : null}
+          {session ? <SessionMeter session={session} run={activeRun ?? detail?.runs[0] ?? null} /> : null}
           {session?.status === "archived" ? (
             <span className="k-faint">Archived</span>
           ) : inTakeover ? (
@@ -371,12 +388,19 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
         />
       ) : null}
 
+      {takeoverOpen ? (
+        <TakeoverCommandDialog
+          sessionId={sessionId}
+          onClose={() => setTakeoverOpen(false)}
+          onStarted={() => void act(async () => undefined)}
+        />
+      ) : null}
+
       {terminalOpen && terminalSlug ? (
         <TerminalDialog
           slug={terminalSlug}
           agent={fleetAgent}
-          pending={fleetAgent === null && takeover !== null}
-          attachCommand={takeover?.attach_command ?? null}
+          pending={fleetAgent === null}
           busy={busy}
           onSend={async (slug, text) => { await sendToAgent(slug, text); }}
           onStop={async (slug) => {
@@ -387,6 +411,51 @@ export function SessionDialog({ sessionId, profiles, knownSessions, onClose, onO
         />
       ) : null}
     </ModalBackdrop>
+  );
+}
+
+// ---- run record ------------------------------------------------------------------
+
+/**
+ * Sessions migrated from runs that predate the event log have no timeline. Their task,
+ * outcome and host log are still on record, so show those.
+ */
+function RunRecords({ sessionId, runs }: { sessionId: string; runs: RunSummary[] }) {
+  const [logs, setLogs] = useState<Map<string, string> | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLogs(null);
+    setError(null);
+    fetchSessionLogs(sessionId)
+      .then((next) => { if (!cancelled) setLogs(new Map(next.map((entry) => [entry.run_id, entry.log]))); })
+      .catch((err: unknown) => { if (!cancelled) setError(formatApiError(err)); });
+    return () => { cancelled = true; };
+  }, [sessionId]);
+
+  return (
+    <>
+      {runs.map((run) => {
+        const log = logs?.get(run.id)?.trim();
+        const duration = runDurationLabel(run.started_at, run.ended_at);
+        return (
+          <section key={run.id} className="ses__record">
+            <span className="ses__line ses__line--meta">
+              {new Date(run.started_at).toLocaleString()}{duration ? ` · ${duration}` : ""}
+              {run.exit_code !== null && run.exit_code !== undefined ? ` · exit ${run.exit_code}` : ""}
+            </span>
+            {run.prompt_excerpt.trim() ? <><span className="ses__label">Task</span><p className="ses__record-task">{run.prompt_excerpt.trim()}</p></> : null}
+            {run.last_error ? <><span className="ses__label">Error</span><pre className="ses__pre ses__pre--danger">{run.last_error}</pre></> : null}
+            <span className="ses__label">Log</span>
+            {error ? <ErrorNotice error={error} />
+              : logs === null ? <span className="k-loading">Loading…</span>
+              : log ? <pre className="ses__pre">{log}</pre>
+              : <span className="k-faint">No log was kept</span>}
+          </section>
+        );
+      })}
+    </>
   );
 }
 
@@ -498,7 +567,47 @@ function ItemBody({ item, sessionId, busy, onAnswer }: Omit<RowProps, "onFork">)
       return <span className="ses__line ses__line--meta">Environment {item.state}</span>;
     case "error":
       return <span className="ses__line ses__line--danger">{item.fatal ? "Fatal: " : ""}{item.message}</span>;
+    case "notice":
+      return <span className={`ses__line ${item.tone === "warning" ? "ses__line--warning" : "ses__line--meta"}`}>{item.text}</span>;
+    case "approval":
+      return (
+        <span className={`ses__line ${item.ok === false ? "ses__line--danger" : "ses__line--meta"}`}>
+          Approval {item.approval_id} {item.phase} · {item.text}{item.by ? ` · ${item.by}` : ""}
+        </span>
+      );
   }
+}
+
+/**
+ * Session totals, live context occupancy, and the run's spend limit, each labelled
+ * with how far it can be trusted. Cumulative usage and occupancy are different
+ * numbers and are shown apart.
+ */
+function SessionMeter({ session, run }: { session: Session; run: RunSummary | null }) {
+  const policy = run?.policy ?? null;
+  const tokens = totalTokens(session.usage);
+  const estimated = policy ? policy.token_accuracy !== "reported" : !isStructuredTransport(session.transport);
+  const cost = session.usage.cost_usd;
+  const context = contextLabel(session.context);
+  const runCost = run?.usage?.cost_usd ?? null;
+  const model = sessionModel(session);
+  return (
+    <span className="ses__usage">
+      <span className={model.mismatch ? "ses__model-warning" : "ses__model"}>{model.mismatch ?? model.label}</span>
+      {tokens > 0 ? (
+        <span title={`${session.usage.input_tokens.toLocaleString()} in · ${session.usage.output_tokens.toLocaleString()} out · ${session.usage.cache_read_tokens.toLocaleString()} cache read · ${session.usage.cache_write_tokens.toLocaleString()} cache write${policy ? ` · subagent spend ${policy.subagent_usage === "included" ? "included" : "not reported"}` : ""}`}>
+          {estimated ? "~" : ""}{formatTokenCount(tokens)} tok
+          {cost !== null ? ` · $${cost.toFixed(2)}${policy?.cost_accuracy === "estimated" ? " est." : ""}` : ""}
+        </span>
+      ) : null}
+      {context ? <span>{context}</span> : null}
+      {policy?.max_budget_usd ? (
+        <span title={enforcementLabel(policy.budget_enforcement)}>
+          Run ${(runCost ?? 0).toFixed(2)} / ${policy.max_budget_usd.toFixed(2)}{policy.budget_enforcement === "none" ? " · not enforced" : ""}
+        </span>
+      ) : null}
+    </span>
+  );
 }
 
 function ToolBody({ item, sessionId }: { item: Extract<TimelineItem, { kind: "tool" }>; sessionId: string }) {
@@ -533,7 +642,7 @@ function ToolBody({ item, sessionId }: { item: Extract<TimelineItem, { kind: "to
             <span className="ses__label">Output{item.blob_ref && full === null ? " (truncated)" : ""}</span>
             <pre className={`ses__pre${item.state === "error" ? " ses__pre--danger" : ""}`}>{full ?? item.output ?? ""}</pre>
             {loading ? <span className="k-loading">Loading full output…</span> : null}
-            {loadError ? <span className="k-error">{loadError}</span> : null}
+            <ErrorNotice error={loadError} />
           </>
         ) : null}
       </div>
@@ -601,7 +710,7 @@ function ForkDialog({ seq, defaultTitle, onClose, onFork }: {
             <span className="k-label">First message</span>
             <textarea className="k-textarea" placeholder="Optional; starts the fork right away" value={prompt} onChange={(event) => setPrompt(event.target.value)} />
           </label>
-          {error ? <div className="k-callout k-callout--danger">{error}</div> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions">
             <span className="k-spacer" />
             <button type="button" className="k-btn" onClick={onClose} disabled={busy}>Cancel</button>

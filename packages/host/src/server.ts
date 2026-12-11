@@ -1,8 +1,11 @@
 #!/usr/bin/env bun
+import { notePollDemand, startGitHubSync } from "@konductor/github";
+import { handleGitHubRequest } from "./github-routes.js";
 import { existsSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { ServerWebSocket } from "bun";
+import { newErrorReference, toErrorEnvelope, type ErrorCode } from "@konductor/schema";
 import {
   getPreview,
   getProject,
@@ -25,6 +28,7 @@ import {
   createMcpHttpHandler,
   ensureHostLocalKey,
   handleAgentApiRequest,
+  setActionControl,
   setSessionControl,
 } from "@konductor/mcp";
 import { adapterCatalog, defaultTransportDrivers } from "@konductor/agents";
@@ -38,6 +42,9 @@ import { SessionSupervisor, rememberManagedIds } from "./sessions/supervisor.js"
 import { createHostRoutes } from "./sessions/routes.js";
 import { createSessionStreams, type SessionSocketData } from "./sessions/stream.js";
 import { MemoryConsolidator } from "./memory/consolidation.js";
+import { ApprovalService } from "./approvals/service.js";
+import { readHeadCommit } from "./approvals/executors.js";
+import { createApprovalRoutes } from "./approvals/routes.js";
 
 type TerminalSocketData = { kind: "terminal"; runId: string };
 /** Interactive takeover terminal: keystrokes from a remote `konductor session attach`. */
@@ -75,7 +82,7 @@ function withCors(req: Request, response: Response): Response {
 }
 
 function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data, null, 2), {
+  return new Response(JSON.stringify(toErrorEnvelope(data, status), null, 2), {
     status,
     headers: {
       "Content-Type": "application/json",
@@ -83,12 +90,18 @@ function json(data: unknown, status = 200): Response {
   });
 }
 
+/**
+ * Host errors use the shared envelope (ApiErrorBodySchema). An unexpected throw is
+ * logged in full under a reference and answered with a generic message, so internal
+ * paths and stack fragments never reach a remote dashboard.
+ */
 function jsonError(error: unknown): Response {
   if (error instanceof HostApiError) {
     return json(
       {
         error: error.message,
         code: error.code,
+        category: error.category,
         hint: error.hint,
         details: error.details,
         run_id: error.run_id,
@@ -96,12 +109,16 @@ function jsonError(error: unknown): Response {
       error.status,
     );
   }
-  const message = error instanceof Error ? error.message : String(error);
+  const reference = newErrorReference();
+  console.error(`[konductor-host] ${reference} unexpected error`, error);
   return json(
     {
-      error: message,
-      code: "HOST_ERROR",
-      hint: `Inspect ${hostGlobal().logFile} for host-side details.`,
+      error: "Something went wrong in the Konductor host.",
+      code: "HOST_ERROR" satisfies ErrorCode,
+      category: "internal",
+      hint: `Search ${hostGlobal().logFile} for ${reference}.`,
+      details: [],
+      reference,
     },
     500,
   );
@@ -117,7 +134,17 @@ function emitTerminal(runId: string, payload: unknown): void {
 // ---- sessions: supervisor, environments, memory -----------------------------
 
 const environments = new EnvironmentManager(createEnvironmentRegistry());
+// Agent ownership and approvals; a no-op unless this is a signed-in server.
+const approvals = new ApprovalService({
+  environments,
+  headCommit: (session) => readHeadCommit(session, environments),
+  startPreview: async (projectId, branch) => {
+    const preview = await previewManager.start(projectId, { branch, source: "dashboard" });
+    return { id: preview.id, port: preview.port ?? null };
+  },
+});
 const supervisor = new SessionSupervisor({
+  policy: approvals,
   drivers: defaultTransportDrivers({
     tmux: { tmuxSession: "konductor" },
     managed: { onProvisioned: (ids) => void rememberManagedIds(ids).catch(() => {}) },
@@ -130,7 +157,18 @@ const supervisor = new SessionSupervisor({
 });
 const consolidator = new MemoryConsolidator(supervisor);
 const sessionStreams = createSessionStreams(supervisor);
+approvals.attach(supervisor);
 const hostRoutes = createHostRoutes({ supervisor, environments, consolidator, json, jsonError });
+const approvalRoutes = createApprovalRoutes({ service: approvals, supervisor, json, jsonError });
+setActionControl({
+  request: (identity, input) => approvals.requestAction({
+    token_id: identity.token_id,
+    label: identity.label,
+    session_id: identity.session_id ?? null,
+    on_behalf_of_user_id: identity.on_behalf_of_user_id ?? null,
+    project_id: identity.project_id,
+  }, input),
+});
 setSessionControl({
   async sendMessage(sessionId, text, author) {
     await supervisor.send(sessionId, text, author);
@@ -348,11 +386,15 @@ async function handleRequest(req: Request, serverRef: Bun.Server<SocketData>): P
         .catch(jsonError);
     }
 
+    const approvalRouted = await approvalRoutes.handle(req, url);
+    if (approvalRouted) return approvalRouted;
     const routed = await hostRoutes.handle(req, url);
     if (routed) return routed;
 
     // The dashboard's own API, shared verbatim with the Vite dev server.
     if (url.pathname.startsWith("/api/")) {
+      // The local GitHub poller runs only while someone has the dashboard open.
+      notePollDemand();
       return apiRouter.handle(req).then((response) => response ?? json({ error: "Not found" }, 404));
     }
 
@@ -437,6 +479,10 @@ function stampPeerAddress(req: Request, serverRef: Bun.Server<SocketData>): void
 async function remoteAccess(req: Request): Promise<Response | null> {
   const url = new URL(req.url);
   if (url.pathname === MCP_HTTP_PATH) return mcpHttp.handle(req);
+  if (url.pathname.startsWith("/github/")) {
+    const github = await handleGitHubRequest(req);
+    if (github) return github;
+  }
   if (url.pathname === AGENT_API_PREFIX || url.pathname.startsWith(`${AGENT_API_PREFIX}/`)) {
     return handleAgentApiRequest(req, { limiter: agentLimiter });
   }
@@ -446,6 +492,9 @@ async function remoteAccess(req: Request): Promise<Response | null> {
   const decision = await guardNativeRoute(req, route, nativeTargetProject);
   return decision.allowed ? null : decision.response;
 }
+
+// GitHub: one resync at startup; local instances (no App) then poll while the dashboard is open.
+void startGitHubSync().catch(() => undefined);
 
 await ensureHostLocalKey().catch((error) => {
   process.stderr.write(`[konductor host] could not create the host-local key: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -517,6 +566,7 @@ const server = Bun.serve<SocketData>({
 
 async function shutdownHost(): Promise<void> {
   consolidator.stop();
+  approvals.stop();
   await supervisor.shutdown().catch(() => {});
   await mcpHttp.closeAll().catch(() => {});
   server.stop(true);
@@ -534,5 +584,6 @@ process.on("SIGINT", () => {
 await supervisor.adopt();
 await previewManager.adopt();
 consolidator.start();
+await approvals.start();
 scheduleIdleShutdown();
 process.stderr.write(`[konductor host] listening on ${HOSTNAME}:${PORT}\n`);

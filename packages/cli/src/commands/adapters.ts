@@ -4,9 +4,11 @@ import {
   adapterInstallPackage,
   detectAdapter,
   loadAdapters,
+  modelCatalog,
   setupAdapter,
   resolveAdapterBinary,
   userAdaptersDir,
+  withCatalogModels,
 } from "@konductor/agents";
 import { fmt, header, table } from "../ui/format.js";
 
@@ -114,9 +116,11 @@ async function show(cwd: string, id: string | undefined): Promise<void> {
   console.log();
   const bound = found.manifest.providers.length === 1;
   console.log(`  ${fmt.dim("providers:")} ${bound ? fmt.dim("bound to one vendor") : ""}`);
-  for (const provider of found.manifest.providers) {
+  for (const provider of withCatalogModels(found.manifest.providers, await modelCatalog())) {
+    const shown = provider.models.slice(0, 12).map((model) => model.id).join(", ");
+    const more = provider.models.length - 12;
     const models = provider.models.length > 0
-      ? provider.models.map((model) => model.id).join(", ")
+      ? `${shown}${more > 0 ? fmt.dim(` +${more} more`) : ""}`
       : fmt.dim("any model id");
     console.log(`    ${fmt.bold(provider.id)} ${fmt.dim("(" + provider.title + ")")}: ${models}`);
   }

@@ -1,0 +1,34 @@
+.gh-chips { display: inline-flex; gap: 4px; flex-wrap: wrap; align-items: center; }
+.gh-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  background: var(--bg-panel-alt);
+  color: var(--text-secondary);
+  text-decoration: none;
+}
+a.gh-chip:hover { text-decoration: underline; }
+.gh-chip--ref { font-family: var(--font-mono); font-size: 11px; }
+.gh-chip--issue-open, .gh-chip--in_progress, .gh-chip--in_review { background: var(--accent-bg); color: var(--accent); }
+.gh-chip--issue-resolved, .gh-chip--done_verified, .gh-chip--checks-passing { background: var(--success-bg); color: var(--success); }
+.gh-chip--issue-reopened, .gh-chip--checks-pending, .gh-chip--branch_removed { background: var(--warning-bg); color: var(--warning); }
+.gh-chip--ci_failing, .gh-chip--pr_closed, .gh-chip--checks-failing { background: var(--danger-bg); color: var(--danger); }
+.gh-chip--issue-wont_do, .gh-chip--done_reported { background: var(--bg-panel-alt); color: var(--text-secondary); }
+
+.gh-issue { display: grid; gap: 8px; }
+.gh-issue__row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.gh-issue__title { color: var(--text-secondary); font-size: 13px; }
+
+.gh-settings { display: grid; gap: 16px; }
+.gh-settings__deliveries { display: grid; gap: 4px; font-size: 13px; }
+.gh-settings__delivery { display: flex; gap: 8px; color: var(--text-secondary); }
+.gh-settings__delivery--error { color: var(--danger); }
+
+.gh-import { display: grid; gap: 12px; }
+.gh-import__list { display: grid; gap: 6px; max-height: 320px; overflow: auto; }
+.gh-import-dialog { width: min(560px, 100%); }

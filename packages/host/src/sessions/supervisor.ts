@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { hostname } from "node:os";
+import { isGitCommitCall, parseCommitOutput } from "./git-commit.js";
+import { ensureTodoBranch } from "../approvals/github.js";
 import { join } from "node:path";
 import type {
+  Actor,
   AdapterTransport,
   AgentAdapterManifest,
   AgentHandle,
@@ -8,18 +13,24 @@ import type {
   AgentStatus,
   EnvironmentKind,
   EnvironmentRecord,
+  KickoffReport,
   KonductorConfig,
+  ReasoningEffort,
   RunKind,
+  RunPolicy,
   RunSummary,
   Session,
   SessionEvent,
   SessionEventPayload,
   SessionVisibility,
+  TakeoverAttach,
+  TakeoverStatus,
+  TakeoverTarget,
   TokenUsage,
   TransportCapabilities,
   TransportKind,
 } from "@konductor/schema";
-import { StructuredTransportKindSchema } from "@konductor/schema";
+import { StructuredTransportKindSchema, harnessCapabilities, resolveRunPolicy } from "@konductor/schema";
 import {
   DEFAULT_OTEL_ENV,
   appendEvents,
@@ -41,6 +52,8 @@ import {
   readGlobalRunSummary,
   readInstanceSettings,
   readProviderSecret,
+  releaseBranchLeases,
+  revokeSessionTokens,
   updateSession,
   writeRunLog,
   writeRunSummary,
@@ -60,6 +73,7 @@ import {
   resolveAdapterBinary,
   resolveModel,
   selectTransport,
+  sshAttachCommand,
   takeoverArgv,
   uniqueSlug,
   type AgentTransportDriver,
@@ -69,7 +83,7 @@ import {
   type TransportSession,
   type TransportStartSpec,
 } from "@konductor/agents";
-import type { EnvironmentHandle } from "@konductor/environments";
+import { attachUnsupported, type EnvironmentHandle } from "@konductor/environments";
 import { HostApiError } from "../errors.js";
 import { composePrompt, projectMemoryBlock } from "../prompt.js";
 import type { EnvironmentManager } from "./environments.js";
@@ -94,6 +108,31 @@ type RunEnded = Extract<SessionEventPayload, { type: "run.ended" }>;
 
 /** Decides a permission request without the operator (consolidation sessions). */
 export type AutoPermission = (request: PermissionRequested) => "allow" | "deny" | null;
+
+/**
+ * Server-mode ownership and approvals, plugged in by the host (`ApprovalService`).
+ * Without one the supervisor behaves as a local instance always did.
+ */
+export interface SessionPolicy {
+  /** Refuse (throw) or defer a launch before anything is provisioned. */
+  beforeLaunch(input: {
+    projectId: string;
+    body: LaunchRunRequest;
+    profile: AgentProfile;
+    environmentKind: EnvironmentKind;
+    config: KonductorConfig;
+  }): Promise<void>;
+  /** The MCP identity for a session, or null to use the profile's own token. */
+  sessionIdentity(input: { projectId: string; profile: AgentProfile; sessionId: string; ownerUserId: string | null }): Promise<{ token: string; profileId: string } | null>;
+  /** Decide a harness permission prompt now, or return null to leave it for a person. */
+  onPermissionRequested(live: LiveRun, request: PermissionRequested): Promise<{ decision: "allow" | "deny"; message: string | null } | null>;
+  /** A person answered an open prompt inline. */
+  onPermissionAnswered(live: LiveRun, requestId: string, decision: "allow" | "deny", actor: Actor | null): Promise<void>;
+  /** The run ended with these prompts still open. */
+  onRunEnded(live: LiveRun, openRequestIds: string[]): Promise<void>;
+  /** Usage was recorded; return a reason to pause the session (budget reached). */
+  onUsage(live: LiveRun): Promise<string | null>;
+}
 
 /** How a run is meant to end, when the host ends it. */
 type EndIntent = null | "stop" | "handoff" | "suspend";
@@ -132,6 +171,14 @@ export type LiveRun = {
   pending: Map<string, PendingPermission>;
   /** request id → who answered, stamped onto the transport's permission.resolved. */
   answeredBy: Map<string, string | null>;
+  /** request id → the person who answered (R3). */
+  answeredActors: Map<string, Actor | null>;
+  /** Messages people sent, matched to the transport's `message.user` echo (R3). */
+  messageActors: Array<{ text: string; actor: Actor }>;
+  /** Who started this run (launch, resume, takeover), stamped on `run.started`. */
+  startActor: Actor | null;
+  /** Who stopped it, stamped on the closing `status.changed`. */
+  stopActor?: Actor | null;
   autoPermission: AutoPermission | null;
   endIntent: EndIntent;
   ended: RunEnded | null;
@@ -144,6 +191,10 @@ export type LiveRun = {
   /** A structured run started without a message waits for one: idle, not starting. */
   idleOnStart: boolean;
   onEnded: ((live: LiveRun) => Promise<void> | void) | null;
+  /** Effort and limits this run holds, and how; null for runs without a policy. */
+  policy: RunPolicy | null;
+  /** Set once a Konductor-enforced limit has stopped the run. */
+  limitStopped?: boolean;
 };
 
 export type SupervisorOptions = {
@@ -162,6 +213,10 @@ export type SupervisorOptions = {
   screenPollMs?: number;
   /** Whether tmux is installed; injectable for tests. */
   tmuxAvailable?: () => Promise<boolean>;
+  /** Whether this host runs inside a container; injectable for tests. */
+  containerized?: () => boolean;
+  /** Server-mode ownership and approvals. */
+  policy?: SessionPolicy;
 };
 
 export type LaunchExtras = {
@@ -171,10 +226,20 @@ export type LaunchExtras = {
   permissionMode?: PermissionMode;
   /** Use this text as the whole first message instead of composing a brief. */
   brief?: string;
+  /** The launch was approved (or needs none): skip the policy's launch check. */
+  approved?: boolean;
+  /** Who launched it (R3). */
+  actor?: Actor | null;
   onEnded?: (live: LiveRun) => Promise<void> | void;
 };
 
-export type TakeoverResult = { run: RunSummary; attach_command: string; terminal_ws: string };
+export type TakeoverResult = {
+  run: RunSummary;
+  attach: TakeoverAttach;
+  /** `attach.command`, for CLI versions that predate `attach`. */
+  attach_command: string;
+  terminal_ws: string;
+};
 
 const KICKOFF_TIMEOUT_MS = 5 * 60 * 1000;
 const BOUNDARY_WAIT_MS = 30_000;
@@ -228,6 +293,12 @@ export class SessionSupervisor {
       }
     }
     return updated;
+  }
+
+  /** The approval service keeps this badge in step with deferred requests. */
+  async setWaitingApproval(sessionId: string, waiting: boolean): Promise<void> {
+    const session = await getSession(sessionId);
+    if (session && session.waiting_approval !== waiting) await this.patchSession(sessionId, { waiting_approval: waiting });
   }
 
   liveRuns(): LiveRun[] {
@@ -349,6 +420,10 @@ export class SessionSupervisor {
     const { profile, manifest, repoPath, config } = plan;
     const envKind = this.environmentKind(body, profile);
     this.assertReachable(envKind);
+    this.assertConcurrency(projectId, config);
+    if (this.options.policy && !extras.approved) {
+      await this.options.policy.beforeLaunch({ projectId, body, profile, environmentKind: envKind, config });
+    }
     // The hosted runtime is its own transport.
     const pin: TransportKind | null = envKind === "managed" ? "managed_agents" : body.transport ?? profile.transport ?? null;
     if (pin === "tmux" && !(await this.tmuxAvailable())) throw tmuxMissing();
@@ -356,9 +431,14 @@ export class SessionSupervisor {
     const runId = randomUUID();
     const sessionId = `ses_${randomUUID()}`;
     const slug = uniqueSlug(body.slug ?? profile.id, this.liveRuns().map((live) => live.slug));
+    // A session on exactly one to-do works on that to-do's branch (GitHub projects).
+    const todoGit = plan.todoIds.length === 1 && config.github?.repo && envKind !== "local" && envKind !== "managed"
+      ? await ensureTodoBranch(projectId, plan.todoIds[0]!, { requester_user_id: body.owner_user_id ?? null, session_id: sessionId }).catch(() => null)
+      : null;
     const environment = await this.options.environments.provision(projectId, repoPath, {
       kind: envKind,
-      branch: null,
+      branch: todoGit?.branch ?? null,
+      ...(todoGit ? { base_ref: todoGit.base } : {}),
       env: {},
     });
 
@@ -373,7 +453,10 @@ export class SessionSupervisor {
 
     let identity: { token: string; profileId: string };
     if (extras.identity) identity = extras.identity;
-    else identity = { token: (await ensureInternalProfileToken(projectId, profile.id, profile.title)).token, profileId: profile.id };
+    else {
+      identity = await this.options.policy?.sessionIdentity({ projectId, profile, sessionId, ownerUserId: body.owner_user_id ?? null })
+        ?? { token: (await ensureInternalProfileToken(projectId, profile.id, profile.title)).token, profileId: profile.id };
+    }
     const mcpWanted = profile.default_mcp !== false;
     let runtime: Awaited<ReturnType<typeof adapterRuntime>> = { binary: plan.resolvedBinary, args: [], env: {} };
     let mcpStatus = mcpWanted ? "enabled through the transport" : "disabled by profile";
@@ -397,10 +480,17 @@ export class SessionSupervisor {
     }
 
     const memory = await projectMemoryBlock(projectId, config.memory);
-    const brief = extras.brief ?? (await composePrompt(
+    const composed = extras.brief ? null : await composePrompt(
       repoPath, body.prompt, plan.packs, plan.featureItemIds, plan.todoIds, body.decision_id, runId, projectId,
       profile, plan.label, plan.source, mcpEnabled, plan.orchestration, memory,
-    )).text;
+    );
+    const brief = extras.brief ?? composed!.text;
+    const kickoff: KickoffReport | null = composed?.kickoff ?? null;
+    // How the run's effort and limits are held on the transport actually selected.
+    const caps = harnessCapabilities(manifest, driver.kind);
+    const policy = resolveRunPolicy(caps, {
+      effort: plan.effort, ...plan.limits, max_subagents: plan.orchestration?.max_subagents ?? null,
+    });
     const featureTitle = extras.brief ? null : (await composeFeatureTitle(repoPath, plan));
 
     const envInput = this.runEnvInput(plan, {
@@ -412,12 +502,12 @@ export class SessionSupervisor {
 
     const workdir = environment.handle.workdir;
     let argv: string[];
-    let kickoff: string | null = null;
+    let kickoffText: string | null = null;
     if (driver.kind === "tmux") {
       const taskFile = await writeTaskFile(workdir, runId, brief);
       const runtimeManifest = runtime.binary ? { ...manifest, binary: runtime.binary } : manifest;
       argv = buildArgv(runtimeManifest, profile, { provider: plan.selection.provider.id, model: plan.selection.argument ?? undefined, task_file: taskFile }, runtime.args);
-      kickoff = kickoffMessage(taskFile, workdir);
+      kickoffText = kickoffMessage(taskFile, workdir);
     } else {
       argv = [driver.kind, profile.binary ?? manifest.binary];
     }
@@ -446,10 +536,11 @@ export class SessionSupervisor {
     const summary = this.runSummary({
       runId, session, slug, repoPath, profile, manifest, kind: driver.kind, runKind: "launch",
       environment, argv, envInput, prompt: body.prompt, plan, featureTitle,
-      tmuxSession: config.host?.tmux_session ?? "konductor",
+      tmuxSession: config.host?.tmux_session ?? "konductor", policy, kickoff,
     });
     await writeRunSummary(repoPath, summary);
-    await writeRunLog(repoPath, runId, startupLog(summary, body.prompt, plan.packs, mcpStatus, `${envKind} (${environment.record.id})`));
+    await writeRunLog(repoPath, runId, startupLog(summary, body.prompt, plan.packs, mcpStatus, `${envKind} (${environment.record.id})`)
+      + policyLog(policy, caps.effort_levels, kickoff));
     await appendUpdate(repoPath, {
       kind: "milestone",
       subject: "agent",
@@ -485,14 +576,16 @@ export class SessionSupervisor {
       permission_mode: extras.permissionMode ?? profile.permission_mode ?? "ask",
       binary: profile.binary ?? null,
       run_kind: "launch",
+      ...transportPolicy(policy, caps.effort_levels),
       ...(driver.kind === "tmux" ? { tmux: { argv, slug, session: config.host?.tmux_session ?? "konductor" } } : {}),
     };
     if (driver.kind === "managed_agents") spec.adapter_transport = await this.managedOptions(spec.adapter_transport, environment);
 
     const run = await this.startRun({
-      session, summary, driver, spec, profile, manifest, environment, slug, kickoff,
+      session, summary, driver, spec, profile, manifest, environment, slug, kickoff: kickoffText, policy,
       structuredKind: null, label: plan.label, source: plan.source,
       autoPermission: extras.autoPermission ?? null, onEnded: extras.onEnded ?? null,
+      actor: extras.actor ?? null,
     });
     await syncProjectRegistry(repoPath, projectId, profile.id);
     return { session: (await getSession(sessionId))!, run };
@@ -540,6 +633,7 @@ export class SessionSupervisor {
     kind: TransportKind; runKind: RunKind; environment: { record: EnvironmentRecord; handle: EnvironmentHandle } | null;
     argv: string[]; envInput: Record<string, string | undefined>; prompt: string;
     plan?: Pick<LaunchPlan, "orchestration" | "packs" | "source"> | null; featureTitle?: string | null; tmuxSession: string;
+    policy?: RunPolicy | null; kickoff?: KickoffReport | null;
   }): RunSummary {
     const { session, environment } = input;
     return {
@@ -558,6 +652,8 @@ export class SessionSupervisor {
       run_kind: input.runKind,
       environment_id: environment?.record.id ?? null,
       usage: input.kind === "tmux" ? null : { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: null },
+      policy: input.policy ?? null,
+      kickoff: input.kickoff ?? null,
       transport: input.kind,
       session_name: input.kind === "tmux" ? input.tmuxSession : null,
       window_id: null,
@@ -624,6 +720,8 @@ export class SessionSupervisor {
     source: "dashboard" | "cli";
     autoPermission: AutoPermission | null;
     onEnded: ((live: LiveRun) => Promise<void> | void) | null;
+    actor?: Actor | null;
+    policy?: RunPolicy | null;
   }): Promise<RunSummary> {
     const { session, summary, driver, spec } = input;
     const repoPath = summary.repo_path;
@@ -679,6 +777,9 @@ export class SessionSupervisor {
       reason: null,
       pending: new Map(),
       answeredBy: new Map(),
+      answeredActors: new Map(),
+      messageActors: [],
+      startActor: input.actor ?? null,
       autoPermission: input.autoPermission,
       endIntent: null,
       ended: null,
@@ -693,6 +794,7 @@ export class SessionSupervisor {
       afterEnd: null,
       idleOnStart: driver.kind !== "tmux" && !spec.initial_prompt,
       onEnded: input.onEnded,
+      policy: input.policy ?? null,
     };
     if (input.structuredKind && driver.kind === "tmux") live.adapterTransport = spec.adapter_transport ?? null;
     if (input.environment) this.options.environments.cancelIdle(input.environment.record.id);
@@ -723,6 +825,17 @@ export class SessionSupervisor {
     return running;
   }
 
+  /** R3: the person behind a transport event, when a person caused it. */
+  private actorFor(live: LiveRun, event: SessionEventPayload): Actor | null {
+    if (event.type === "run.started") return live.startActor;
+    if (event.type === "permission.resolved") return live.answeredActors.get(event.request_id) ?? null;
+    if (event.type === "message.user") {
+      const index = live.messageActors.findIndex((entry) => entry.text === event.text);
+      if (index >= 0) return live.messageActors.splice(index, 1)[0]!.actor;
+    }
+    return null;
+  }
+
   /** Persist events in small batches and fold them into session and run status. */
   private async pump(live: LiveRun): Promise<void> {
     const flushMs = this.options.flushMs ?? 30;
@@ -735,9 +848,10 @@ export class SessionSupervisor {
       const batch = coalesceDeltas(buffer);
       buffer = [];
       if (batch.length === 0) return chain;
+      const actors = batch.map((event) => this.actorFor(live, event));
       chain = chain.then(async () => {
         try {
-          const events = await appendEvents(live.sessionId, live.runId, batch);
+          const events = await appendEvents(live.sessionId, live.runId, batch, actors);
           await this.applyEvents(live, events);
         } catch (error) {
           process.stderr.write(`[konductor host] could not record events for ${live.sessionId}: ${error instanceof Error ? error.message : String(error)}\n`);
@@ -745,9 +859,19 @@ export class SessionSupervisor {
       });
       return chain;
     };
+    /** Shell calls that ran `git commit`, by tool call id, until they complete. */
+    const commitCalls = new Set<string>();
     try {
       for await (const raw of live.transport.events()) {
         let event = raw;
+        if (event.type === "tool.started" && isGitCommitCall(event.name, event.input)) commitCalls.add(event.tool_call_id);
+        if (event.type === "tool.completed" && commitCalls.delete(event.tool_call_id) && event.ok) {
+          const commit = parseCommitOutput(event.output);
+          if (commit) {
+            buffer.push(event);
+            event = { type: "git.commit", ...commit };
+          }
+        }
         if (event.type === "permission.resolved" && event.by === null && live.answeredBy.has(event.request_id)) {
           event = { ...event, by: live.answeredBy.get(event.request_id) ?? null };
         }
@@ -780,6 +904,15 @@ export class SessionSupervisor {
         if (decision) {
           live.answeredBy.set(payload.request_id, "konductor");
           void live.transport.respondPermission(payload.request_id, decision).catch(() => {});
+        } else if (this.options.policy) {
+          const verdict = await this.options.policy.onPermissionRequested(live, payload).catch((error) => {
+            process.stderr.write(`[konductor host] approval policy failed for ${live.sessionId}: ${error instanceof Error ? error.message : String(error)}\n`);
+            return null;
+          });
+          if (verdict && live.pending.has(payload.request_id)) {
+            live.answeredBy.set(payload.request_id, "konductor policy");
+            void live.transport.respondPermission(payload.request_id, verdict.decision, null, verdict.message).catch(() => {});
+          }
         }
       }
       if (payload.type === "permission.resolved") live.pending.delete(payload.request_id);
@@ -790,6 +923,14 @@ export class SessionSupervisor {
       if (payload.type === "run.started" && live.idleOnStart) live.tracker.apply({ type: "status.changed", status: "idle", reason: null });
     }
     harnessId ??= live.transport.harnessSessionId;
+    if (events.some((event) => event.payload.type === "usage")) await this.enforceObservedBudget(live);
+    if (this.options.policy && events.some((event) => event.payload.type === "usage") && !live.ended && live.endIntent === null) {
+      const pause = await this.options.policy.onUsage(live).catch(() => null);
+      if (pause) {
+        await appendEvents(live.sessionId, live.runId, [{ type: "status.changed", status: "suspended", reason: pause }]).catch(() => {});
+        void this.stop(live.sessionId, "suspend").catch(() => {});
+      }
+    }
     const status = live.tracker.status;
     const session = await getSession(live.sessionId);
     const patch: Parameters<typeof updateSession>[1] = {};
@@ -804,9 +945,49 @@ export class SessionSupervisor {
     if (Object.keys(patch).length > 0) await this.patchSession(live.sessionId, patch);
   }
 
+  /**
+   * Konductor-held spend limit: for transports that report cost but cannot stop
+   * themselves, stop the run once its recorded cost reaches the limit. The turn
+   * that crossed it has already been spent, so this can overshoot by one turn;
+   * the dashboard labels it accordingly.
+   */
+  private async enforceObservedBudget(live: LiveRun): Promise<void> {
+    const policy = live.policy;
+    if (!policy || policy.budget_enforcement !== "konductor" || policy.max_budget_usd === null) return;
+    if (live.ended || live.endIntent !== null || live.limitStopped) return;
+    const run = await readGlobalRunSummary(live.runId);
+    const spent = run?.usage?.cost_usd ?? null;
+    if (spent === null || spent < policy.max_budget_usd) return;
+    live.limitStopped = true;
+    const message = `Spend limit reached: $${spent.toFixed(2)} of $${policy.max_budget_usd.toFixed(2)}. Konductor stopped the run.`;
+    await appendEvents(live.sessionId, live.runId, [{
+      type: "limit.reached", limit: "budget", enforcement: "konductor",
+      limit_value: policy.max_budget_usd, observed: spent, message,
+    }]).catch(() => {});
+    await appendRunLog(live.repoPath, live.runId, `[konductor host] ${message}\n`).catch(() => {});
+    void this.stop(live.sessionId, "stop").catch(() => {});
+  }
+
+  /** Refuse a new live run once the project's concurrent-session cap is reached. */
+  private assertConcurrency(projectId: string, config: KonductorConfig | null): void {
+    const cap = config?.agents?.max_concurrent_sessions;
+    if (!cap) return;
+    const active = this.liveRuns().filter((live) => live.projectId === projectId).length;
+    if (active >= cap) {
+      throw new HostApiError(`This project already has ${active} running ${active === 1 ? "session" : "sessions"} (limit ${cap}).`, {
+        status: 429,
+        code: "CONCURRENCY_LIMIT_REACHED",
+        hint: "Stop or wait for a session to finish, or raise the limit in the agent configuration.",
+      });
+    }
+  }
+
   /** The single completion path for every run. */
   private async finalize(live: LiveRun): Promise<void> {
     this.stopScreenPoller(live);
+    if (this.options.policy) {
+      await this.options.policy.onRunEnded(live, [...live.pending.keys()]).catch(() => {});
+    }
     const current = await readGlobalRunSummary(live.runId);
     const ended = live.ended ?? { type: "run.ended" as const, outcome: "failed" as const, exit_code: null, error: null };
     const intent = live.endIntent;
@@ -860,7 +1041,7 @@ export class SessionSupervisor {
 
     if (intent !== "handoff") {
       const sessionStatus = intent === "suspend" ? "suspended" : runStatus === "failed" ? "failed" : "done";
-      await appendEvents(live.sessionId, null, [{ type: "status.changed", status: sessionStatus, reason: ended.error ?? null }]).catch(() => {});
+      await appendEvents(live.sessionId, null, [{ type: "status.changed", status: sessionStatus, reason: ended.error ?? null }], live.stopActor ?? null).catch(() => {});
       await this.patchSession(live.sessionId, { status: sessionStatus, active_run_id: null });
     } else {
       await this.patchSession(live.sessionId, { active_run_id: null });
@@ -954,13 +1135,14 @@ export class SessionSupervisor {
   }
 
   /** Send a user message; a detached session is resumed with it. */
-  async send(sessionId: string, text: string, author: string | null = null): Promise<{ session: Session; resumed: boolean }> {
+  async send(sessionId: string, text: string, author: string | null = null, actor: Actor | null = null): Promise<{ session: Session; resumed: boolean }> {
     if (!text.trim()) throw new HostApiError("A message is required.", { status: 400, code: "MESSAGE_REQUIRED" });
     const live = this.live.get(sessionId);
     if (!live) {
-      const session = await this.resume(sessionId, { prompt: text, author });
+      const session = await this.resume(sessionId, { prompt: text, author, actor });
       return { session, resumed: true };
     }
+    if (actor) live.messageActors.push({ text, actor });
     try {
       await live.transport.send(text, author);
     } catch (error) {
@@ -977,16 +1159,18 @@ export class SessionSupervisor {
     return this.requireSession(sessionId);
   }
 
-  async respondPermission(sessionId: string, requestId: string, decision: "allow" | "deny", optionId: string | null, by: string | null): Promise<Session> {
+  async respondPermission(sessionId: string, requestId: string, decision: "allow" | "deny", optionId: string | null, by: string | null, actor: Actor | null = null): Promise<Session> {
     if (decision !== "allow" && decision !== "deny") throw new HostApiError("Decision must be allow or deny.", { status: 400, code: "INVALID_DECISION" });
     const live = this.requireLive(sessionId);
     if (!live.pending.has(requestId)) throw new HostApiError(`No open permission request "${requestId}".`, { status: 404, code: "PERMISSION_NOT_FOUND" });
-    live.answeredBy.set(requestId, by);
+    live.answeredBy.set(requestId, by ?? actor?.label ?? null);
+    live.answeredActors.set(requestId, actor);
     try {
       await live.transport.respondPermission(requestId, decision, optionId);
     } catch (error) {
       throw new HostApiError(error instanceof Error ? error.message : String(error), { status: 400, code: "PERMISSION_RESPONSE_FAILED" });
     }
+    await this.options.policy?.onPermissionAnswered(live, requestId, decision, actor).catch(() => {});
     return this.requireSession(sessionId);
   }
 
@@ -997,8 +1181,9 @@ export class SessionSupervisor {
   }
 
   /** End the attached run. A session with nothing attached is returned as it is. */
-  async stop(sessionId: string, intent: Exclude<EndIntent, null | "handoff"> = "stop"): Promise<Session> {
+  async stop(sessionId: string, intent: Exclude<EndIntent, null | "handoff"> = "stop", actor: Actor | null = null): Promise<Session> {
     const live = this.live.get(sessionId);
+    if (live && actor) live.stopActor = actor;
     if (!live) {
       const session = await this.requireSession(sessionId);
       if (LIVE_SESSION_STATUSES.includes(session.status)) {
@@ -1101,9 +1286,12 @@ export class SessionSupervisor {
     tmuxArgv?: string[];
     structuredKind?: TransportKind | null;
     environment?: { record: EnvironmentRecord; handle: EnvironmentHandle };
+    actor?: Actor | null;
   }): Promise<RunSummary> {
     const context = await this.sessionContext(session);
     const { profile, manifest, repoPath, config, selection } = context;
+    // Takeover and hand-back replace a run; resume and fork add one.
+    if (input.runKind !== "takeover" && input.runKind !== "handback") this.assertConcurrency(session.project_id, config);
     const environment = input.environment ?? await this.environmentFor(session, repoPath, profile);
     const driver = this.options.drivers[input.kind];
     if (!driver) throw new HostApiError(`The ${input.kind} transport is not available on this host.`, { status: 400, code: "TRANSPORT_UNAVAILABLE" });
@@ -1118,7 +1306,8 @@ export class SessionSupervisor {
     const runId = randomUUID();
     const live = [...this.live.values()].map((item) => item.slug);
     const slug = uniqueSlug(profile.id, live);
-    const identity = await ensureInternalProfileToken(session.project_id, profile.id, profile.title);
+    const identity = await this.options.policy?.sessionIdentity({ projectId: session.project_id, profile, sessionId: session.id, ownerUserId: session.owner_user_id })
+      ?? await ensureInternalProfileToken(session.project_id, profile.id, profile.title);
     const providerConnection = (config.agents?.provider_connections ?? []).find((connection) =>
       connection.id === profile.provider_connection_id
       || (!profile.provider_connection_id && connection.enabled && connection.provider === selection.provider.id && connection.compatible_adapters.includes(manifest.id))) ?? null;
@@ -1144,9 +1333,16 @@ export class SessionSupervisor {
       ? input.tmuxArgv ?? buildArgv(manifest, profile, { provider: selection.provider.id, model: selection.argument ?? undefined })
       : [input.kind, profile.binary ?? manifest.binary];
 
+    // Resumed runs hold the profile's effort and limits; launch-only overrides do not carry over.
+    const caps = harnessCapabilities(manifest, input.kind);
+    const policy = resolveRunPolicy(caps, {
+      effort: profile.effort ?? null,
+      max_budget_usd: profile.limits?.max_budget_usd ?? null,
+      max_turns: profile.limits?.max_turns ?? null,
+    });
     const summary = this.runSummary({
       runId, session, slug, repoPath, profile, manifest, kind: input.kind, runKind: input.runKind, environment,
-      argv, envInput, prompt: input.prompt ?? `(${input.runKind})`, tmuxSession: config.host?.tmux_session ?? "konductor",
+      argv, envInput, prompt: input.prompt ?? `(${input.runKind})`, tmuxSession: config.host?.tmux_session ?? "konductor", policy,
     });
     await writeRunSummary(repoPath, summary);
     await writeRunLog(repoPath, runId, `[konductor host] ${input.runKind} of session ${session.id} over ${input.kind} at ${summary.started_at}\n`);
@@ -1171,6 +1367,7 @@ export class SessionSupervisor {
       run_kind: input.runKind,
       binary: profile.binary ?? null,
       usage_baseline: input.usageBaseline ?? null,
+      ...transportPolicy(policy, caps.effort_levels),
       ...(input.kind === "tmux" ? { tmux: { argv, slug, session: config.host?.tmux_session ?? "konductor" } } : {}),
     };
     if (input.kind === "managed_agents") spec.adapter_transport = await this.managedOptions(spec.adapter_transport, environment);
@@ -1178,7 +1375,7 @@ export class SessionSupervisor {
       session, summary, driver, spec, profile, manifest, environment, slug,
       kickoff: input.kind === "tmux" && input.prompt ? input.prompt : null,
       structuredKind: input.structuredKind ?? null, label: profile.title || manifest.title, source: "dashboard",
-      autoPermission: null, onEnded: null,
+      autoPermission: null, onEnded: null, actor: input.actor ?? null, policy,
     });
   }
 
@@ -1193,7 +1390,7 @@ export class SessionSupervisor {
     return null;
   }
 
-  async resume(sessionId: string, options: { prompt?: string | null; author?: string | null; runKind?: RunKind } = {}): Promise<Session> {
+  async resume(sessionId: string, options: { prompt?: string | null; author?: string | null; runKind?: RunKind; actor?: Actor | null } = {}): Promise<Session> {
     const session = await this.requireSession(sessionId);
     if (session.status === "archived") throw new HostApiError("An archived session cannot be resumed.", { status: 400, code: "SESSION_ARCHIVED" });
     if (this.live.has(sessionId)) throw new HostApiError("The session already has an attached run.", { status: 409, code: "SESSION_ACTIVE" });
@@ -1204,6 +1401,7 @@ export class SessionSupervisor {
       kind,
       prompt: options.prompt ?? null,
       author: options.author ?? null,
+      actor: options.actor ?? null,
       resumeHarness: structured ? session.harness_session_id : null,
       usageBaseline: session.usage,
       transcript: async () => transcriptSummary(await listEventsWithAncestry(sessionId)),
@@ -1211,7 +1409,7 @@ export class SessionSupervisor {
     return this.requireSession(sessionId);
   }
 
-  async fork(sourceId: string, input: { seq: number; title?: string; prompt?: string; start?: boolean; owner_user_id?: string | null }): Promise<Session> {
+  async fork(sourceId: string, input: { seq: number; title?: string; prompt?: string; start?: boolean; owner_user_id?: string | null; actor?: Actor | null }): Promise<Session> {
     const source = await this.requireSession(sourceId);
     if (!Number.isInteger(input.seq) || input.seq < 0 || input.seq > source.last_seq) {
       throw new HostApiError(`Fork point must be between 0 and ${source.last_seq}.`, { status: 400, code: "FORK_POINT_INVALID" });
@@ -1245,6 +1443,7 @@ export class SessionSupervisor {
       usageBaseline: native ? source.usage : null,
       transcript: async () => transcriptSummary(await listEventsWithAncestry(forked.id)),
       ...(environment ? { environment } : {}),
+      actor: input.actor ?? null,
     });
     return this.requireSession(forked.id);
   }
@@ -1262,11 +1461,75 @@ export class SessionSupervisor {
     }
   }
 
-  async takeover(sessionId: string, options: { interrupt?: boolean; by?: string | null } = {}): Promise<TakeoverResult> {
+  /** What a takeover of this session involves and whether it can happen. Changes nothing. */
+  async takeoverStatus(sessionId: string): Promise<TakeoverStatus> {
     const session = await this.requireSession(sessionId);
     const current = this.live.get(sessionId);
-    if (current?.kind === "tmux" && current.tmux) {
-      return { run: (await readGlobalRunSummary(current.runId))!, attach_command: this.tmux.attachCommand(current.tmux.handle), terminal_ws: terminalWsPath(current.runId) };
+    const target = this.takeoverTarget(await this.environmentKindOf(session, current ?? null));
+    try {
+      if (current?.kind === "tmux") {
+        return { state: "active", reason: null, hint: null, target, attach: await this.attachTo(current.tmux, target) };
+      }
+      await this.takeoverPlan(session);
+      return { state: "ready", reason: null, hint: null, target, attach: null };
+    } catch (error) {
+      if (!(error instanceof HostApiError)) throw error;
+      return { state: "unavailable", reason: error.message, hint: error.hint, target, attach: null };
+    }
+  }
+
+  private async environmentKindOf(session: Session, live: LiveRun | null): Promise<EnvironmentKind> {
+    if (live?.environment) return live.environment.record.kind;
+    const record = session.environment_id ? await getEnvironment(session.environment_id) : null;
+    return record?.kind ?? "local";
+  }
+
+  /** Which machine holds the terminal, and how SSH reaches it. Never guessed from the dashboard's URL. */
+  private takeoverTarget(environment: EnvironmentKind): TakeoverTarget {
+    const { mode, ssh_access: ssh } = readInstanceSettings();
+    const containerized = (this.options.containerized ?? runsInContainer)();
+    return {
+      execution_host: {
+        kind: environment !== "local" && environment !== "worktree" ? "environment" : mode === "server" ? "remote" : "local",
+        hostname: hostname(),
+        environment,
+        containerized,
+      },
+      ssh,
+      ssh_problem: !ssh ? "not_configured" : containerized && !ssh.container ? "container_unnamed" : null,
+    };
+  }
+
+  /** The attach commands for a run's tmux window, refused when the window is no longer there. */
+  private async attachTo(tmux: TmuxState | null, target: TakeoverTarget): Promise<TakeoverAttach> {
+    if (!(await this.tmuxAvailable())) throw tmuxMissing();
+    const handle = tmux ? await this.tmux.attachable(tmux.handle) : null;
+    if (!handle) {
+      throw new HostApiError("The agent's terminal has closed.", {
+        status: 409,
+        code: "TAKEOVER_TARGET_GONE",
+        hint: "Hand back or resume the session to continue.",
+      });
+    }
+    return {
+      ...target,
+      command: this.tmux.attachCommand(handle),
+      ssh_command: target.ssh && !target.ssh_problem
+        ? sshAttachCommand({ session: handle.session_name, windowId: handle.window_id, tmuxPath: Bun.which("tmux") }, target.ssh)
+        : null,
+    };
+  }
+
+  /** Everything a takeover needs, checked before the running agent is touched. */
+  private async takeoverPlan(session: Session): Promise<{ structured: TransportKind; harnessId: string; argv: string[]; context: SessionContext }> {
+    // The environment comes first: its reason is the specific one for sandboxes.
+    const record = session.environment_id ? await getEnvironment(session.environment_id) : null;
+    if (record) {
+      const handle = this.options.environments.liveHandle(record.id);
+      const support = handle
+        ? await handle.attachSupport()
+        : this.options.environments.registry.get(record.kind).capabilities.takeover ? { ok: true } : attachUnsupported(record.kind);
+      if (!support.ok) throw attachRefused(support.reason);
     }
     const structured = await this.structuredKindOf(session);
     if (!structured || !this.capabilitiesFor(structured)?.takeover) {
@@ -1276,14 +1539,27 @@ export class SessionSupervisor {
     const harnessId = session.harness_session_id;
     const adapterTransport = context.manifest.transports.find((t) => t.kind === structured) ?? null;
     const argv = harnessId ? takeoverArgv(context.manifest, adapterTransport, harnessId, context.profile.binary ?? context.binary) : null;
-    if (!argv) {
+    if (!harnessId || !argv) {
       throw new HostApiError("The harness has no resumable session id or takeover command yet.", { status: 400, code: "TAKEOVER_UNSUPPORTED" });
     }
     if (!(await this.tmuxAvailable())) throw tmuxMissing();
-    const environment = await this.environmentFor(session, context.repoPath, context.profile);
-    if (!environment.handle.local && environment.handle.takeoverCommand([]) === null) {
-      throw new HostApiError(`A ${environment.record.kind} environment cannot be taken over in a terminal.`, { status: 400, code: "TAKEOVER_UNSUPPORTED" });
+    return { structured, harnessId, argv, context };
+  }
+
+  async takeover(sessionId: string, options: { interrupt?: boolean; by?: string | null; actor?: Actor | null } = {}): Promise<TakeoverResult> {
+    const session = await this.requireSession(sessionId);
+    const current = this.live.get(sessionId);
+    const result = (run: RunSummary, attach: TakeoverAttach): TakeoverResult =>
+      ({ run, attach, attach_command: attach.command, terminal_ws: terminalWsPath(run.id) });
+    if (current?.kind === "tmux") {
+      // Already in a terminal: answer with the same window, never a second handoff.
+      const attach = await this.attachTo(current.tmux, this.takeoverTarget(await this.environmentKindOf(session, current)));
+      return result((await readGlobalRunSummary(current.runId))!, attach);
     }
+    const { structured, harnessId, argv, context } = await this.takeoverPlan(session);
+    const environment = await this.environmentFor(session, context.repoPath, context.profile);
+    const support = await environment.handle.attachSupport();
+    if (!support.ok) throw attachRefused(support.reason);
 
     if (current) {
       await this.turnBoundary(current, options.interrupt ?? false);
@@ -1291,19 +1567,16 @@ export class SessionSupervisor {
       await current.transport.stop().catch(() => {});
       await withTimeout(current.done, 15_000);
     }
-    await appendEvents(sessionId, current?.runId ?? null, [{ type: "transport.handoff", from: structured, to: "tmux", by: options.by ?? null }]);
+    // R4: the timeline shows who holds the terminal.
+    await appendEvents(sessionId, current?.runId ?? null, [{ type: "transport.handoff", from: structured, to: "tmux", by: options.by ?? options.actor?.label ?? null }], options.actor ?? null);
     const run = await this.continueSession((await getSession(sessionId))!, {
       runKind: "takeover", kind: "tmux", prompt: null, resumeHarness: harnessId, tmuxArgv: argv, structuredKind: structured, environment,
+      actor: options.actor ?? null,
     });
-    const live = this.live.get(sessionId);
-    return {
-      run,
-      attach_command: live?.tmux ? this.tmux.attachCommand(live.tmux.handle) : "",
-      terminal_ws: terminalWsPath(run.id),
-    };
+    return result(run, await this.attachTo(this.live.get(sessionId)?.tmux ?? null, this.takeoverTarget(environment.record.kind)));
   }
 
-  async handback(sessionId: string, by: string | null = null): Promise<Session> {
+  async handback(sessionId: string, by: string | null = null, actor: Actor | null = null): Promise<Session> {
     const session = await this.requireSession(sessionId);
     const live = this.live.get(sessionId);
     const structured = await this.structuredKindOf(session);
@@ -1315,11 +1588,12 @@ export class SessionSupervisor {
       await live.transport.stop().catch(() => {});
       await withTimeout(live.done, 15_000);
     }
-    await appendEvents(sessionId, runId, [{ type: "transport.handoff", from: "tmux", to: structured, by }]);
+    await appendEvents(sessionId, runId, [{ type: "transport.handoff", from: "tmux", to: structured, by: by ?? actor?.label ?? null }], actor);
     const refreshed = await this.requireSession(sessionId);
     await this.continueSession(refreshed, {
       runKind: "handback", kind: structured, prompt: null, resumeHarness: refreshed.harness_session_id, usageBaseline: refreshed.usage,
       transcript: async () => transcriptSummary(await listEventsWithAncestry(sessionId)),
+      actor,
     });
     return this.requireSession(sessionId);
   }
@@ -1339,9 +1613,9 @@ export class SessionSupervisor {
   }
 
   /** Stop, destroy the session's environment (unless another live session uses it), archive. */
-  async archive(sessionId: string): Promise<Session> {
+  async archive(sessionId: string, actor: Actor | null = null): Promise<Session> {
     const session = await this.requireSession(sessionId);
-    if (this.live.has(sessionId)) await this.stop(sessionId);
+    if (this.live.has(sessionId)) await this.stop(sessionId, "stop", actor);
     if (session.environment_id) {
       const sharedLive = [...this.live.values()].some((live) => live.environment?.record.id === session.environment_id);
       if (!sharedLive) {
@@ -1352,7 +1626,9 @@ export class SessionSupervisor {
         });
       }
     }
-    await appendEvents(sessionId, null, [{ type: "status.changed", status: "archived", reason: null }]);
+    await appendEvents(sessionId, null, [{ type: "status.changed", status: "archived", reason: null }], actor);
+    await revokeSessionTokens(sessionId, "Session archived.").catch(() => {});
+    await releaseBranchLeases(sessionId).catch(() => {});
     return (await this.patchSession(sessionId, { status: "archived", active_run_id: null }))!;
   }
 
@@ -1416,10 +1692,10 @@ export class SessionSupervisor {
       sessionId, projectId: run.project_id, repoPath: run.repo_path, runId: run.id, slug: run.slug, kind: "tmux", transport,
       capabilities: this.tmuxDriver!.capabilities, adapterTransport: null, structuredKind: null, manifest, profile, binary: null,
       environment: null, tracker: new StatusTracker(), status: run.agent_status ?? "working", reason: null,
-      pending: new Map(), answeredBy: new Map(), autoPermission: null, endIntent: null, ended: null, done: Promise.resolve(),
+      pending: new Map(), answeredBy: new Map(), answeredActors: new Map(), messageActors: [], startActor: null, autoPermission: null, endIntent: null, ended: null, done: Promise.resolve(),
       tmux: { handle, lastScreen: "", poller: null, pendingKickoff: null, kickoffDeadline: 0 },
       baseSpec: { session_id: sessionId, manifest, env: {}, model: run.model, provider: run.provider, mcp_servers: {}, permission_mode: "ask", binary: null },
-      afterEnd: null, idleOnStart: false, onEnded: null,
+      afterEnd: null, idleOnStart: false, onEnded: null, policy: run.policy ?? null,
     };
     live.tracker.apply({ type: "status.changed", status: "working", reason: null });
     this.live.set(sessionId, live);
@@ -1473,6 +1749,15 @@ export class SessionSupervisor {
     await Promise.all([...this.live.values()].map((live) =>
       this.stop(live.sessionId, live.kind === "tmux" ? "stop" : "suspend").catch(() => {})));
   }
+}
+
+/** Docker and Podman both leave a marker file in every container they start. */
+function runsInContainer(): boolean {
+  return existsSync("/.dockerenv") || existsSync("/run/.containerenv");
+}
+
+function attachRefused(reason: string | undefined): HostApiError {
+  return new HostApiError(reason ?? "This environment has no terminal to attach to.", { status: 400, code: "TAKEOVER_UNSUPPORTED" });
 }
 
 function tmuxMissing(): HostApiError {
@@ -1547,3 +1832,41 @@ export async function rememberManagedIds(ids: ManagedIds): Promise<void> {
   await Bun.write(managedIdsFile(), JSON.stringify({ ...current, ...ids }, null, 2));
 }
 
+
+/** Spec fields for the parts of a policy the transport holds natively. */
+function transportPolicy(policy: RunPolicy, effortLevels: ReasoningEffort[]): Pick<TransportStartSpec, "effort" | "limits" | "max_subagents"> {
+  return {
+    effort: policy.effort && effortLevels.includes(policy.effort) ? policy.effort : null,
+    limits: {
+      max_budget_usd: policy.budget_enforcement === "native" ? policy.max_budget_usd : null,
+      max_turns: policy.turn_enforcement === "native" ? policy.max_turns : null,
+    },
+    max_subagents: policy.subagent_enforcement === "konductor" ? policy.max_subagents : null,
+  };
+}
+
+const ENFORCEMENT_TEXT: Record<string, string> = {
+  native: "enforced by the harness",
+  konductor: "enforced by Konductor after each usage report (may overshoot one turn)",
+  advisory: "stated in the brief only",
+  none: "NOT enforced: the harness cannot report or hold it",
+};
+
+/** Startup-log lines for effort, limits, and the kickoff brief. */
+function policyLog(policy: RunPolicy, effortLevels: ReasoningEffort[], kickoff: KickoffReport | null): string {
+  const lines: string[] = [];
+  if (policy.effort) {
+    lines.push(`Effort: ${policy.effort}${effortLevels.includes(policy.effort) ? "" : " (not supported on this transport; harness default used)"}`);
+  }
+  if (policy.max_budget_usd !== null) lines.push(`Spend limit: $${policy.max_budget_usd} · ${ENFORCEMENT_TEXT[policy.budget_enforcement ?? "none"]}`);
+  if (policy.max_turns !== null) lines.push(`Turn limit: ${policy.max_turns} per message · ${ENFORCEMENT_TEXT[policy.turn_enforcement ?? "none"]}`);
+  if (policy.max_subagents !== null) lines.push(`Subagent cap: ${policy.max_subagents} · ${ENFORCEMENT_TEXT[policy.subagent_enforcement ?? "none"]}`);
+  lines.push(`Usage: tokens ${policy.token_accuracy}, cost ${policy.cost_accuracy}, subagent spend ${policy.subagent_usage}`);
+  if (kickoff) {
+    lines.push(`Kickoff brief: ~${kickoff.estimated_tokens} tokens of ${kickoff.budget_tokens}`);
+    for (const item of kickoff.omitted) {
+      lines.push(`  ${item.reason}: ${item.ref}${item.omitted_chars ? ` (${item.omitted_chars} characters left out)` : ""}`);
+    }
+  }
+  return lines.map((line) => `[konductor host] ${line}\n`).join("");
+}

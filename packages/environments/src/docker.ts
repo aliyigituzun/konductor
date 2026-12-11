@@ -1,5 +1,6 @@
 import { realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve, resolve as resolvePath, sep } from "node:path";
 import { worktreeBranch, worktreePath } from "@konductor/agents";
 import type { EnvironmentCapabilities, EnvironmentState } from "@konductor/schema";
 import { gitSyncBack } from "./git.js";
@@ -18,10 +19,12 @@ import {
 } from "./process.js";
 import {
   EnvironmentError,
+  type Availability,
   type EnvironmentHandle,
   type EnvironmentProvider,
   type ProvisionContext,
   type ReattachContext,
+  type SyncBackOptions,
   type SyncBackResult,
 } from "./types.js";
 import { ensureEnvironmentWorktree, environmentSlug, removeEnvironmentWorktree, sameDir, type HostCheckout } from "./worktree.js";
@@ -42,6 +45,26 @@ export function containerName(id: string): string {
   return `konductor-env-${id.replace(/[^A-Za-z0-9_.-]/g, "-")}`;
 }
 
+/**
+ * A container sees its own checkout and nothing that holds other people's work or
+ * Konductor's credentials: never the host user's home, `<KONDUCTOR_HOME>`, the
+ * filesystem root, or a directory containing any of them.
+ */
+export function assertSafeMount(path: string, forbidden: readonly string[] = forbiddenMountRoots()): void {
+  const target = resolvePath(path);
+  if (target === sep) throw new Error("Refusing to mount the filesystem root into a container.");
+  for (const root of forbidden) {
+    const normalized = resolvePath(root);
+    if (normalized === target || normalized.startsWith(target.endsWith(sep) ? target : `${target}${sep}`)) {
+      throw new Error(`Refusing to mount ${target} into a container: it contains ${normalized}.`);
+    }
+  }
+}
+
+function forbiddenMountRoots(): string[] {
+  return [homedir(), process.env["KONDUCTOR_HOME"] ?? join(homedir(), ".konductor")];
+}
+
 /** `docker run` argv for an environment container. Exported for tests. */
 export function dockerRunArgs(opts: {
   id: string;
@@ -56,6 +79,8 @@ export function dockerRunArgs(opts: {
   env: Record<string, string>;
   user?: string | null;
 }): string[] {
+  assertSafeMount(opts.hostPath);
+  if (opts.gitDir) assertSafeMount(opts.gitDir);
   const args = [
     "docker",
     "run",
@@ -155,7 +180,7 @@ export class DockerEnvironmentHandle implements EnvironmentHandle {
   }
 
   /** Pushes from the host checkout (bind-mounted), with the host's git credentials. */
-  syncBack(opts: { branch: string; message?: string }): Promise<SyncBackResult> {
+  syncBack(opts: SyncBackOptions): Promise<SyncBackResult> {
     return gitSyncBack(
       (argv, execOpts = {}) => this.run(argv, { ...execOpts, cwd: execOpts.cwd ?? this.checkout.path }),
       this.checkout.path,
@@ -198,6 +223,14 @@ export class DockerEnvironmentHandle implements EnvironmentHandle {
   takeoverCommand(innerArgv: string[]): string[] {
     const args = ["docker", "exec", "-it", "-w", this.workdir, this.external_id, "tmux", "new-session", "-A", "-s", takeoverSessionName(this.id)];
     return innerArgv.length > 0 ? [...args, shellJoin(innerArgv)] : args;
+  }
+
+  /** The window in the host's tmux opens a second tmux inside the container, so the image needs one. */
+  async attachSupport(): Promise<Availability> {
+    const state = await this.inspect();
+    if (state !== "running") return { ok: false, reason: "The agent's container is not running." };
+    const tmux = await this.exec(["tmux", "-V"], { timeoutMs: 10_000 });
+    return tmux.code === 0 ? { ok: true } : { ok: false, reason: "tmux is not installed in the agent's container image." };
   }
 }
 

@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test";
-import { USER_PERMISSION_GROUPS, USER_PERMISSIONS, validatePermissionSets } from "./permissions.js";
+import { ACCOUNT_PERMISSIONS, USER_PERMISSION_GROUPS, USER_PERMISSIONS, validatePermissionSets } from "./permissions.js";
 
 test("the display catalog covers every permission exactly once", () => {
   const listed = USER_PERMISSION_GROUPS.flatMap((group) => group.items.map((item) => item.id));
   expect([...listed].sort()).toEqual([...USER_PERMISSIONS].sort());
   expect(new Set(listed).size).toBe(listed.length);
+  expect(listed.filter((id) => id.startsWith("account."))).toEqual([...ACCOUNT_PERMISSIONS]);
 });
 
 test("validatePermissionSets reports cross-set problems", () => {

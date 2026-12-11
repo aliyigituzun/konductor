@@ -18,13 +18,19 @@ import {
   updateAuthUserProfile,
   userGitHubSecretScope,
   writeProviderSecret,
+  readGitHubApp,
+  readInstanceSettings,
+  removeGitHubUserToken,
+  writeGitHubUserToken,
 } from "@konductor/store";
+import { GitHubClient, authorizeUrl, exchangeOAuthCode, getViewer } from "@konductor/github";
+import { randomBytes } from "node:crypto";
 import { AVATAR_MAX_BYTES, type AuthPrincipal, type AuthStatus } from "@konductor/schema";
 import { verifyGitHubToken } from "../github.js";
 import { profileApiError, readProfilePatch } from "./user-profile-helpers.js";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 import { clearedSessionCookie, sessionCookie } from "../auth/cookies.js";
-import { clearLoginFailures, loginBlocked, recordLoginFailure } from "../auth/rate-limit.js";
+import { clearLoginFailures, loginBlocked, recordLoginFailure, retryHint } from "../auth/rate-limit.js";
 
 function requirePrincipal(principal: AuthPrincipal | null): AuthPrincipal {
   if (!principal) throw new ApiError("Sign in to continue.", { status: 401, code: "SESSION_REQUIRED" });
@@ -65,6 +71,14 @@ async function audit(action: string, outcome: "allowed" | "denied", label: strin
  * Sign-in, sign-out, and "who am I". `login` and `session` are public; `logout`
  * and the session list need a live session but no particular permission.
  */
+/** Pending Connect GitHub authorizations: state → who started it. Ten minutes. */
+const oauthStates = new Map<string, { user_id: string; expires: number }>();
+
+function oauthRedirect(): string {
+  const base = readInstanceSettings().public_url ?? "";
+  return `${base.replace(/\/+$/, "")}/api/auth/me/github/callback`;
+}
+
 export function registerAuthRoutes(router: Router): void {
   router.get("/api/auth/session", async ({ principal }) => {
     const status: AuthStatus = { required: await isAuthenticationRequired(), principal };
@@ -84,7 +98,7 @@ export function registerAuthRoutes(router: Router): void {
       throw new ApiError("Too many sign-in attempts. Try again later.", {
         status: 429,
         code: "AUTH_THROTTLED",
-        hint: `Retry in about ${Math.ceil(throttle.retry_after_seconds / 60)} minute(s).`,
+        hint: retryHint(throttle.retry_after_seconds),
       });
     }
     let user;
@@ -170,7 +184,11 @@ export function registerAuthRoutes(router: Router): void {
 
   router.delete("/api/auth/me/avatar", async ({ principal }) => {
     const me = requirePrincipal(principal);
-    return json({ user: await removeAuthUserAvatar(me.user.id) });
+    try {
+      return json({ user: await removeAuthUserAvatar(me.user.id) });
+    } catch (error) {
+      throw profileApiError(error);
+    }
   });
 
   /**
@@ -195,9 +213,16 @@ export function registerAuthRoutes(router: Router): void {
     });
   });
 
-  /** Link the signed-in user's own GitHub account with a personal access token. */
+  /**
+   * Link the signed-in user's own GitHub account with a personal access token.
+   * Local instances only: once this instance has a GitHub App, members connect
+   * through the App (OAuth, refreshable user tokens) and stored PATs are retired.
+   */
   router.post("/api/auth/me/github", async ({ request, principal }) => {
     const me = requirePrincipal(principal);
+    if (await readGitHubApp()) {
+      throw new ApiError("This instance uses its GitHub App. Use Connect GitHub instead of a token.", { status: 409, code: "GITHUB_APP_REQUIRED" });
+    }
     const body = await readJsonBody<{ token?: unknown }>(request);
     const { token, account } = await verifyGitHubToken(body.token);
     const scope = userGitHubSecretScope(me.user.id);
@@ -209,14 +234,58 @@ export function registerAuthRoutes(router: Router): void {
         code: "GITHUB_SECRET_STORE_FAILED",
       });
     }
-    const user = await setAuthUserGitHub(me.user.id, account);
+    const user = await setAuthUserGitHub(me.user.id, { ...account, token_kind: "pat" });
     await audit("auth.github_connect", "allowed", me.user.email, { user_id: me.user.id, github_login: account.login });
     return json({ user }, 201);
+  });
+
+  /** How members link GitHub here: through the App (OAuth) or, on local instances, a token. */
+  router.get("/api/auth/me/github/mode", async ({ principal }) => {
+    requirePrincipal(principal);
+    return json({ mode: (await readGitHubApp()) ? "app" : "token" });
+  });
+
+  /** Start Connect GitHub (App user authorization). Returns the URL to send the browser to. */
+  router.post("/api/auth/me/github/connect", async ({ principal }) => {
+    const me = requirePrincipal(principal);
+    const app = await readGitHubApp();
+    if (!app) throw new ApiError("This instance has no GitHub App yet. An administrator registers it with `konductor setup --server`.", { status: 409, code: "GITHUB_APP_MISSING" });
+    const state = randomBytes(24).toString("base64url");
+    oauthStates.set(state, { user_id: me.user.id, expires: Date.now() + 10 * 60_000 });
+    return json({ url: authorizeUrl(app.client_id, oauthRedirect(), state) });
+  });
+
+  /** GitHub sends the browser back here with a one-time code. */
+  router.get("/api/auth/me/github/callback", async ({ url, principal }) => {
+    const me = requirePrincipal(principal);
+    const state = url.searchParams.get("state") ?? "";
+    const pending = oauthStates.get(state);
+    oauthStates.delete(state);
+    const back = (result: string) => new Response(null, { status: 302, headers: { Location: `/?github=${result}` } });
+    if (!pending || pending.expires < Date.now() || pending.user_id !== me.user.id) return back("expired");
+    const code = url.searchParams.get("code");
+    const app = await readGitHubApp();
+    if (!code || !app) return back("failed");
+    try {
+      const token = await exchangeOAuthCode(app, code, oauthRedirect());
+      const viewer = await getViewer(new GitHubClient(token.access_token));
+      await writeGitHubUserToken(me.user.id, token);
+      await removeProviderSecret(userGitHubSecretScope(me.user.id), "github");
+      await setAuthUserGitHub(me.user.id, {
+        login: viewer.login, id: viewer.id, name: viewer.name, avatar_url: viewer.avatar_url, html_url: viewer.html_url,
+        connected_at: new Date().toISOString(), token_kind: "app_user",
+      });
+      await audit("auth.github_connect", "allowed", me.user.email, { user_id: me.user.id, github_login: viewer.login, kind: "app_user" });
+      return back("connected");
+    } catch {
+      return back("failed");
+    }
   });
 
   router.delete("/api/auth/me/github", async ({ principal }) => {
     const me = requirePrincipal(principal);
     await removeProviderSecret(userGitHubSecretScope(me.user.id), "github");
+    await removeGitHubUserToken(me.user.id);
     const user = await setAuthUserGitHub(me.user.id, null);
     await audit("auth.github_disconnect", "allowed", me.user.email, { user_id: me.user.id });
     return json({ user });

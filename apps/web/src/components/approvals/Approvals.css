@@ -1,0 +1,65 @@
+/* Approvals: waiting requests, history, and the project's agent policy. */
+.apr { display: grid; gap: 20px; align-content: start; }
+.apr__empty { padding: 10px 16px; }
+
+.apr__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 10px 16px; border-bottom: 1px solid var(--border-subtle); }
+.apr__row:last-child { border-bottom: none; }
+.apr__row--focus { box-shadow: inset 3px 0 0 var(--accent); background: var(--accent-bg); }
+.apr__main { display: grid; gap: 4px; min-width: 0; }
+.apr__headline { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.apr__class { font-size: 12px; color: var(--text-secondary); flex: none; }
+.apr__meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--text-tertiary); }
+.apr__payload { margin: 4px 0 0; padding: 8px 10px; font-size: 12px; max-height: 160px; overflow: auto; background: var(--bg-panel); border: 1px solid var(--border-subtle); border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.apr__actions { display: flex; gap: 6px; align-items: flex-start; }
+.apr__reason { width: 160px; min-height: 30px; }
+.apr__scope { width: auto; min-height: 30px; }
+.apr__ok { color: var(--success); }
+.apr__fail { color: var(--danger); }
+
+.apr__tag--success { background: var(--success-bg); color: var(--success); }
+.apr__tag--danger { background: var(--danger-bg); color: var(--danger); }
+.apr__tag--warning { background: var(--warning-bg); color: var(--warning); }
+
+.apr__policy { display: grid; gap: 14px; }
+.apr__grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
+.apr__rules td { vertical-align: middle; }
+.apr__rules .k-select { width: auto; min-height: 28px; }
+.apr__add { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.apr__add .k-select, .apr__add .k-input { width: auto; min-height: 30px; }
+
+.apr__prompt { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 120px; overflow: auto; }
+.apr__raw { font-size: var(--text-small); color: var(--text-secondary); cursor: pointer; }
+
+/* Following one launch: request, approval, running. */
+.k-dialog.lap { width: min(560px, 100%); }
+.k-dialog__body.lap__body { display: grid; align-content: start; gap: 20px; padding: 24px; }
+.lap__steps { display: grid; grid-template-columns: repeat(3, 1fr); margin: 0; padding: 0; list-style: none; }
+.lap__step { position: relative; display: grid; justify-items: center; gap: 8px; font-size: var(--text-small); color: var(--text-secondary); }
+.lap__step + .lap__step::before {
+  content: "";
+  position: absolute;
+  top: 13px;
+  left: calc(-50% + 20px);
+  right: calc(50% + 20px);
+  height: 2px;
+  background: var(--rule);
+}
+.lap__step--done + .lap__step--done::before,
+.lap__step--done + .lap__step--current::before { background: var(--moss); }
+.lap__step--current { color: var(--text-primary); font-weight: 600; }
+.lap__step--stopped { color: var(--danger); font-weight: 600; }
+.lap__mark { display: grid; place-items: center; width: 28px; height: 28px; }
+.lap__step--current .lap__mark { animation: lap-pulse 1.6s ease-in-out infinite; }
+.lap__hollow { width: 10px; height: 10px; border: 2px solid var(--track); border-radius: 50%; }
+.lap__headline { margin: 0; text-align: center; font-size: 32px; line-height: 1.1; font-weight: 600; font-stretch: var(--display-stretch); }
+.lap__facts { display: grid; margin: 0; }
+.lap__facts > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--rule-soft); }
+.lap__facts dt { color: var(--text-secondary); }
+.lap__facts dd { margin: 0; overflow-wrap: anywhere; }
+.lap__prompt { margin: 0; padding: 12px 14px; max-height: 160px; overflow: auto; border-radius: var(--radius); background: var(--bg-panel); white-space: pre-wrap; overflow-wrap: anywhere; }
+.lap__reason { margin: 0; }
+.lap__actions { display: flex; gap: 8px; flex-wrap: wrap; }
+@keyframes lap-pulse { 50% { opacity: 0.4; } }
+@media (prefers-reduced-motion: reduce) {
+  .lap__step--current .lap__mark { animation: none; }
+}

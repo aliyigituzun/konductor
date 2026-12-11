@@ -1,0 +1,15 @@
+# Joins the shared aliyigituzun-edge network so Caddy reaches konductor:4096, and
+# drops the loopback port publish.
+services:
+  konductor:
+    environment:
+      KONDUCTOR_PUBLIC_URL: "${KONDUCTOR_PUBLIC_URL:-https://konductor.aliyigituzun.com}"
+    ports: !reset []
+    networks:
+      - default
+      - edge
+
+networks:
+  edge:
+    external: true
+    name: aliyigituzun-edge

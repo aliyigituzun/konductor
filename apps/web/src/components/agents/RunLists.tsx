@@ -32,7 +32,7 @@ export function RunList({ title, runs, collapsible = false }: RunListProps) {
       </div>
       <div className="k-section__body k-section__body--flush">
         {runs.length === 0 ? (
-          <p className="k-empty" style={{ padding: 10 }}>—</p>
+          <p className="k-empty" style={{ padding: 10 }}>None yet</p>
         ) : collapsible ? (
           <RunRows runs={runs} onFullscreen={setFullscreen} />
         ) : (

@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { fetchProjectDocLinks, fetchProjectDocs, fetchProjectFileText, formatApiError, saveProjectDoc, type ProjectDocLinks } from "../../lib/registry.js";
 import { MarkdownEditor } from "./MarkdownEditor.js";
 import "./DocsPanel.css";
+import { ErrorNotice } from "../ErrorNotice.js";
 
 interface DocsPanelProps {
   projectId: string;
@@ -212,7 +213,7 @@ export function DocsPanel({ projectId }: DocsPanelProps) {
             <h1>No page selected</h1>
             <p>Open a page from the list or create one.</p>
           </div>
-        ) : error ? <div className="docs__empty k-error">{error}</div>
+        ) : error ? <div className="docs__empty"><ErrorNotice error={error} /></div>
           : content === null ? <div className="docs__empty">Loading page…</div>
             : (
               <>

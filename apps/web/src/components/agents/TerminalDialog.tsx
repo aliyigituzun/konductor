@@ -20,8 +20,6 @@ interface TerminalDialogProps {
   busy: boolean;
   /** The run was just started (a takeover) and may not be in the fleet yet. */
   pending?: boolean;
-  /** Attach command to show while the fleet has not reported the agent. */
-  attachCommand?: string | null;
 }
 
 /**
@@ -32,7 +30,7 @@ interface TerminalDialogProps {
  * the CLI uses. Anything beyond typing a message — answering a menu with arrow
  * keys, say — is what the attach command above the screen is for.
  */
-export function TerminalDialog({ agent, slug, onSend, onStop, onClose, busy, pending = false, attachCommand = null }: TerminalDialogProps) {
+export function TerminalDialog({ agent, slug, onSend, onStop, onClose, busy, pending = false }: TerminalDialogProps) {
   const [screen, setScreen] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
   const [draft, setDraft] = useState("");
@@ -73,7 +71,7 @@ export function TerminalDialog({ agent, slug, onSend, onStop, onClose, busy, pen
   };
 
   const finished = !pending && (gone || agent === null);
-  const attach = agent?.attach_command ?? (finished ? null : attachCommand);
+  const attach = agent?.attach_command ?? null;
 
   return (
     <ModalBackdrop onClose={onClose}>
@@ -109,9 +107,9 @@ export function TerminalDialog({ agent, slug, onSend, onStop, onClose, busy, pen
               <code className="fleet__attach-cmd">{attach}</code>
               <CopyButton text={attach} />
             </>
-          ) : (
+          ) : finished ? (
             <span className="k-faint">The tmux window is closed; there is nothing to attach to.</span>
-          )}
+          ) : null}
         </div>
 
         <div className="term__screen" aria-live="off">

@@ -34,7 +34,7 @@ export async function fetchInstanceInfo(url: string): Promise<InstanceInfo> {
 }
 
 /** Signs in with email and password and mints a personal token for this machine. */
-async function mintToken(url: string, email: string, password: string): Promise<{ token: string; email: string; default_project_id: string | null }> {
+async function mintToken(url: string, email: string, password: string): Promise<{ token: string; agent_token: string | null; email: string; default_project_id: string | null }> {
   const login = await fetchJson(`${url}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -54,7 +54,12 @@ async function mintToken(url: string, email: string, password: string): Promise<
     const hint = minted.body?.hint ? ` ${minted.body.hint}` : "";
     throw new Error(`${minted.body?.error ?? `Could not create a token (${minted.status}).`}${hint}`);
   }
-  return { token: minted.body.token, email: minted.body.user?.email ?? email, default_project_id: minted.body.default_project_id ?? null };
+  return {
+    token: minted.body.token,
+    agent_token: typeof minted.body.agent_token === "string" ? minted.body.agent_token : null,
+    email: minted.body.user?.email ?? email,
+    default_project_id: minted.body.default_project_id ?? null,
+  };
 }
 
 export async function runConnect(args: string[]): Promise<void> {
@@ -72,6 +77,7 @@ export async function runConnect(args: string[]): Promise<void> {
   if (tokenFile) token = readSecretFile(tokenFile);
   let email: string | null = null;
   let defaultProject: string | null = null;
+  let agentToken: string | null = null;
   if (!token) {
     if (!info.authentication_enabled) {
       throw new Error("Sign-in is off on that instance. Create a token there (konductor tokens create) and pass --token-file.");
@@ -81,13 +87,14 @@ export async function runConnect(args: string[]): Promise<void> {
     const password = await askSecret("Password");
     const minted = await mintToken(url, signInEmail, password);
     token = minted.token;
+    agentToken = minted.agent_token;
     email = minted.email;
     defaultProject = minted.default_project_id;
-    console.log(`${fmt.green("✓")} Signed in as ${email} and created a personal token for this machine.`);
+    console.log(`${fmt.green("✓")} Signed in as ${email} and created a personal token for this machine${agentToken ? ", plus a narrower one for your agents" : ""}.`);
   }
 
   const makeCurrent = !args.includes("--no-use");
-  const remote = await addRemote({ name, url, token, user_email: email, default_project_id: defaultProject, make_current: makeCurrent || !readRemotesFile().current });
+  const remote = await addRemote({ name, url, token, agent_token: agentToken, user_email: email, default_project_id: defaultProject, make_current: makeCurrent || !readRemotesFile().current });
   const current = readRemotesFile().current === remote.name;
   console.log(`${fmt.green("✓")} Saved remote ${fmt.bold(remote.name)}${current ? " (current)" : ""}.`);
   console.log(`\n  MCP endpoint: ${fmt.cyan(info.mcp_url ?? `${url}/mcp`)}`);

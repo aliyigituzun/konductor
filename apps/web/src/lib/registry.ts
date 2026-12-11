@@ -1,3 +1,5 @@
+import type { ConnectionModels, HarnessCapabilities, ModelListSource, ModelOption, ReasoningEffort, SshAccess } from "@konductor/schema";
+import { ApiError, apiErrorFromResponse, apiFetch, type ApiErrorPayload } from "./errors.js";
 import type {
   AgentProfile,
   AssetLibrary,
@@ -49,13 +51,8 @@ import type {
   RootStatus,
 } from "./types.js";
 
-export interface ApiErrorPayload {
-  error?: string;
-  code?: string;
-  hint?: string;
-  details?: string[];
-  run_id?: string;
-}
+// Errors live in errors.ts (the dashboard side of the shared error contract).
+export { ApiError, InputError, apiFetch, describeError, formatApiError, type ApiErrorPayload, type DescribedError } from "./errors.js";
 
 export interface HostHealth {
   ok: boolean;
@@ -73,28 +70,14 @@ export interface HostHealth {
   details?: string[];
 }
 
-export class ApiError extends Error {
-  status: number;
-  code: string | null;
-  hint: string | null;
-  details: string[];
-  runId: string | null;
+/** A 202 is an accepted request, not its result: the launch waits for a person first. */
+export function isApprovalRequired(status: number, body: unknown): boolean {
+  return status === 202 && (body as ApiErrorPayload | null)?.code === "APPROVAL_REQUIRED";
+}
 
-  constructor(message: string, options: {
-    status: number;
-    code?: string | null;
-    hint?: string | null;
-    details?: string[];
-    runId?: string | null;
-  }) {
-    super(message);
-    this.name = "ApiError";
-    this.status = options.status;
-    this.code = options.code ?? null;
-    this.hint = options.hint ?? null;
-    this.details = options.details ?? [];
-    this.runId = options.runId ?? null;
-  }
+/** The approval a refused launch is waiting on, or null for any other error. */
+export function approvalIdOf(error: unknown): string | null {
+  return error instanceof ApiError && error.code === "APPROVAL_REQUIRED" ? error.details[0] ?? null : null;
 }
 
 function safeJsonParse(text: string): unknown | null {
@@ -106,22 +89,17 @@ function safeJsonParse(text: string): unknown | null {
 }
 
 async function requestJson<T>(input: RequestInfo | URL, init: RequestInit | undefined, fallback: string): Promise<T> {
-  const res = await fetch(input, init);
+  const res = await apiFetch(input, init);
   const text = await res.text();
   const parsed = text ? safeJsonParse(text) : null;
-  if (!res.ok) {
-    const payload = (parsed ?? {}) as ApiErrorPayload;
+  // A 202 APPROVAL_REQUIRED is thrown too: the launch has not happened yet.
+  if (!res.ok || isApprovalRequired(res.status, parsed)) {
+    const error = apiErrorFromResponse(res.status, parsed, fallback);
     // The session ended under us: let the shell drop to the sign-in screen.
-    if (res.status === 401 && payload.code === "SESSION_REQUIRED") {
+    if (res.status === 401 && error.code === "SESSION_REQUIRED") {
       window.dispatchEvent(new Event(SESSION_REQUIRED_EVENT));
     }
-    throw new ApiError(payload.error ?? fallback, {
-      status: res.status,
-      code: payload.code ?? null,
-      hint: payload.hint ?? null,
-      details: Array.isArray(payload.details) ? payload.details.map(String) : [],
-      runId: payload.run_id ?? null,
-    });
+    throw error;
   }
   if (parsed !== null) return parsed as T;
   throw new ApiError(fallback, { status: res.status });
@@ -182,22 +160,6 @@ export async function createProjectSpace(input: {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
   }, "Failed to create the project space");
-}
-
-export function formatApiError(error: unknown): string {
-  if (error instanceof ApiError) {
-    return [
-      error.message,
-      error.hint ? `Hint: ${error.hint}` : null,
-      error.code ? `Code: ${error.code}` : null,
-      error.runId ? `Run ID: ${error.runId}` : null,
-      ...error.details,
-    ]
-      .filter(Boolean)
-      .join("\n");
-  }
-  if (error instanceof Error) return error.message;
-  return String(error);
 }
 
 export async function fetchRegistry(): Promise<Registry> {
@@ -321,6 +283,21 @@ export async function createConfigurationUser(
   }, "Failed to create user");
 }
 
+/** Disabling a member offboards them: tokens revoked, sessions handed to you. */
+export async function setConfigurationUserStatus(scope: ConfigurationScope, userId: string, status: "active" | "disabled"): Promise<ConfigurationState> {
+  const result = await requestJson<{ state: ConfigurationState }>(`${configurationBase(scope)}/auth/users/${encodeURIComponent(userId)}/status`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  }, "Failed to change the member's status");
+  return result.state;
+}
+
+export async function removeConfigurationUser(scope: ConfigurationScope, userId: string): Promise<ConfigurationState> {
+  const result = await requestJson<{ state: ConfigurationState }>(`${configurationBase(scope)}/auth/users/${encodeURIComponent(userId)}`, { method: "DELETE" }, "Failed to remove the member");
+  return result.state;
+}
+
 export async function saveConfigurationUserPermissionSets(
   scope: ConfigurationScope,
   userId: string,
@@ -424,6 +401,8 @@ export interface AgentWorkspaceConfig {
   prompt_packs: PromptPack[];
   skill_profiles: SkillProfile[];
   provider_connections: ProviderConnection[];
+  /** Project-wide cap on running sessions; absent means none. */
+  max_concurrent_sessions?: number;
   tasks?: NonNullable<KonductorConfig["agents"]>["tasks"];
 }
 
@@ -456,6 +435,10 @@ export interface StartRunPayload {
   /** Orchestrator limits; absent fields fall back to the profile's defaults. */
   max_subagents?: number;
   subagent_model?: string;
+  /** Run overrides of the profile's effort and limits; null clears the profile's limit. */
+  effort?: ReasoningEffort | null;
+  max_budget_usd?: number | null;
+  max_turns?: number | null;
 }
 
 /** One live agent, as reported by the host's fleet endpoint. */
@@ -484,22 +467,15 @@ export interface FleetAgent {
   started_at: string | null;
 }
 
-export interface AdapterModel {
-  id: string;
-  title?: string;
-}
-
-/** A provider a harness can drive, with the models its manifest lists for the picker. */
+/** A provider a harness can drive, with the models the picker offers for it. */
 export interface AdapterProvider {
   id: string;
   title: string;
-  models: AdapterModel[];
-}
-
-export interface AdapterProvider {
-  id: string;
-  title: string;
-  models: Array<{ id: string; title?: string }>;
+  models: ModelOption[];
+  /** Short names the harness resolves itself, e.g. `sonnet`. */
+  model_aliases?: string[] | undefined;
+  /** Absent on older hosts. */
+  models_source?: ModelListSource | undefined;
 }
 
 /** One agent Konductor knows how to drive, and whether it is installed here. */
@@ -521,7 +497,9 @@ export interface AdapterInfo {
   mcp: string;
   telemetry: string;
   /** Structured transports the manifest declares, in preference order; absent on older hosts. */
-  transports?: Array<{ kind: "claude_agent_sdk" | "codex_app_server" | "acp" | "managed_agents" }>;
+  transports?: Array<{ kind: "claude_agent_sdk" | "codex_app_server" | "acp" | "managed_agents"; argv?: string[] }>;
+  /** What the harness can do over each transport, tmux last; absent on older hosts. */
+  capabilities?: HarnessCapabilities[];
   setup: AdapterSetupStatus;
   installed: boolean;
   path: string | null;
@@ -555,6 +533,15 @@ export async function setupHarness(
 
 export async function fetchFleet(): Promise<{ agents: FleetAgent[] }> {
   return requestJson<{ agents: FleetAgent[] }>("/api/agents", undefined, "Failed to fetch fleet");
+}
+
+/** Ask a provider connection for the models its saved key can use. */
+export async function fetchConnectionModels(projectId: string, connectionId: string): Promise<ConnectionModels> {
+  return requestJson(
+    `/api/project/${projectId}/provider-connections/${encodeURIComponent(connectionId)}/models`,
+    undefined,
+    "Failed to list the provider's models",
+  );
 }
 
 export async function fetchAdapters(projectId: string): Promise<{
@@ -1100,6 +1087,24 @@ export async function setAssetVariationUsage(
   );
 }
 
+/** Records the operator's verdict on a variation; approving also marks it used. */
+export async function setAssetVariationApproval(
+  id: string,
+  assetId: string,
+  variationId: string,
+  approval: "approved" | "refused",
+): Promise<void> {
+  await requestJson(
+    `/api/project/${id}/assets/items/${encodeURIComponent(assetId)}/variations/${encodeURIComponent(variationId)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(approval === "approved" ? { approval, used: true } : { approval }),
+    },
+    "Failed to update asset variation",
+  );
+}
+
 export async function deleteAssetVariationRequest(
   id: string,
   assetId: string,
@@ -1195,10 +1200,9 @@ export function projectFileUrl(id: string, path: string): string {
 
 /** Fetch a repo file as text. Throws ApiError (413 for oversized files). */
 export async function fetchProjectFileText(id: string, path: string): Promise<string> {
-  const res = await fetch(projectFileUrl(id, path));
+  const res = await apiFetch(projectFileUrl(id, path));
   if (!res.ok) {
-    const payload = (safeJsonParse(await res.text()) ?? {}) as ApiErrorPayload;
-    throw new ApiError(payload.error ?? "Failed to read file", { status: res.status, code: payload.code ?? null });
+    throw apiErrorFromResponse(res.status, safeJsonParse(await res.text()), "Couldn't read the file.");
   }
   return res.text();
 }
@@ -1320,6 +1324,20 @@ export async function saveHostPortSettings(ports: PortSettings): Promise<PortSet
     body: JSON.stringify(ports),
   }, "Failed to save port settings");
   return state.settings.ports;
+}
+
+/** SSH details people use to reach the machine that runs the agents; null when unset. */
+export async function fetchHostSshAccess(): Promise<SshAccess | null> {
+  return (await fetchConfiguration(HOST_SCOPE)).settings.instance?.ssh_access ?? null;
+}
+
+export async function saveHostSshAccess(ssh: SshAccess | null): Promise<SshAccess | null> {
+  const state = await requestJson<ConfigurationState>(`${configurationBase(HOST_SCOPE)}/ssh`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ssh }),
+  }, "Failed to save SSH access");
+  return state.settings.instance?.ssh_access ?? null;
 }
 
 export async function fetchHostFeatureFlags(): Promise<FeatureFlags> {

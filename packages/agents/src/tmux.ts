@@ -10,6 +10,8 @@
  * when panes close.
  */
 
+import type { SshAccess } from "@konductor/schema";
+
 export type TmuxPane = {
   pane_id: string;
   window_id: string;
@@ -259,7 +261,39 @@ export async function spawnPane(options: SpawnPaneOptions): Promise<SpawnedPane>
  * command-path lookup, which would turn the paste into "konductor not found".
  */
 export function attachCommand(session: string, windowId: string): string {
-  return `tmux attach-session -t ${shellQuote(`=${session}`)} \\; select-window -t ${windowId}`;
+  return attachWith("tmux", shellQuote(`=${session}`), windowId);
+}
+
+function attachWith(tmuxBinary: string, quotedTarget: string, windowId: string): string {
+  return `${tmuxBinary} attach-session -t ${quotedTarget} \\; select-window -t ${shellWord(windowId)}`;
+}
+
+/**
+ * `attachCommand` run on the agent's machine over SSH, from anywhere that can reach it.
+ *
+ * The remote half is one single-quoted argument. Inside it the target is
+ * double-quoted when the session name is plain, so the usual command needs no nested
+ * quote escapes (which PowerShell would also misread); any other name is escaped.
+ *
+ * `tmuxPath` is the host's own tmux binary. A non-interactive SSH shell often lacks
+ * Homebrew's bin directory, so anything outside the system path is named in full.
+ */
+export function sshAttachCommand(
+  target: { session: string; windowId: string; tmuxPath?: string | null },
+  ssh: SshAccess,
+): string {
+  const plain = /^[A-Za-z0-9_.-]+$/.test(target.session);
+  const quotedTarget = plain ? `"=${target.session}"` : shellQuote(`=${target.session}`);
+  const onPath = !target.tmuxPath || /^\/(usr\/)?bin\/tmux$/.test(target.tmuxPath);
+  const attach = attachWith(onPath ? "tmux" : shellWord(target.tmuxPath!), quotedTarget, target.windowId);
+  const remote = ssh.container ? `docker exec -it ${shellWord(ssh.container)} ${attach}` : attach;
+  const destination = ssh.user ? `${ssh.user}@${ssh.host}` : ssh.host;
+  return ["ssh", "-t", ...(ssh.port ? ["-p", String(ssh.port)] : []), shellWord(destination), shellQuote(remote)].join(" ");
+}
+
+/** Quote only when the shell would read the value as anything but one plain word. */
+function shellWord(value: string): string {
+  return /^[A-Za-z0-9_@%:./-]+$/.test(value) ? value : shellQuote(value);
 }
 
 function shellQuote(value: string): string {

@@ -14,6 +14,7 @@ import {
   type ServerSetupInput,
 } from "@konductor/store";
 import {
+  DELEGATED_TOKEN_PERMISSIONS,
   EnvironmentKindSchema,
   FeatureFlagsSchema,
   HOST_SCOPE_ID,
@@ -194,7 +195,7 @@ export function registerInstanceRoutes(router: Router): void {
    */
   router.post("/api/auth/cli-token", async ({ request, principal }) => {
     if (!principal) throw new ApiError("Sign in to continue.", { status: 401, code: "SESSION_REQUIRED" });
-    const body = await readJsonBody<{ name?: unknown; project_ids?: unknown }>(request);
+    const body = await readJsonBody<{ name?: unknown; project_ids?: unknown; agent?: unknown }>(request);
     const registry = await readRegistry();
     const requested = Array.isArray(body.project_ids)
       ? body.project_ids.filter((id): id is string => typeof id === "string")
@@ -211,11 +212,23 @@ export function registerInstanceRoutes(router: Router): void {
     }
     const role = CLI_TOKEN_ROLE[principal.user.role];
     const name = text(body.name) || `CLI: ${principal.user.email}`;
+    // The person's own token acts for them (R1): each call is also bounded by what
+    // their account may do on that project right now.
     const issued = await createAccessToken({
       kind: "external",
       name: name.slice(0, 120),
       grants: projects.map((project_id) => ({ project_id, role })),
       created_by: `user:${principal.user.id}`,
+      on_behalf_of_user_id: principal.user.id,
+    });
+    // A separate, narrower token for agents this person runs on their own machine
+    // (`konductor mcp config --remote`): contributor rights, never resolution.
+    const agent = body.agent === false ? null : await createAccessToken({
+      kind: "delegated",
+      name: `Agents of ${principal.user.email}`.slice(0, 120),
+      grants: projects.map((project_id) => ({ project_id, role: "custom" as const, permissions: [...DELEGATED_TOKEN_PERMISSIONS] })),
+      created_by: `user:${principal.user.id}`,
+      on_behalf_of_user_id: principal.user.id,
     });
     await recordTokenAuditEvent({
       actor_token_id: null,
@@ -227,11 +240,13 @@ export function registerInstanceRoutes(router: Router): void {
       permission: null,
       outcome: "allowed",
       target: issued.record.id,
-      metadata: { user_id: principal.user.id, projects },
+      metadata: { user_id: principal.user.id, projects, agent_token_id: agent?.record.id ?? null },
     });
     return json({
       token: issued.token,
       record: issued.record,
+      agent_token: agent?.token ?? null,
+      agent_record: agent?.record ?? null,
       user: { id: principal.user.id, email: principal.user.email, display_name: principal.user.display_name },
       default_project_id: projects.length === 1 ? projects[0] : null,
     }, 201);

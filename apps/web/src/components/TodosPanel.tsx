@@ -1,4 +1,6 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
+import { TodoGitChips } from "./github/GitHubChips.js";
+import { TodoGitPanel } from "./github/TodoGitPanel.js";
 import { AppContext } from "../AppContext.js";
 import { fetchAssetWorkspace, fetchConfiguration, formatApiError, saveConfigurationUserTodoPins, saveMyTodoPins, type CreateTodoPayload } from "../lib/registry.js";
 import { isAssetRequest, linkedPhaseIds } from "../lib/featureFilters.js";
@@ -9,18 +11,22 @@ import { EditTodoDialog } from "./EditTodoDialog.js";
 import "./Todos.css";
 import { ItemStatusOptions } from "./ItemStatusOptions.js";
 import { ChevronRightIcon, ItemStatusIcon } from "./icons.js";
+import { ErrorNotice } from "./ErrorNotice.js";
 
 type TodoGroup = { id: string; title: string; todos: TodoItem[]; phaseId?: string };
 /** Asset requests are hidden to-dos; the queue shows either plain work or the requests, never mixed. */
 type TodoView = "work" | "asset_requests";
 
-export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStartRun }: {
+export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStartRun, renderHeader }: {
   projectId: string;
+  /** The Plan tab's header; receives this view's own switch. */
+  renderHeader?: (controls: React.ReactNode) => React.ReactNode;
   snap: StatusSnapshot | null;
   config: KonductorConfig | null;
   onCreate: (payload: CreateTodoPayload) => Promise<{ todo_id: string; feature_item_id: string | null }>;
   onUpdate: (todoId: string, payload: { title?: string; description?: string; status?: FeatureItemStatus; related_feature_item_ids?: string[]; related_phase_ids?: string[]; related_asset_ids?: string[]; imminent?: boolean }) => Promise<void>;
-  onStartRun: (payload: { todo_id: string; profile_id: string; prompt_packs: string[]; prompt: string }) => Promise<RunSummary>;
+  /** Null when the launch waits for approval first. */
+  onStartRun: (payload: { todo_id: string; profile_id: string; prompt_packs: string[]; prompt: string }) => Promise<RunSummary | null>;
 }) {
   const features = useMemo(
     () => (snap?.features ?? []).flatMap((category) => category.items.map((item) => ({ ...item, category: category.title }))),
@@ -175,7 +181,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
         prompt: agentPrompt,
       });
       setAgentPrompt("");
-      setAgentMessage(`Started ${run.slug}`);
+      setAgentMessage(run ? `Started ${run.slug}` : "Waiting for approval");
     } catch (caught) {
       setError(formatApiError(caught));
     } finally {
@@ -185,13 +191,20 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
 
   return (
     <div className="td k-page">
-      <div className="td__intro">
-        <h1>To-dos</h1>
+      {renderHeader ? renderHeader(
+        <div className="k-seg td__view" aria-label="View">
+          <button type="button" className={`k-seg__btn${view === "work" ? " k-seg__btn--active" : ""}`} aria-pressed={view === "work"} onClick={() => setView("work")}>Work</button>
+          <button type="button" className={`k-seg__btn${view === "asset_requests" ? " k-seg__btn--active" : ""}`} aria-pressed={view === "asset_requests"} onClick={() => setView("asset_requests")}>Asset requests{openRequestCount ? <span className="k-count">{openRequestCount}</span> : null}</button>
+        </div>
+      ) : (
+        <div className="td__intro">
+          <h1>To-dos</h1>
         <div className="k-seg td__view" aria-label="View">
           <button type="button" className={`k-seg__btn${view === "work" ? " k-seg__btn--active" : ""}`} aria-pressed={view === "work"} onClick={() => setView("work")}>To-dos</button>
           <button type="button" className={`k-seg__btn${view === "asset_requests" ? " k-seg__btn--active" : ""}`} aria-pressed={view === "asset_requests"} onClick={() => setView("asset_requests")}>Asset requests{openRequestCount ? <span className="k-count">{openRequestCount}</span> : null}</button>
         </div>
-      </div>
+        </div>
+      )}
       <div className="td__layout">
         <div className="td__groups">
           {groups.map((group) => (
@@ -205,7 +218,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
                   <article key={todo.id} className={`td__todo${selectedTodoId === todo.id ? " td__todo--active" : ""}`}>
                     <button type="button" className="td__todo-select" onClick={() => setSelectedTodoId(todo.id)}>
                       <ItemStatusIcon status={todo.status} />
-                      <span><strong>{todo.title}</strong>{todo.description ? <small>{todo.description}</small> : null}</span>
+                      <span><strong>{todo.title}</strong>{todo.description ? <small>{todo.description}</small> : null}{config?.github?.repo ? <TodoGitChips status={todo.status} git={todo.git} /> : null}</span>
                     </button>
                     <div className="td__todo-actions">
                       <button type="button" className="k-btn k-btn--ghost k-btn--sm" onClick={() => setEditingTodoId(todo.id)}>Edit</button>
@@ -223,6 +236,8 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
           <section className="k-section"><div className="k-section__header">Start agent</div><div className="k-section__body td__form">
             {!selectedTodo ? <p className="k-empty" style={{ padding: 0 }}>Select a to-do on the left.</p> : <>
               <div className="td__selected"><ItemStatusIcon status={selectedTodo.status} /><strong>{selectedTodo.title}</strong></div>
+              {/* An empty update reloads the project, picking up the branch the panel just started. */}
+              {config?.github?.repo ? <TodoGitPanel projectId={projectId} todo={selectedTodo} onChanged={() => void onUpdate(selectedTodo.id, {})} /> : null}
               <div className="k-field"><label className="k-label" htmlFor="td-agent-profile">Profile</label><select id="td-agent-profile" className="k-select" value={agentProfileId} onChange={(event) => setAgentProfileId(event.target.value)}>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.title}</option>)}</select></div>
               <div className="k-field"><label className="k-label" htmlFor="td-agent-prompt">Task</label><textarea id="td-agent-prompt" className="k-textarea" value={agentPrompt} onChange={(event) => setAgentPrompt(event.target.value)} placeholder="What should the agent do?" /></div>
               <button type="button" className="k-btn k-btn--primary k-btn--block" disabled={agentStarting || !agentPrompt.trim() || !agentProfileId} onClick={() => void startAgent()}>{agentStarting ? "Starting…" : "Start agent"}</button>
@@ -238,7 +253,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
               <div className="td__form-grid"><div className="k-field"><label className="k-label" htmlFor="td-status">Status</label><select id="td-status" className="k-select" value={status} onChange={(event) => setStatus(event.target.value as FeatureItemStatus)}><ItemStatusOptions /></select></div><label className="td__check"><input type="checkbox" checked={imminent} onChange={(event) => setImminent(event.target.checked)} /> Imminent</label></div>
               <ContextPickerField label="Related features" addLabel="Add feature" searchLabel="Search features" options={features.map((feature) => ({ id: feature.id, title: feature.title, detail: `${feature.category} · ${feature.status}` }))} selected={relatedFeatureIds} onChange={setRelatedFeatureIds} />
               <ContextPickerField label="Related assets" addLabel="Add asset" searchLabel="Search assets" options={assets.map((asset) => { const bucket = buckets.find((entry) => entry.id === asset.bucket_id); return { id: asset.id, title: asset.name, ...(bucket ? { detail: bucket.title } : {}) }; })} selected={relatedAssetIds} onChange={setRelatedAssetIds} />
-              {error ? <p className="k-error">{error}</p> : null}
+              <ErrorNotice error={error} />
               <button className="k-btn k-btn--primary" disabled={saving || !title.trim()}>{saving ? "Adding…" : "Add to-do"}</button>
             </form>
           </details>}

@@ -1,14 +1,19 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
-import { Link, useLocation, useParams } from "react-router-dom";
+import { FeatureIssuePanel } from "../components/github/FeatureIssuePanel.js";
+import { IssueBadge, issueSuggestion } from "../components/github/GitHubChips.js";
+import { setFeatureIssueState } from "../lib/github.js";
+import { LaunchApprovalDialog } from "../components/approvals/LaunchApprovalDialog.js";
+import { START_HOLD_MS, atLeast } from "../lib/launch.js";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { AppContext } from "../AppContext.js";
 import { ProjectInfoModal } from "../components/ProjectInfoModal.js";
-import { StatusStrip } from "../components/StatusStrip.js";
 import { AgentsPanel } from "../components/AgentsPanel.js";
 import { AgentStatusIndicator } from "../components/agents/AgentStatusIndicator.js";
 import { PromptPackField } from "../components/agents/PromptPackField.js";
 import { FeatureDecisions, decisionsForFeature } from "../components/decisions/FeatureDecisions.js";
 import { EditFeatureDialog } from "../components/EditFeatureDialog.js";
 import {
+  approvalIdOf,
   createProjectFeature,
   fetchHostHealth,
   fetchProject,
@@ -23,6 +28,8 @@ import {
 import type { FeatureItem, KonductorConfig } from "../lib/types.js";
 import "../components/Features.css";
 import { ArrowLeftIcon, ItemStatusIcon, LawIcon, PencilIcon } from "../components/icons.js";
+import { ErrorNotice, ErrorState, NotFoundState } from "../components/ErrorNotice.js";
+import { describeError } from "../lib/errors.js";
 
 type ViewMode = "list" | "tree";
 
@@ -33,10 +40,11 @@ function firstPromptPackIds(config: KonductorConfig | null): string[] {
 export function FeatureCategoryPage() {
   const { id, categoryId } = useParams<{ id: string; categoryId: string }>();
   const location = useLocation();
+  const navigate = useNavigate();
   const { setProjectName } = useContext(AppContext);
 
   const [data, setData] = useState<ProjectData | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [showInfo, setShowInfo] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>("list");
@@ -47,6 +55,7 @@ export function FeatureCategoryPage() {
   const [launchMessage, setLaunchMessage] = useState<string | null>(null);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [launchApprovalId, setLaunchApprovalId] = useState<string | null>(null);
   const [featureTitle, setFeatureTitle] = useState("");
   const [featureDescription, setFeatureDescription] = useState("");
   const [newFeaturePhaseId, setNewFeaturePhaseId] = useState("");
@@ -69,7 +78,7 @@ export function FeatureCategoryPage() {
   useEffect(() => {
     if (!id) return;
     loadProject(id)
-      .catch((event: unknown) => setError(formatApiError(event)))
+      .catch((event: unknown) => setError(event))
       .finally(() => setLoading(false));
     return () => setProjectName(null);
   }, [id, setProjectName]);
@@ -167,34 +176,56 @@ export function FeatureCategoryPage() {
     setLaunchError(null);
     setLaunchMessage(null);
     try {
-      const run = await startProjectRun(id, {
+      const run = await atLeast(START_HOLD_MS, startProjectRun(id, {
         feature_item_id: selectedItem.id,
         profile_id: selectedProfileId,
         prompt_packs: selectedPacks,
         prompt,
         source: "dashboard",
-      });
+      }));
       await refreshProject();
       setPrompt("");
       setLaunchMessage(`Started ${run.slug}`);
     } catch (event) {
-      setLaunchError(formatApiError(event));
+      const approvalId = approvalIdOf(event);
+      if (approvalId) {
+        setPrompt("");
+        setLaunchMessage("Waiting for approval");
+        setLaunchApprovalId(approvalId);
+      } else {
+        setLaunchError(formatApiError(event));
+      }
     } finally {
       setSubmitting(false);
     }
   }
 
+  function retryLoad() {
+    if (!id) return;
+    setError(null);
+    setLoading(true);
+    loadProject(id)
+      .catch((event: unknown) => setError(event))
+      .finally(() => setLoading(false));
+  }
+
   if (loading) return <p className="k-loading">Loading…</p>;
-  if (error) return <p className="k-error" style={{ padding: 16 }}>{error}</p>;
-  if (!data) return <p className="k-error" style={{ padding: 16 }}>Project not found.</p>;
+  if (error) {
+    return describeError(error).category === "not_found"
+      ? <NotFoundState what="project" />
+      : <ErrorState error={error} onRetry={retryLoad} />;
+  }
+  if (!data) return <NotFoundState what="project" />;
   if (!category) {
     const backParams = new URLSearchParams(location.search);
     backParams.set("tab", "features");
     return (
-      <div className="k-page">
-        <p className="k-error">Category not found.</p>
-        <Link className="k-link" to={`/project/${id}?${backParams.toString()}`}>Back to features</Link>
-      </div>
+      <ErrorState
+        title="This category doesn't exist"
+        detail="It may have been renamed or removed."
+        homeLink={false}
+        actions={<Link className="k-btn" to={`/project/${id}?${backParams.toString()}`}>Back to features</Link>}
+      />
     );
   }
 
@@ -216,16 +247,9 @@ export function FeatureCategoryPage() {
         onDataChange={async () => loadProject(data.entry.id)}
         configurationOnly
       />
-      {data.status && (
-        <StatusStrip
-          snap={data.status}
-          activeRuns={activeRuns}
-          onShowInfo={() => setShowInfo(true)}
-        />
-      )}
 
       <div className="k-toolbar">
-        <Link className="k-btn k-btn--ghost k-btn--sm" to={backToFeatures}><ArrowLeftIcon />Features</Link>
+        <Link className="k-btn k-btn--ghost k-btn--sm" to={backToFeatures}><ArrowLeftIcon />Plan</Link>
         <span className="k-toolbar__title">{category.title}</span>
         <span className="k-faint k-num">{doneCount}/{items.length}</span>
         <AgentStatusIndicator activeAgents={hostHealth?.running_runs.length ?? 0} hostHealth={hostHealth} hasError={Boolean(launchError || createError)} />
@@ -253,6 +277,7 @@ export function FeatureCategoryPage() {
                 <span className="fc__feature-title">
                   <ItemStatusIcon status={item.status} />
                   <span className="k-truncate ft__item-title">{item.title}</span>
+                  {item.github_issue ? <IssueBadge issue={item.github_issue} /> : null}
                   <button
                     type="button"
                     className="ft__item-edit"
@@ -301,6 +326,19 @@ export function FeatureCategoryPage() {
               </div>
               <div className="k-section__body" style={{ display: "grid", gap: 10 }}>
                 {selectedItem.description ? <p className="k-note">{selectedItem.description}</p> : null}
+                {data.config?.github?.repo && (data.config.github.link_features || selectedItem.github_issue) ? (
+                  <FeatureIssuePanel
+                    projectId={data.entry.id}
+                    featureId={selectedItem.id}
+                    issue={selectedItem.github_issue}
+                    suggestion={issueSuggestion(
+                      selectedItem.github_issue,
+                      selectedItem.status,
+                      (data.status?.todos ?? []).filter((todo) => todo.feature_item_id === selectedItem.id || todo.related_feature_item_ids.includes(selectedItem.id)),
+                    )}
+                    onChanged={() => void loadProject(data.entry.id)}
+                  />
+                ) : null}
                 <FeatureDecisions
                   projectId={data.entry.id}
                   featureItemId={selectedItem.id}
@@ -339,7 +377,7 @@ export function FeatureCategoryPage() {
                   <label className="k-label" htmlFor="fc-prompt">Task</label>
                   <textarea id="fc-prompt" className="k-textarea" value={prompt} onChange={(event) => setPrompt(event.target.value)} placeholder="What should the agent do with this feature?" />
                 </div>
-                {launchError ? <p className="k-error">{launchError}</p> : null}
+                <ErrorNotice error={launchError} />
                 <div className="k-actions">
                   <button type="button" className="k-btn k-btn--primary" disabled={submitting} onClick={handleStartRun}>
                     {submitting ? "Starting…" : "Start agent"}
@@ -369,7 +407,7 @@ export function FeatureCategoryPage() {
                   {phases.map((phase) => <option key={phase.id} value={phase.id}>{phase.title}</option>)}
                 </select>
               </div>
-              {createError ? <p className="k-error">{createError}</p> : null}
+              <ErrorNotice error={createError} />
               <div className="k-actions">
                 <button type="button" className="k-btn" disabled={creatingFeature} onClick={handleCreateFeature}>
                   {creatingFeature ? "Adding…" : "Add feature"}
@@ -383,6 +421,21 @@ export function FeatureCategoryPage() {
 
       {showInfo && <ProjectInfoModal paths={data.important_paths} onClose={() => setShowInfo(false)} />}
 
+      {launchApprovalId ? (
+        <LaunchApprovalDialog
+          key={launchApprovalId}
+          approvalId={launchApprovalId}
+          profiles={data.config?.agents?.profiles ?? []}
+          defaultProfileId={data.config?.agents?.default_profile ?? null}
+          onClose={() => setLaunchApprovalId(null)}
+          onOpenSession={(sessionId) => navigate(`/project/${id}?tab=agents&session=${encodeURIComponent(sessionId)}`)}
+          onChanged={() => {
+            setLaunchMessage(null);
+            void refreshProject();
+          }}
+        />
+      ) : null}
+
       {editingItem && id ? (
         <EditFeatureDialog
           item={editingItem}
@@ -392,6 +445,12 @@ export function FeatureCategoryPage() {
           onClose={() => setEditingItem(null)}
           onSave={async (payload) => {
             await updateProjectFeature(id, editingItem.id, payload);
+            // Marking a feature done offers to close its issue as completed, as you.
+            const issue = editingItem.github_issue;
+            if (payload.status === "done" && editingItem.status !== "done" && issue?.state === "open"
+              && window.confirm(`Close #${issue.number} on GitHub as completed?`)) {
+              await setFeatureIssueState(id, editingItem.id, "closed", "completed").catch(() => undefined);
+            }
             await refreshProject();
             setEditingItem(null);
           }}

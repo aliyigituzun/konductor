@@ -2,6 +2,8 @@ import { randomBytes, randomUUID, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import type { Database } from "bun:sqlite";
 import {
+  authUserRemovalBlock,
+  type AuthUserRemovalBlock,
   AuthUserProfileSchema,
   AuthUserSchema,
   ConfigurationStateSchema,
@@ -331,6 +333,94 @@ export async function updateAuthUserPermissionSets(input: {
     db.query("UPDATE auth_users SET body = ? WHERE id = ?").run(JSON.stringify(next), input.user_id);
   }).immediate());
   return readConfigurationState(input.scope_type, input.scope_id);
+}
+
+/** A user by id in any scope, or null. */
+export async function getAuthUser(userId: string): Promise<AuthUser | null> {
+  return withDatabase(GLOBAL_DATABASE, (db) => {
+    const row = db.query<{ body: string }, [string]>("SELECT body FROM auth_users WHERE id = ?").get(userId);
+    return row ? AuthUserSchema.parse(JSON.parse(row.body)) : null;
+  });
+}
+
+/** Every user in every scope (approver lookups, offboarding). */
+export async function listAllAuthUsers(): Promise<AuthUser[]> {
+  return withDatabase(GLOBAL_DATABASE, (db) => db
+    .query<{ body: string }, []>("SELECT body FROM auth_users ORDER BY rowid")
+    .all()
+    .map((row) => AuthUserSchema.parse(JSON.parse(row.body))));
+}
+
+function assertAnotherActiveAdmin(db: Database, user: AuthUser): void {
+  if (user.role !== "admin" || user.status !== "active") return;
+  const others = db.query<{ body: string }, [string, string, string]>(
+    "SELECT body FROM auth_users WHERE scope_type = ? AND scope_id = ? AND id != ?",
+  ).all(user.scope_type, user.scope_id, user.id)
+    .map((row) => AuthUserSchema.parse(JSON.parse(row.body)))
+    .filter((other) => other.role === "admin" && other.status === "active");
+  if (others.length === 0) throw new Error("The space needs at least one active administrator.");
+}
+
+/** Enable or disable a user. Disabling the last active administrator is refused. */
+export async function setAuthUserStatus(input: {
+  scope_type: ConfigurationScopeType;
+  scope_id: string;
+  user_id: string;
+  status: "active" | "disabled";
+}): Promise<{ state: ConfigurationState; user: AuthUser; changed: boolean }> {
+  const result = withDatabase(GLOBAL_DATABASE, (db) => db.transaction(() => {
+    const row = db.query<{ body: string }, [string, string, string]>(`
+      SELECT body FROM auth_users WHERE id = ? AND scope_type = ? AND scope_id = ?
+    `).get(input.user_id, input.scope_type, input.scope_id);
+    if (!row) throw new Error("User not found in this configuration scope.");
+    const user = AuthUserSchema.parse(JSON.parse(row.body));
+    if (user.status === input.status) return { user, changed: false };
+    if (input.status === "disabled") assertAnotherActiveAdmin(db, user);
+    const next = AuthUserSchema.parse({ ...user, status: input.status, updated_at: new Date().toISOString() });
+    db.query("UPDATE auth_users SET body = ? WHERE id = ?").run(JSON.stringify(next), input.user_id);
+    return { user: next, changed: true };
+  }).immediate());
+  return { ...result, state: await readConfigurationState(input.scope_type, input.scope_id) };
+}
+
+export class AuthUserRemovalError extends Error {
+  readonly code: AuthUserRemovalBlock["code"];
+  constructor(block: AuthUserRemovalBlock) {
+    super(block.message);
+    this.name = "AuthUserRemovalError";
+    this.code = block.code;
+  }
+}
+
+interface AuthUserReference {
+  scope_type: ConfigurationScopeType;
+  scope_id: string;
+  user_id: string;
+}
+
+function requireRemovableUser(db: Database, input: AuthUserReference): AuthUser {
+  const users = listUsersRow(db, input.scope_type, input.scope_id);
+  const user = users.find((entry) => entry.id === input.user_id);
+  if (!user) throw new Error("User not found in this configuration scope.");
+  const block = authUserRemovalBlock(user, users, readSettingsRow(db, input.scope_type, input.scope_id).auth.enabled);
+  if (block) throw new AuthUserRemovalError(block);
+  return user;
+}
+
+/** Throws unless the user can be removed, so callers can check before offboarding. */
+export async function assertAuthUserRemovable(input: AuthUserReference): Promise<void> {
+  withDatabase(GLOBAL_DATABASE, (db) => { requireRemovableUser(db, input); });
+}
+
+/** Remove a user record and its sign-ins, subject to `authUserRemovalBlock`. */
+export async function deleteAuthUser(input: AuthUserReference): Promise<{ state: ConfigurationState; user: AuthUser }> {
+  const user = withDatabase(GLOBAL_DATABASE, (db) => db.transaction(() => {
+    const found = requireRemovableUser(db, input);
+    db.query("DELETE FROM auth_users WHERE id = ?").run(input.user_id);
+    db.query("DELETE FROM auth_sessions WHERE user_id = ?").run(input.user_id);
+    return found;
+  }).immediate());
+  return { user, state: await readConfigurationState(input.scope_type, input.scope_id) };
 }
 
 export async function updateAuthUserTodoPins(input: {

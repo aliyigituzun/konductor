@@ -11,7 +11,7 @@ import {
   type ExecResult,
   type ProcessSpawner,
 } from "./process.js";
-import type { EnvironmentHandle, SyncBackResult } from "./types.js";
+import type { Availability, EnvironmentHandle, SyncBackOptions, SyncBackResult } from "./types.js";
 
 export type HostDeps = { run?: CommandRunner; spawn?: ProcessSpawner };
 
@@ -50,7 +50,7 @@ export abstract class HostEnvironmentHandle implements EnvironmentHandle {
     });
   }
 
-  syncBack(opts: { branch: string; message?: string }): Promise<SyncBackResult> {
+  syncBack(opts: SyncBackOptions): Promise<SyncBackResult> {
     return gitSyncBack((argv, execOpts) => this.exec(argv, execOpts), this.workdir, opts);
   }
 
@@ -65,5 +65,10 @@ export abstract class HostEnvironmentHandle implements EnvironmentHandle {
   takeoverCommand(innerArgv: string[]): string[] | null {
     const args = ["tmux", "new-session", "-A", "-s", takeoverSessionName(this.id), "-c", this.workdir];
     return innerArgv.length > 0 ? [...args, shellJoin(innerArgv)] : args;
+  }
+
+  /** The agent runs in the host's own tmux, which the host checks for itself. */
+  async attachSupport(): Promise<Availability> {
+    return { ok: true };
   }
 }

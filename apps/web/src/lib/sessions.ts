@@ -15,10 +15,13 @@ import type {
   SessionEventPayload,
   SessionStatus,
   SessionVisibility,
+  TakeoverAttach,
+  TakeoverStatus,
   TransportCapabilities,
   TransportKind,
 } from "@konductor/schema";
-import { ApiError, HOST_SCOPE, SESSION_REQUIRED_EVENT, type ApiErrorPayload, type StartRunPayload } from "./registry.js";
+import { HOST_SCOPE, SESSION_REQUIRED_EVENT, isApprovalRequired, type StartRunPayload } from "./registry.js";
+import { ApiError, apiErrorFromResponse, apiFetch } from "./errors.js";
 
 /**
  * Client for the v2 session, memory, and environment routes.
@@ -28,19 +31,15 @@ import { ApiError, HOST_SCOPE, SESSION_REQUIRED_EVENT, type ApiErrorPayload, typ
  */
 
 async function request<T>(input: string, init: RequestInit | undefined, fallback: string): Promise<T> {
-  const res = await fetch(input, init);
+  const res = await apiFetch(input, init);
   const text = await res.text();
   let parsed: unknown = null;
   try { parsed = text ? JSON.parse(text) : null; } catch { parsed = null; }
-  if (!res.ok) {
-    const payload = (parsed ?? {}) as ApiErrorPayload;
-    if (res.status === 401 && payload.code === "SESSION_REQUIRED") window.dispatchEvent(new Event(SESSION_REQUIRED_EVENT));
-    throw new ApiError(payload.error ?? fallback, {
-      status: res.status,
-      code: payload.code ?? null,
-      hint: payload.hint ?? null,
-      details: Array.isArray(payload.details) ? payload.details.map(String) : [],
-    });
+  // A 202 APPROVAL_REQUIRED is thrown too: the launch has not happened yet.
+  if (!res.ok || isApprovalRequired(res.status, parsed)) {
+    const error = apiErrorFromResponse(res.status, parsed, fallback);
+    if (res.status === 401 && error.code === "SESSION_REQUIRED") window.dispatchEvent(new Event(SESSION_REQUIRED_EVENT));
+    throw error;
   }
   return parsed as T;
 }
@@ -178,8 +177,12 @@ export async function forkSession(
 
 export interface TakeoverResult {
   run: RunSummary;
-  attach_command: string;
-  terminal_ws: string;
+  attach: TakeoverAttach;
+}
+
+/** Whether a takeover can start, or the attach command of one already running. Starts nothing. */
+export async function fetchTakeover(id: string): Promise<TakeoverStatus> {
+  return request<TakeoverStatus>(sessionPath(id, "/takeover"), undefined, "Failed to read the takeover");
 }
 
 export async function takeOverSession(id: string): Promise<TakeoverResult> {
@@ -199,9 +202,18 @@ export async function updateSession(id: string, patch: { title?: string; visibil
 }
 
 export async function fetchSessionBlob(id: string, ref: string): Promise<string> {
-  const res = await fetch(sessionPath(id, `/blobs?ref=${encodeURIComponent(ref)}`));
-  if (!res.ok) throw new ApiError("Failed to load the full output", { status: res.status });
+  const res = await apiFetch(sessionPath(id, `/blobs?ref=${encodeURIComponent(ref)}`));
+  if (!res.ok) throw apiErrorFromResponse(res.status, await res.json().catch(() => null), "Couldn't load the full output.");
   return res.text();
+}
+
+export interface SessionRunLog {
+  run_id: string;
+  log: string;
+}
+
+export async function fetchSessionLogs(id: string): Promise<SessionRunLog[]> {
+  return request<SessionRunLog[]>(sessionPath(id, "/logs"), undefined, "Failed to load the run log");
 }
 
 // ---- memory --------------------------------------------------------------------

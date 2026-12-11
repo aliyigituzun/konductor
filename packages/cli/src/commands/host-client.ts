@@ -5,16 +5,17 @@ import { readConfig, readHostState, hostGlobal } from "@konductor/store";
 import { DEFAULT_HOST_PORT, hostBaseUrl, HOST_SERVER_SCRIPT } from "@konductor/host";
 import { hostLocalHeaders, readAccessToken } from "@konductor/mcp";
 import { withOpenFileLimit } from "./process-limits.js";
+import type { ErrorCode } from "@konductor/schema";
 
 export class HostRequestError extends Error {
-  code: string;
+  code: ErrorCode;
   hint: string | null;
   details: string[];
 
   constructor(
     message: string,
     options: {
-      code?: string;
+      code?: ErrorCode;
       hint?: string | null;
       details?: string[];
     } = {},
@@ -95,13 +96,7 @@ export async function hostFetch(
 
 export function formatHostRequestError(error: unknown): string {
   if (error instanceof HostRequestError) {
-    return [
-      error.message,
-      error.hint ? `Hint: ${error.hint}` : null,
-      ...error.details,
-    ]
-      .filter(Boolean)
-      .join("\n");
+    return [error.message, error.hint, ...error.details].filter(Boolean).join("\n  ");
   }
   if (error instanceof Error) return error.message;
   return String(error);

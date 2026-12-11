@@ -5,6 +5,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import { ToolError, type Backend } from "./types.js";
 import { availableTools, compactError, findTool, textResult, toolAuthorization } from "./tools/index.js";
+import { gateToolCall } from "./approvals.js";
 
 export const MCP_SERVER_INFO = { name: "konductor", version: "0.2.0" } as const;
 
@@ -34,7 +35,10 @@ export function createMcpServer(backend: Backend): Server {
     }
     try {
       const ctx = await backend.authorize(toolAuthorization(tool));
-      return await tool.handler(backend, (args ?? {}) as Record<string, unknown>, ctx);
+      const input = (args ?? {}) as Record<string, unknown>;
+      // A remote backend's host gates the same call on its side.
+      if (backend.kind === "local" && backend.workdir) await gateToolCall(tool.name, input, ctx, backend.workdir());
+      return await tool.handler(backend, input, ctx);
     } catch (error) {
       if (error instanceof ToolError) {
         return error.compact ? compactError(error.body) : textResult(error.body, true);

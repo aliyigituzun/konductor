@@ -16,6 +16,8 @@ import {
   revokeConfigurationToken,
   saveAuthenticationEnabled,
   saveConfigurationUserPermissionSets,
+  setConfigurationUserStatus,
+  removeConfigurationUser,
   saveGeneralConfiguration,
   saveRemoteConfiguration,
   type ConfigurationScope,
@@ -34,14 +36,16 @@ import type {
   UserPermissionSet,
 } from "../lib/types.js";
 import { useAuth } from "../AuthContext.js";
+import { GitHubSettings } from "./github/GitHubSettings.js";
 import { PermissionSetsEditor, permissionSetErrors, summarizePermissionSets } from "./PermissionSetsEditor.js";
 import { UserAvatar } from "./UserAvatar.js";
 import "./ConfigurationDialog.css";
 import { ModalBackdrop } from "./ModalBackdrop.js";
 import { XIcon } from "./icons.js";
+import { SshAccessSettings } from "./SshAccessSettings.js";
 import { EnvironmentsSettings, ServerConnectInfo } from "./EnvironmentsSettings.js";
 import { fetchInstanceInfo } from "../lib/instance.js";
-import type { InstanceInfo } from "@konductor/schema";
+import { authUserRemovalBlock, type AuthUser, type InstanceInfo } from "@konductor/schema";
 
 export type ConfigurationTab = "general" | "integrations" | "remote" | "ports" | "environments" | "features" | "project_features" | "tokens" | "auth";
 
@@ -49,7 +53,7 @@ export type ConfigurationTab = "general" | "integrations" | "remote" | "ports" |
 const TABS: Array<{ id: ConfigurationTab; label: string; note: string; scopes: ConfigurationScopeType[] }> = [
   { id: "general", label: "General", note: "Appearance", scopes: ["project", "project_space", "host"] },
   { id: "integrations", label: "Integrations", note: "Connected services", scopes: ["project", "project_space", "host"] },
-  { id: "remote", label: "Remote", note: "Port forwarding", scopes: ["project_space", "host"] },
+  { id: "remote", label: "Remote", note: "SSH and forwarding", scopes: ["project_space", "host"] },
   { id: "ports", label: "Ports", note: "Host machine", scopes: ["project_space", "host"] },
   { id: "environments", label: "Environments", note: "Host machine", scopes: ["project_space", "host"] },
   { id: "features", label: "Features", note: "Dashboard tabs", scopes: ["host"] },
@@ -121,7 +125,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
   const [registry, setRegistry] = useState<Registry | null>(null);
   const [tokens, setTokens] = useState<AccessTokenSummary[]>([]);
   const [busy, setBusy] = useState(false);
-  const { refresh: refreshAuth } = useAuth();
+  const { refresh: refreshAuth, status: auth } = useAuth();
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [issuedToken, setIssuedToken] = useState<string | null>(null);
@@ -139,6 +143,8 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
   // Which member's sets are being edited in the user list, and the draft for them.
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [editingSets, setEditingSets] = useState<UserPermissionSet[]>([]);
+  // Why the user last asked to be removed has to stay, shown under their row.
+  const [removalNotice, setRemovalNotice] = useState<{ userId: string; message: string } | null>(null);
   const [githubToken, setGithubToken] = useState("");
   // Port reservations belong to the machine, not the scope, so they load and save separately.
   const [ports, setPorts] = useState<PortSettings | null>(null);
@@ -154,6 +160,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
     setIssuedToken(null);
     setTokenProjects(scope.projectIds);
     setEditingUserId(null);
+    setRemovalNotice(null);
     setProjectFeatures(null);
     let cancelled = false;
     void Promise.all([
@@ -191,6 +198,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
 
   async function mutate(work: () => Promise<ConfigurationState>, success: string) {
     setBusy(true);
+    setRemovalNotice(null);
     setError(null);
     setMessage(null);
     try {
@@ -333,6 +341,36 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
     setEditingUserId(null);
   }
 
+  async function setUserStatus(userId: string, name: string, status: "active" | "disabled") {
+    if (status === "disabled" && !window.confirm(`Disable ${name}? Their tokens are revoked, live sessions paused, and sessions handed to you.`)) return;
+    await mutate(() => setConfigurationUserStatus(scope, userId, status), status === "disabled" ? `${name} disabled.` : `${name} enabled.`);
+  }
+
+  async function removeUser(user: AuthUser) {
+    if (!state) return;
+    const block = authUserRemovalBlock(user, state.users, state.settings.auth.enabled);
+    if (block) {
+      setRemovalNotice({ userId: user.id, message: block.message });
+      return;
+    }
+    const isSelf = user.id === auth?.principal?.user.id;
+    const isLast = state.users.length === 1;
+    const question = isSelf
+      ? `Remove your own account? Your tokens are revoked${isLast ? "." : ", your sessions go to another administrator, and you are signed out."}`
+      : `Remove ${user.display_name}? Their tokens are revoked${isLast ? "." : auth?.principal ? " and sessions handed to you." : " and sessions handed to an administrator."}`;
+    if (!window.confirm(question)) return;
+    await mutate(() => removeConfigurationUser(scope, user.id), `${user.display_name} removed.`);
+    if (isSelf) await refreshAuth();
+  }
+
+  async function setAuthentication(enabled: boolean) {
+    if (!window.confirm(enabled
+      ? "Turn on authentication? Everyone, including you, will have to sign in to use the dashboard."
+      : "Turn off authentication? Anyone who can reach this dashboard will have full access without signing in.")) return;
+    await mutate(() => saveAuthenticationEnabled(scope, enabled), enabled ? "Authentication enabled." : "Authentication disabled.");
+    await refreshAuth();
+  }
+
   async function connectGithubAccount() {
     if (!githubToken.trim()) return;
     await mutate(() => connectGitHub(scope, githubToken), "GitHub connected.");
@@ -414,13 +452,18 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
                   <h2 className="cfg__heading">Integrations</h2>
                   <p className="cfg__intro">Services available to this {scope.type === "project" ? "project" : "project space"}.</p>
                 </div>
+                <GitHubSettings
+                  projectId={scope.type === "project" ? scope.id : null}
+                  isAdmin={!auth?.principal || auth.principal.user.role === "admin"}
+                />
+                {instance?.mode !== "server" ? (<>
                 <section className="cfg__integration">
                   <div className="cfg__integration-mark" aria-hidden="true">GH</div>
                   <div className="cfg__integration-copy">
                     <h3>GitHub</h3>
                     {state.settings.integrations.github ? (
                       <p>Connected as <strong>@{state.settings.integrations.github.login}</strong>{state.settings.integrations.github.name ? ` (${state.settings.integrations.github.name})` : ""}.</p>
-                    ) : <p>Connect GitHub to let Konductor use your repository access in future workflows.</p>}
+                    ) : <p>A token for this machine's GitHub access when no gh login is available.</p>}
                   </div>
                   {state.settings.integrations.github ? <span className="cfg__connected">Connected</span> : null}
                 </section>
@@ -434,6 +477,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
                     <div className="k-actions"><button type="button" className="k-btn k-btn--primary" disabled={busy || !githubToken.trim()} onClick={() => void connectGithubAccount()}>Connect GitHub</button></div>
                   </section>
                 )}
+                </>) : null}
               </div>
             ) : null}
 
@@ -444,6 +488,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
                   <p className="cfg__intro">{instance.public_url ?? "No public URL set"}</p>
                 </div>
                 <ServerConnectInfo instance={instance} onSetUpAuthentication={() => { setTab("auth"); setMessage(null); setError(null); }} />
+                <SshAccessSettings canEdit={!auth?.principal || auth.principal.user.role === "admin"} />
               </div>
             ) : null}
 
@@ -481,6 +526,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
                 </div>
                 <div className="cfg__command"><span>Planned command</span><code>{tunnelCommand}</code></div>
                 <div className="k-actions"><button type="button" className="k-btn k-btn--primary" disabled={busy || (remote.enabled && (!remote.ssh_host || !state.settings.auth.enabled))} onClick={() => void mutate(() => saveRemoteConfiguration(scope, remote), "Remote plan saved.")}>Save remote plan</button></div>
+                <SshAccessSettings canEdit={!auth?.principal || auth.principal.user.role === "admin"} />
               </div>
             ) : null}
 
@@ -635,7 +681,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
                 </div>
                 <label className="cfg__toggle-row">
                   <span><strong>Require authentication</strong><small>{hasAdmin ? "Everyone must sign in once enabled." : "Create an administrator before enabling."}</small></span>
-                  <input type="checkbox" checked={state.settings.auth.enabled} disabled={busy || !hasAdmin} onChange={(event) => void mutate(() => saveAuthenticationEnabled(scope, event.target.checked), event.target.checked ? "Authentication enabled." : "Authentication disabled.").then(() => refreshAuth())} />
+                  <input type="checkbox" checked={state.settings.auth.enabled} disabled={busy || !hasAdmin} onChange={(event) => void setAuthentication(event.target.checked)} />
                 </label>
                 <section className="cfg__panel">
                   <h3>{state.users.length === 0 ? "Create administrator" : "Add user"}</h3>
@@ -664,14 +710,23 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
                           <div className="cfg__user-row">
                             <UserAvatar user={user} size={30} />
                             <span><strong>{user.display_name}</strong><small>{[user.email, user.profile.username ? `@${user.profile.username}` : null, user.github ? `GitHub @${user.github.login}` : null].filter(Boolean).join(" · ")}</small></span>
-                            <span className="k-tag">{user.role}</span>
+                            <span className="k-tag">{user.status === "disabled" ? "disabled" : user.role}</span>
                             <span className="cfg__permissions">{user.role === "admin" ? "Full access" : summarizePermissionSets(user.permission_sets)}</span>
                             {user.role === "member" ? (
                               editingUserId === user.id
                                 ? <button type="button" className="k-btn k-btn--sm k-btn--ghost" disabled={busy} onClick={() => setEditingUserId(null)}>Cancel</button>
                                 : <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={() => startEditingSets(user.id, user.permission_sets)}>Edit</button>
                             ) : <span />}
+                            <span className="cfg__user-actions">
+                              {user.id !== auth?.principal?.user.id ? (
+                                <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={() => void setUserStatus(user.id, user.display_name, user.status === "disabled" ? "active" : "disabled")}>{user.status === "disabled" ? "Enable" : "Disable"}</button>
+                              ) : null}
+                              <button type="button" className="k-btn k-btn--sm k-btn--danger" disabled={busy} onClick={() => void removeUser(user)}>Remove</button>
+                            </span>
                           </div>
+                          {removalNotice?.userId === user.id ? (
+                            <div className="perm__inline"><div className="k-callout k-callout--warning" role="alert">{removalNotice.message}</div></div>
+                          ) : null}
                           {editingUserId === user.id ? (
                             <div className="perm__inline">
                               <PermissionSetsEditor sets={editingSets} projects={projects} disabled={busy} onChange={setEditingSets} />

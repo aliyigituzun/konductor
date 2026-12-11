@@ -1,14 +1,18 @@
 import type React from "react";
 import { useMemo } from "react";
-import type { EnvironmentKind, SessionVisibility, TransportKind } from "@konductor/schema";
+import type { EnforcementLevel, EnvironmentKind, ReasoningEffort, SessionVisibility, TransportKind } from "@konductor/schema";
+import { adapterLabel, effortLabel, enforcementLabel } from "../../lib/labels.js";
+import { previewPolicy, profileCapabilities } from "./helpers.js";
 import type { AdapterInfo } from "../../lib/registry.js";
 import type { EnvironmentProviderInfo } from "../../lib/sessions.js";
 import { ENVIRONMENT_KINDS, environmentLabel, transportLabel } from "../sessions/timeline.js";
-import type { AgentProfile, FeatureItem, FeaturePhase, LaunchMode, PromptPack, TodoItem } from "../../lib/types.js";
+import type { AgentProfile, FeatureItem, FeaturePhase, LaunchMode, PromptPack, ProviderConnection, TodoItem } from "../../lib/types.js";
 import { linkedPhaseIds } from "../../lib/featureFilters.js";
-import { describeModel } from "./AgentProfilesPanel.js";
+import { activeConnection, describeModel, modelName, profileProvider } from "../../lib/models.js";
+import { ModelField } from "./ModelField.js";
 import { PromptPackField } from "./PromptPackField.js";
 import { ContextPickerField } from "./ContextPickerField.js";
+import { ChevronRightIcon } from "../icons.js";
 
 export interface LaunchDraft {
   profileId: string;
@@ -16,6 +20,8 @@ export interface LaunchDraft {
   /** Orchestrator limits as typed; blank falls back to the profile's defaults at launch. */
   maxSubagents: string;
   subagentModel: string;
+  /** Model for this run; blank keeps the profile's. */
+  model: string;
   slug: string;
   prompt: string;
   packIds: string[];
@@ -27,6 +33,18 @@ export interface LaunchDraft {
   environmentKind: EnvironmentKind | "";
   transport: TransportKind | "auto";
   visibility: SessionVisibility;
+  /** Run overrides; blank keeps the profile's own setting. */
+  effort: ReasoningEffort | "";
+  maxBudgetUsd: string;
+  maxTurns: string;
+}
+
+/** Run-override numbers as the host will read them; undefined when blank, null when invalid. */
+export function parseRunLimit(value: string, integer: boolean): number | undefined | null {
+  if (!value.trim()) return undefined;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed <= 0 || (integer && !Number.isInteger(parsed)) || parsed > 10_000) return null;
+  return parsed;
 }
 
 export const MAX_SUBAGENTS_LIMIT = 32;
@@ -66,6 +84,8 @@ export function phaseSelection(phaseId: string, todos: TodoItem[], features: Lau
 }
 
 interface LaunchAgentFormProps {
+  projectId: string;
+  providerConnections: ProviderConnection[];
   profiles: AgentProfile[];
   promptPacks: PromptPack[];
   phases: FeaturePhase[];
@@ -98,6 +118,8 @@ interface LaunchAgentFormProps {
  * cannot start, and saying so up front beats a 400 from the host.
  */
 export function LaunchAgentForm({
+  projectId,
+  providerConnections,
   profiles,
   promptPacks,
   phases,
@@ -116,6 +138,8 @@ export function LaunchAgentForm({
 }: LaunchAgentFormProps) {
   const profile = profiles.find((item) => item.id === draft.profileId) ?? profiles[0] ?? null;
   const adapter = profile ? adapters.find((item) => item.id === profile.adapter) ?? null : null;
+  const provider = profile ? profileProvider(profile, adapter) : null;
+  const connection = activeConnection(providerConnections, adapter?.id, provider?.id, profile?.provider_connection_id);
   const blocker = (() => {
     if (!profile) return "No agent profiles configured.";
     if (!adapter) return `Adapter "${profile.adapter}" is not installed.`;
@@ -129,178 +153,247 @@ export function LaunchAgentForm({
     if (draft.mode === "orchestrator" && draft.maxSubagents.trim() && parseMaxSubagents(draft.maxSubagents) === null) {
       return `Max subagents must be 1–${MAX_SUBAGENTS_LIMIT}.`;
     }
+    if (parseRunLimit(draft.maxBudgetUsd, false) === null) return "Spend limit must be a positive amount up to $10,000.";
+    if (parseRunLimit(draft.maxTurns, true) === null) return "Turn limit must be a whole number from 1 to 10,000.";
     return null;
   })();
+
+  // Limits labelled with what will hold them on the transport this launch expects.
+  const caps = adapter && profile
+    ? profileCapabilities(adapter, {
+      transport: draft.transport !== "auto" ? draft.transport : profile.transport,
+      environment: draft.environmentKind || profile.environment,
+    })
+    : null;
+  const effectiveBudget = parseRunLimit(draft.maxBudgetUsd, false) ?? profile?.limits?.max_budget_usd ?? null;
+  const effectiveTurns = parseRunLimit(draft.maxTurns, true) ?? profile?.limits?.max_turns ?? null;
+  const policy = caps ? previewPolicy(caps, {
+    max_budget_usd: effectiveBudget,
+    max_turns: effectiveTurns,
+    max_subagents: draft.mode === "orchestrator" ? parseMaxSubagents(draft.maxSubagents) ?? profile?.orchestration?.max_subagents ?? 4 : null,
+  }) : null;
 
   const update = (patch: Partial<LaunchDraft>) => onChange({ ...draft, ...patch });
   // The profile's defaults are copied into the fields, not read through at launch,
   // so what the operator sees is exactly what is sent.
   const selectProfile = (profileId: string) => {
     const next = profiles.find((item) => item.id === profileId) ?? null;
-    update({ profileId, ...(draft.mode === "orchestrator" ? orchestrationDefaults(next) : {}) });
+    // A model picked for one profile means nothing to another provider.
+    update({ profileId, model: "", ...(draft.mode === "orchestrator" ? orchestrationDefaults(next) : {}) });
   };
   const selectMode = (mode: LaunchMode) => {
     if (mode === draft.mode) return;
     update({ mode, ...(mode === "orchestrator" && !draft.maxSubagents && !draft.subagentModel ? orchestrationDefaults(profile) : {}) });
   };
-  const subagentModels = (() => {
-    const provider =
-      adapter?.providers.find((item) => item.id === profile?.provider) ??
-      (profile?.provider ? null : adapter?.providers[0] ?? null);
-    return provider?.models ?? [];
-  })();
   const selectPhase = (phaseId: string) => update({ phaseId, ...(phaseId ? phaseSelection(phaseId, todos, features) : { todoIds: [], featureItemIds: [] }) });
   const phaseCounts = useMemo(() => new Map(phases.map((phase) => {
     const selection = phaseSelection(phase.id, todos, features);
     return [phase.id, `${selection.todoIds.length} to-do${selection.todoIds.length === 1 ? "" : "s"} · ${selection.featureItemIds.length} feature${selection.featureItemIds.length === 1 ? "" : "s"}`];
   })), [phases, todos, features]);
 
+  const optionsSummary = [
+    draft.mode === "orchestrator" ? "Orchestrator" : "",
+    draft.environmentKind ? environmentLabel(draft.environmentKind) : "",
+    draft.transport !== "auto" ? transportLabel(draft.transport) : "",
+    draft.packIds.length ? `${draft.packIds.length} prompt pack${draft.packIds.length === 1 ? "" : "s"}` : "",
+  ].filter(Boolean).join(", ");
+
   return (
-    <section className="k-section">
-      <div className="k-section__header launch__header">
-        <span className="launch__header-start">Launch{status}</span>
-        <div className="k-seg launch__mode" role="tablist" aria-label="Launch mode">
-          {MODES.map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              role="tab"
-              aria-selected={draft.mode === mode.id}
-              className={`k-seg__btn${draft.mode === mode.id ? " k-seg__btn--active" : ""}`}
-              onClick={() => selectMode(mode.id)}
-            >
-              {mode.label}
-            </button>
-          ))}
-        </div>
-        <span className="launch__header-end">
-          <button type="button" className="k-btn k-btn--ghost k-btn--sm" onClick={onOpenConfiguration}>Profiles</button>
-        </span>
+    <section className="k-section composer" aria-labelledby="composer-title">
+      <div className="composer__head">
+        <h2 id="composer-title" className="k-title">Start an agent</h2>
+        {status}
       </div>
-      <div className="k-section__body" style={{ display: "grid", gap: 12 }}>
-        {profiles.length > 1 ? (
+      <textarea
+        id="launch-prompt"
+        className="k-textarea composer__prompt"
+        aria-label="What should an agent do?"
+        placeholder="What should an agent do?"
+        value={draft.prompt}
+        onChange={(event) => update({ prompt: event.target.value })}
+      />
+
+      <div className="composer__attach">
+            <ContextPickerField
+              label="To-dos"
+              addLabel="Add to-do"
+              searchLabel="Search to-dos"
+              options={todos.map((todo) => ({ id: todo.id, title: todo.title, detail: `${todo.kind === "asset_request" ? "asset request · " : ""}${todo.status}${todo.related_asset_ids.length ? ` · ${todo.related_asset_ids.length} asset${todo.related_asset_ids.length === 1 ? "" : "s"}` : ""}` }))}
+              selected={draft.todoIds}
+              onChange={(todoIds) => update({ todoIds })}
+              hint="Linked features and assets are included."
+            />
+            <ContextPickerField
+              label="Features"
+              addLabel="Add feature"
+              searchLabel="Search features"
+              options={features.map((feature) => ({ id: feature.id, title: feature.title, detail: `${feature.categoryTitle} · ${feature.status}` }))}
+              selected={draft.featureItemIds}
+              onChange={(featureItemIds) => update({ featureItemIds })}
+              hint="Shared as context, not as work."
+            />
+
+            {phases.length > 0 && (todos.length > 0 || features.length > 0) ? (
+              <div className="k-field">
+                <label className="k-label" htmlFor="launch-phase">Phase</label>
+                <select id="launch-phase" className="k-select" value={draft.phaseId} onChange={(event) => selectPhase(event.target.value)}>
+                  <option value="">Select phase</option>
+                  {phases.map((phase) => (
+                    <option key={phase.id} value={phase.id}>{phase.title} · {phaseCounts.get(phase.id)}</option>
+                  ))}
+                </select>
+                <span className="k-note">Adds the phase’s open to-dos and features.</span>
+              </div>
+            ) : null}
+
+      </div>
+
+      {profile ? (
+        <div className="composer__agent">
           <div className="k-field">
             <label className="k-label" htmlFor="launch-profile">Profile</label>
-            <select id="launch-profile" className="k-select" value={profile?.id ?? ""} onChange={(event) => selectProfile(event.target.value)}>
-              {profiles.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.title} · {describeModel(item, adapter)}{item.worktree ? " · worktree" : ""}
-                </option>
-              ))}
+            <select id="launch-profile" className="k-select" value={profile.id} onChange={(event) => selectProfile(event.target.value)}>
+              {profiles.map((item) => {
+                const harness = adapters.find((candidate) => candidate.id === item.adapter) ?? null;
+                return (
+                  <option key={item.id} value={item.id}>
+                    {item.title} · {describeModel(item, harness)}{item.worktree ? " · worktree" : ""}
+                  </option>
+                );
+              })}
             </select>
+            <span className="k-note">{[adapterLabel(profile.adapter), provider?.title ?? profile.provider, connection?.title].filter(Boolean).join(" · ")}</span>
           </div>
-        ) : profile ? (
-          <div className="k-field">
-            <span className="k-label">Profile</span>
-            <div className="k-input launch__profile" title={`${profile.title} · ${describeModel(profile, adapter)}`}>
-              <strong className="k-truncate">{profile.title}</strong>
-              <span className="k-row__meta k-truncate">{describeModel(profile, adapter)}{profile.worktree ? " · worktree" : ""}</span>
-            </div>
-          </div>
-        ) : null}
+          <ModelField
+            id="launch-model"
+            label="Model"
+            projectId={projectId}
+            value={draft.model || profile.model || ""}
+            onChange={(model) => update({ model: model === profile.model ? "" : model })}
+            provider={provider}
+            connection={connection}
+            blankLabel={profile.model ? `Profile (${modelName(provider?.models ?? [], profile.model, provider?.id)})` : "Harness default"}
+            disabled={caps?.model_selection === "unsupported"}
+          />
+        </div>
+      ) : null}
 
-        {draft.mode === "orchestrator" ? (
-          <div className="k-field">
-            <div className="launch__orchestration">
+      <details className="composer__options">
+        <summary>
+          <ChevronRightIcon className="k-chevron" />
+          Options
+          {optionsSummary ? <span className="composer__summary">{optionsSummary}</span> : null}
+        </summary>
+        <div className="composer__options-body">
+          <div className="k-actions">
+            <div className="k-seg" role="group" aria-label="Launch mode">
+              {MODES.map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  aria-pressed={draft.mode === mode.id}
+                  className={`k-seg__btn${draft.mode === mode.id ? " k-seg__btn--active" : ""}`}
+                  onClick={() => selectMode(mode.id)}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="k-btn k-btn--ghost k-btn--sm" onClick={onOpenConfiguration}>Edit profiles</button>
+          </div>
+            {draft.mode === "orchestrator" ? (
               <div className="k-field">
-                <label className="k-label" htmlFor="launch-max-subagents">Max subagents</label>
+                <div className="launch__orchestration">
+                  <div className="k-field">
+                    <label className="k-label" htmlFor="launch-max-subagents">Max subagents</label>
+                    <input
+                      id="launch-max-subagents"
+                      className="k-input"
+                      type="number"
+                      min={1}
+                      max={MAX_SUBAGENTS_LIMIT}
+                      step={1}
+                      value={draft.maxSubagents}
+                      onChange={(event) => update({ maxSubagents: event.target.value })}
+                    />
+                  </div>
+                  <ModelField
+                    id="launch-subagent-model"
+                    label="Subagent model"
+                    projectId={projectId}
+                    value={draft.subagentModel}
+                    onChange={(subagentModel) => update({ subagentModel })}
+                    provider={provider}
+                    connection={connection}
+                    blankLabel="Same as orchestrator"
+                  />
+                </div>
+                <LimitTag level={policy?.subagent_enforcement ?? null} />
+              </div>
+            ) : null}
+
+            <div className="launch__limits">
+              <div className="k-field">
+                <label className="k-label" htmlFor="launch-effort">Effort</label>
+                <select
+                  id="launch-effort"
+                  className="k-select"
+                  value={draft.effort}
+                  onChange={(event) => update({ effort: event.target.value as ReasoningEffort | "" })}
+                  disabled={!caps || caps.effort_levels.length === 0}
+                >
+                  <option value="">{profile?.effort ? `Profile (${effortLabel(profile.effort)})` : "Profile default"}</option>
+                  {(caps?.effort_levels ?? []).map((level) => <option key={level} value={level}>{effortLabel(level)}</option>)}
+                </select>
+              </div>
+              <div className="k-field">
+                <label className="k-label" htmlFor="launch-budget">Spend limit (USD)</label>
                 <input
-                  id="launch-max-subagents"
+                  id="launch-budget"
+                  className="k-input"
+                  type="number"
+                  min={0.01}
+                  step={0.5}
+                  placeholder={profile?.limits?.max_budget_usd ? `Profile ($${profile.limits.max_budget_usd})` : "None"}
+                  value={draft.maxBudgetUsd}
+                  onChange={(event) => update({ maxBudgetUsd: event.target.value })}
+                />
+                <LimitTag level={policy?.budget_enforcement ?? null} />
+              </div>
+              <div className="k-field">
+                <label className="k-label" htmlFor="launch-turns">Turns per message</label>
+                <input
+                  id="launch-turns"
                   className="k-input"
                   type="number"
                   min={1}
-                  max={MAX_SUBAGENTS_LIMIT}
                   step={1}
-                  value={draft.maxSubagents}
-                  onChange={(event) => update({ maxSubagents: event.target.value })}
+                  placeholder={profile?.limits?.max_turns ? `Profile (${profile.limits.max_turns})` : "None"}
+                  value={draft.maxTurns}
+                  onChange={(event) => update({ maxTurns: event.target.value })}
                 />
-              </div>
-              <div className="k-field">
-                <label className="k-label" htmlFor="launch-subagent-model">Subagent model</label>
-                <input
-                  id="launch-subagent-model"
-                  className="k-input"
-                  list="launch-subagent-model-options"
-                  placeholder="same as orchestrator"
-                  value={draft.subagentModel}
-                  onChange={(event) => update({ subagentModel: event.target.value })}
-                  autoComplete="off"
-                />
-                <datalist id="launch-subagent-model-options">
-                  {subagentModels.map((model) => (
-                    <option key={model.id} value={model.id}>{model.title ?? model.id}</option>
-                  ))}
-                </datalist>
+                <LimitTag level={policy?.turn_enforcement ?? null} />
               </div>
             </div>
-            {adapter ? (
-              <span className="k-note">
-                {adapter.subagents?.model_env
-                  ? <>Sets <code>{adapter.subagents.model_env}</code> for {adapter.title}. The brief carries both limits.</>
-                  : <>{adapter.title} declares no subagent model hook; the brief still carries both limits.</>}
-              </span>
+
+            <div className="k-field">
+              <label className="k-label" htmlFor="launch-slug">Name</label>
+              <input id="launch-slug" className="k-input" placeholder="optional, e.g. login-fix" value={draft.slug} onChange={(event) => update({ slug: event.target.value })} />
+            </div>
+
+            {sessionOptions ? (
+              <SessionLaunchFields
+                draft={draft}
+                adapter={adapter}
+                options={sessionOptions}
+                onChange={update}
+              />
             ) : null}
-          </div>
-        ) : null}
 
-        <div className="k-field">
-          <label className="k-label" htmlFor="launch-slug">Name</label>
-          <input id="launch-slug" className="k-input" placeholder="optional, e.g. login-fix" value={draft.slug} onChange={(event) => update({ slug: event.target.value })} />
+            <PromptPackField packs={promptPacks} selected={draft.packIds} onChange={(packIds) => update({ packIds })} />
+
         </div>
-
-        {sessionOptions ? (
-          <SessionLaunchFields
-            draft={draft}
-            adapter={adapter}
-            options={sessionOptions}
-            onChange={update}
-          />
-        ) : null}
-
-        <PromptPackField packs={promptPacks} selected={draft.packIds} onChange={(packIds) => update({ packIds })} />
-
-        {phases.length > 0 && (todos.length > 0 || features.length > 0) ? (
-          <div className="k-field">
-            <label className="k-label" htmlFor="launch-phase">Phase</label>
-            <select id="launch-phase" className="k-select" value={draft.phaseId} onChange={(event) => selectPhase(event.target.value)}>
-              <option value="">Select phase</option>
-              {phases.map((phase) => (
-                <option key={phase.id} value={phase.id}>{phase.title} · {phaseCounts.get(phase.id)}</option>
-              ))}
-            </select>
-            <span className="k-note">Adds the phase’s open to-dos and features.</span>
-          </div>
-        ) : null}
-
-        <ContextPickerField
-          label="To-dos"
-          addLabel="Add to-do"
-          searchLabel="Search to-dos"
-          options={todos.map((todo) => ({ id: todo.id, title: todo.title, detail: `${todo.kind === "asset_request" ? "asset request · " : ""}${todo.status}${todo.related_asset_ids.length ? ` · ${todo.related_asset_ids.length} asset${todo.related_asset_ids.length === 1 ? "" : "s"}` : ""}` }))}
-          selected={draft.todoIds}
-          onChange={(todoIds) => update({ todoIds })}
-          hint="Linked features and assets are included."
-        />
-        <ContextPickerField
-          label="Features"
-          addLabel="Add feature"
-          searchLabel="Search features"
-          options={features.map((feature) => ({ id: feature.id, title: feature.title, detail: `${feature.categoryTitle} · ${feature.status}` }))}
-          selected={draft.featureItemIds}
-          onChange={(featureItemIds) => update({ featureItemIds })}
-          hint="Shared as context, not as work."
-        />
-
-        <div className="k-field">
-          <label className="k-label" htmlFor="launch-prompt">Task</label>
-          <textarea
-            id="launch-prompt"
-            className="k-textarea"
-            placeholder="What should this agent do?"
-            value={draft.prompt}
-            onChange={(event) => update({ prompt: event.target.value })}
-          />
-        </div>
+      </details>
 
         {blocker ? <div className="k-callout k-callout--warning">{blocker}</div> : null}
 
@@ -326,22 +419,27 @@ export function LaunchAgentForm({
           </p>
         ) : null}
 
-        <div className="k-actions">
+        <div className="composer__foot">
           <button
             type="button"
-            className="k-btn k-btn--primary"
+            className="k-btn k-btn--primary k-btn--lg"
             disabled={submitting || !!blocker || !draft.prompt.trim()}
             onClick={onSubmit}
           >
-            {submitting ? "Starting…" : draft.mode === "orchestrator" ? "Start orchestrator" : "Start agent"}
+            {submitting ? "Starting…" : draft.mode === "orchestrator" ? "Start an orchestrator" : "Start an agent"}
           </button>
         </div>
-      </div>
     </section>
   );
 }
 
 const TMUX_ONLY_NOTE = "Runs in a terminal";
+
+function LimitTag({ level }: { level: EnforcementLevel | null }) {
+  if (!level) return null;
+  const tone = level === "native" || level === "konductor" ? "success" : level === "none" ? "danger" : "warning";
+  return <span className={`k-tag k-tag--${tone}`}>{enforcementLabel(level)}</span>;
+}
 
 function SessionLaunchFields({ draft, adapter, options, onChange }: {
   draft: LaunchDraft;

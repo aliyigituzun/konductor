@@ -42,3 +42,9 @@ export function resetLoginThrottle(): void {
   buckets.clear();
   total = [];
 }
+
+/** Operator-facing wait time for a throttled attempt, e.g. "Try again in about 2 minutes." */
+export function retryHint(retryAfterSeconds: number): string {
+  const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  return `Try again in about ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
+}

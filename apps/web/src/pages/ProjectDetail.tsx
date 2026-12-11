@@ -1,6 +1,7 @@
-import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import {
+  approvalIdOf,
   createProjectFeatureCategory,
   createProjectFeature,
   createProjectTodo,
@@ -13,19 +14,18 @@ import {
   updateProjectFeature,
   updateProjectTodo,
   type ProjectData,
+  type StartRunPayload,
 } from "../lib/registry.js";
 import { AppContext } from "../AppContext.js";
 import { useFeatureFlags } from "../FeatureFlagsContext.js";
-import { isTabEnabled, type DashboardTabId } from "../lib/tabs.js";
-import { StatusStrip } from "../components/StatusStrip.js";
-import { StatusNav, type StatusNavItem } from "../components/StatusNav.js";
-import { BlockersPanel } from "../components/BlockersPanel.js";
-import { DecisionsPanel } from "../components/decisions/DecisionsPanel.js";
+import { agentView, isDashboardTab, isTabEnabled, migrateTabParams, planView, type AgentView, type DashboardTabId, type PlanView } from "../lib/tabs.js";
+import { useAuth } from "../AuthContext.js";
+import { NowPage } from "../components/now/NowPage.js";
+import { PlanHeader } from "../components/PlanHeader.js";
 import { TokenUsagePanel } from "../components/TokenUsagePanel.js";
 import { ActivityPanel } from "../components/ActivityPanel.js";
 import { FeaturesPanel } from "../components/FeaturesPanel.js";
 import { ProjectFilesPanel } from "../components/project-files/ProjectFilesPanel.js";
-import { UpdatesFeed } from "../components/UpdatesFeed.js";
 import { AgentsPanel } from "../components/AgentsPanel.js";
 import { ProjectInfoModal } from "../components/ProjectInfoModal.js";
 import { AssetManagerPanel } from "../components/AssetManagerPanel.js";
@@ -33,10 +33,17 @@ import { ReviewsPanel } from "../components/ReviewsPanel.js";
 import { TodosPanel } from "../components/TodosPanel.js";
 import { ConfigurationDialog, type ConfigurationTab } from "../components/ConfigurationDialog.js";
 import { MemoryPanel } from "../components/memory/MemoryPanel.js";
+import { ApprovalsPanel } from "../components/approvals/ApprovalsPanel.js";
 import { SessionDialog } from "../components/sessions/SessionDialog.js";
-import { listSessions } from "../lib/sessions.js";
-import type { Session } from "@konductor/schema";
+import { listEnvironments, listSessions } from "../lib/sessions.js";
+import { listApprovals } from "../lib/approvals.js";
+import { START_HOLD_MS, atLeast } from "../lib/launch.js";
+import type { RunSummary } from "../lib/types.js";
+import { LaunchApprovalDialog } from "../components/approvals/LaunchApprovalDialog.js";
+import type { ApprovalRequest, EnvironmentKind, Session } from "@konductor/schema";
 import "./ProjectDetail.css";
+import { ErrorState, NotFoundState } from "../components/ErrorNotice.js";
+import { describeError } from "../lib/errors.js";
 
 // The visual Markdown editor includes optional code, math, and media tooling;
 // loading it only for the Docs tab keeps the operational dashboard lean.
@@ -45,24 +52,39 @@ const DocsPanel = React.lazy(() => import("../components/docs/DocsPanel.js").the
 export function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { setProjectName, setProjectFeatures, projectFeatures } = useContext(AppContext);
+  const { setProjectName, setProjectFeatures, projectFeatures, setNeedYouCount } = useContext(AppContext);
+  const { status: authStatus } = useAuth();
 
   const [data, setData] = useState<ProjectData | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [showInfo, setShowInfo] = useState(false);
   const [refreshToken, setRefreshToken] = useState(0);
   /** Null when the host has no session API; exact usage then falls back to telemetry. */
   const [sessions, setSessions] = useState<Session[] | null>(null);
+  /** Pending approval requests for the Needs you list and the header pill. */
+  const [approvals, setApprovals] = useState<ApprovalRequest[] | null>(null);
+  const [environments, setEnvironments] = useState<Map<string, EnvironmentKind>>(new Map());
   const openSessionId = searchParams.get("session");
+  /** The launch whose approval and start are being followed. */
+  const [launchApprovalId, setLaunchApprovalId] = useState<string | null>(null);
 
   const features = useFeatureFlags();
-  const requestedTab = (searchParams.get("tab") ?? "status") as DashboardTabId;
+  const rawTab = searchParams.get("tab");
+  const requestedTab: DashboardTabId = isDashboardTab(rawTab) ? rawTab : "now";
   // A disabled feature's tab has no nav button, but its URL still works unless we
   // fall back here too — otherwise a stale/typed-in link renders a "removed" panel.
-  const activeTab = isTabEnabled(requestedTab, features, projectFeatures) ? requestedTab : "status";
+  const activeTab = isTabEnabled(requestedTab, features, projectFeatures) ? requestedTab : "now";
+  const currentPlanView = planView(searchParams.get("view"));
+  const currentAgentView = agentView(searchParams.get("view"));
+  const showDetails = searchParams.get("info") === "1" && (features?.docs_manager_enabled ?? true);
   const configurationOpen = searchParams.has("config");
-  const statusScroller = useRef<HTMLDivElement>(null);
+
+  // Links from the nine-tab dashboard (?tab=status, features, todos, memory, approvals, files).
+  useEffect(() => {
+    const migrated = migrateTabParams(searchParams);
+    if (migrated) setSearchParams(migrated, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   // Each tab is its own page; carrying the previous tab's scroll offset over reads
   // as a glitch.
@@ -71,7 +93,7 @@ export function ProjectDetail() {
   }, [activeTab]);
 
   useEffect(() => {
-    if (activeTab === requestedTab) return;
+    if (activeTab === requestedTab || migrateTabParams(searchParams)) return;
     setSearchParams((prev) => {
       const next = new URLSearchParams(prev);
       next.delete("tab");
@@ -79,9 +101,10 @@ export function ProjectDetail() {
     }, { replace: true });
   }, [activeTab, requestedTab]);
 
+  // Without the docs manager, Project details is just the paths dialog.
   useEffect(() => {
-    if (searchParams.get("info") === "1") setShowInfo(true);
-  }, [searchParams]);
+    if (searchParams.get("info") === "1" && !(features?.docs_manager_enabled ?? true)) setShowInfo(true);
+  }, [searchParams, features]);
 
   async function loadProject(projectId: string) {
     const project = await fetchProject(projectId);
@@ -93,7 +116,7 @@ export function ProjectDetail() {
   useEffect(() => {
     if (!id) return;
     loadProject(id)
-      .catch((e: unknown) => setError(formatApiError(e)))
+      .catch((e: unknown) => setError(e))
       .finally(() => setLoading(false));
     return () => {
       setProjectName(null);
@@ -107,6 +130,58 @@ export function ProjectDetail() {
     listSessions(id).then((next) => { if (!cancelled) setSessions(next); }).catch(() => { if (!cancelled) setSessions(null); });
     return () => { cancelled = true; };
   }, [id, refreshToken, openSessionId]);
+
+  const loadApprovals = useCallback(async () => {
+    if (!id) return;
+    try {
+      setApprovals(await listApprovals({ project_id: id, status: "pending" }));
+    } catch {
+      setApprovals(null);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    void loadApprovals();
+    const timer = window.setInterval(() => void loadApprovals(), 10_000);
+    return () => window.clearInterval(timer);
+  }, [loadApprovals, openSessionId]);
+
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    listEnvironments(id)
+      .then((records) => { if (!cancelled) setEnvironments(new Map(records.map((record) => [record.id, record.kind]))); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [id, refreshToken]);
+
+  // Sessions change on their own; the score re-reads the list while Now is open.
+  useEffect(() => {
+    if (!id || activeTab !== "now") return;
+    const timer = window.setInterval(() => {
+      listSessions(id).then(setSessions).catch(() => undefined);
+    }, 15_000);
+    return () => window.clearInterval(timer);
+  }, [id, activeTab]);
+
+  const needYouCount = (approvals?.length ?? 0)
+    + (data?.decisions ?? []).filter((decision) => decision.status === "open").length
+    + (data?.status?.issues.blockers.length ?? 0);
+  useEffect(() => {
+    setNeedYouCount(needYouCount);
+  }, [needYouCount, setNeedYouCount]);
+  useEffect(() => () => setNeedYouCount(0), [setNeedYouCount]);
+
+  function setParams(patch: Record<string, string | null>) {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      for (const [key, value] of Object.entries(patch)) {
+        if (value === null) next.delete(key);
+        else next.set(key, value);
+      }
+      return next;
+    });
+  }
 
   function setSessionParam(sessionId: string | null) {
     setSearchParams((prev) => {
@@ -123,39 +198,67 @@ export function ProjectDetail() {
     setRefreshToken((current) => current + 1);
   }
 
-  const navItems = useMemo<StatusNavItem[]>(() => {
-    const snap = data?.status ?? null;
-    const updates = data?.updates ?? [];
-    const telemetry = data?.telemetry ?? null;
-    const openDecisions = (data?.decisions ?? []).filter((decision) => decision.status === "open").length;
-    if (!snap) return [];
-    const items: StatusNavItem[] = [
-      { id: "sec-updates", label: "Updates", count: updates.length },
-    ];
-    if (snap.issues.blockers.length > 0) items.push({ id: "sec-blockers", label: "Blockers", count: snap.issues.blockers.length, tone: "danger" });
-    items.push({ id: "sec-decisions", label: "Decisions", count: openDecisions, ...(openDecisions > 0 ? { tone: "warning" as const } : {}) });
-    if (snap.issues.external_dependencies.length > 0) items.push({ id: "sec-dependencies", label: "Dependencies", count: snap.issues.external_dependencies.length });
-    items.push({ id: "sec-tokens", label: "Model usage" });
-    if (telemetry && (telemetry.top_tools.length > 0 || telemetry.top_files.length > 0)) items.push({ id: "sec-activity", label: "Activity" });
-    return items;
-  }, [data]);
+  function showLaunchApproval(approvalId: string) {
+    setLaunchApprovalId(approvalId);
+    void loadApprovals();
+  }
+
+  /** Null when the launch waits for approval; its dialog opens instead. */
+  async function startRun(payload: Omit<StartRunPayload, "source">): Promise<RunSummary | null> {
+    try {
+      const run = await atLeast(START_HOLD_MS, startProjectRun(id!, { ...payload, source: "dashboard" }));
+      await refreshProject();
+      return run;
+    } catch (err) {
+      const approvalId = approvalIdOf(err);
+      if (!approvalId) throw err;
+      showLaunchApproval(approvalId);
+      return null;
+    }
+  }
+
+
+  function retryLoad() {
+    if (!id) return;
+    setError(null);
+    setLoading(true);
+    loadProject(id)
+      .catch((event: unknown) => setError(event))
+      .finally(() => setLoading(false));
+  }
 
   if (loading) return <p className="k-loading">Loading…</p>;
-  if (error) return <p className="k-error" style={{ padding: 16 }}>{error}</p>;
-  if (!data) return <p className="k-error" style={{ padding: 16 }}>Project not found.</p>;
+  if (error) {
+    return describeError(error).category === "not_found"
+      ? <NotFoundState what="project" />
+      : <ErrorState error={error} onRetry={retryLoad} />;
+  }
+  if (!data) return <NotFoundState what="project" />;
 
   const { entry, status: snap, telemetry, updates = [] } = data;
-  const activeRuns = data.runs.filter((run) => run.status === "running" || run.status === "queued").length;
+  const planHeader = (view: PlanView) => (actions: React.ReactNode) => (
+    <PlanHeader view={view} onView={(next) => setParams({ view: next })} actions={view === "features" ? actions : undefined}>
+      {view === "todos" ? actions : null}
+    </PlanHeader>
+  );
+  const startAgent = (attach: { features?: string[]; todos?: string[] } = {}) => setParams({
+    tab: "agents",
+    view: null,
+    features: attach.features?.length ? attach.features.join(",") : null,
+    todos: attach.todos?.length ? attach.todos.join(",") : null,
+  });
 
   let content: React.ReactNode;
-  if (activeTab === "docs") {
-    content = <React.Suspense fallback={<p className="k-loading">Loading docs…</p>}><DocsPanel projectId={entry.id} /></React.Suspense>;
-  } else if (activeTab === "files") {
+  if (showDetails) {
     content = <ProjectFilesPanel projectId={entry.id} />;
-  } else if (activeTab === "features") {
+  } else if (activeTab === "docs") {
+    content = <React.Suspense fallback={<p className="k-loading">Loading docs…</p>}><DocsPanel projectId={entry.id} /></React.Suspense>;
+  } else if (activeTab === "plan" && currentPlanView === "features") {
     content = (
       <FeaturesPanel
         projectId={entry.id}
+        renderHeader={planHeader("features")}
+        onStartAgent={(featureIds) => startAgent({ features: featureIds })}
         snap={snap}
         config={data.config}
         runs={data.runs}
@@ -187,17 +290,14 @@ export function ProjectDetail() {
           await reorderProjectFeaturePhases(entry.id, phaseIds);
           await refreshProject();
         }}
-        onStartRun={async (payload) => {
-          const run = await startProjectRun(entry.id, { ...payload, source: "dashboard" });
-          await refreshProject();
-          return run;
-        }}
+        onStartRun={startRun}
       />
     );
-  } else if (activeTab === "todos") {
+  } else if (activeTab === "plan") {
     content = (
       <TodosPanel
         projectId={entry.id}
+        renderHeader={planHeader("todos")}
         snap={snap}
         config={data.config}
         onCreate={async (payload) => {
@@ -209,72 +309,75 @@ export function ProjectDetail() {
           await updateProjectTodo(entry.id, todoId, payload);
           await refreshProject();
         }}
-        onStartRun={async (payload) => {
-          const run = await startProjectRun(entry.id, { ...payload, source: "dashboard" });
-          await refreshProject();
-          return run;
-        }}
+        onStartRun={startRun}
       />
     );
   } else if (activeTab === "agents") {
-    content = (
-      <AgentsPanel
-        projectId={entry.id}
-        config={data.config}
-        status={snap}
-        initialRuns={data.runs}
-        refreshToken={refreshToken}
-        onDataChange={refreshProject}
-        renderConfiguration={false}
+    const agentViewSwitch = (
+      <AgentsViewSwitch
+        view={currentAgentView}
+        waiting={approvals?.length ?? 0}
+        onView={(view: AgentView) => setParams({ view: view === "sessions" ? null : view, approval: null })}
       />
     );
-  } else if (activeTab === "memory") {
-    content = <div className="k-page"><MemoryPanel projectId={entry.id} onOpenSession={(sessionId) => setSessionParam(sessionId)} /></div>;
+    if (currentAgentView === "approvals") {
+      content = <div className="k-sheetpage">{agentViewSwitch}<ApprovalsPanel projectId={entry.id} focusId={searchParams.get("approval")} onOpenSession={(sessionId) => setSessionParam(sessionId)} /></div>;
+    } else if (currentAgentView === "memory") {
+      content = <div className="k-sheetpage">{agentViewSwitch}<MemoryPanel projectId={entry.id} onOpenSession={(sessionId) => setSessionParam(sessionId)} /></div>;
+    } else {
+      content = (
+        <AgentsPanel
+          projectId={entry.id}
+          config={data.config}
+          status={snap}
+          initialRuns={data.runs}
+          onApprovalRequired={showLaunchApproval}
+          refreshToken={refreshToken}
+          onDataChange={refreshProject}
+          renderConfiguration={false}
+          header={agentViewSwitch}
+          footer={(
+            <>
+              <TokenUsagePanel
+                telemetry={telemetry}
+                sessions={sessions}
+                onReset={async () => {
+                  await resetProjectTelemetry(entry.id);
+                  await refreshProject();
+                }}
+              />
+              <ActivityPanel telemetry={telemetry} />
+            </>
+          )}
+        />
+      );
+    }
   } else if (activeTab === "assets") {
-    content = <div className="k-page"><AssetManagerPanel projectId={entry.id} profiles={data.config?.agents?.profiles ?? []} phases={snap?.feature_phases ?? []} /></div>;
+    content = <div className="k-sheetpage"><AssetManagerPanel projectId={entry.id} profiles={data.config?.agents?.profiles ?? []} phases={snap?.feature_phases ?? []} /></div>;
   } else if (activeTab === "reviews") {
-    content = <div className="k-page"><ReviewsPanel projectId={entry.id} refreshToken={refreshToken} /></div>;
-  } else if (!snap) {
-    content = (
-      <div className="st">
-        <aside className="st__side" />
-        <div className="st__main">
-          <p className="k-empty">No status yet. Run <code>konductor mcp serve</code>.</p>
-        </div>
-      </div>
-    );
+    content = <div className="k-sheetpage"><h1 className="k-display-sm">Reviews</h1><ReviewsPanel projectId={entry.id} refreshToken={refreshToken} /></div>;
   } else {
     content = (
-      <div className="st">
-        <aside className="st__side">
-          <StatusNav items={navItems} scroller={statusScroller} />
-        </aside>
-        <div className="st__main" ref={statusScroller}>
-          <div id="sec-updates" className="st__anchor"><UpdatesFeed updates={updates} /></div>
-          <BlockersPanel
-            blockers={snap.issues.blockers}
-            dependencies={snap.issues.external_dependencies}
-          />
-          <DecisionsPanel
-            projectId={entry.id}
-            decisions={data.decisions}
-            snap={snap}
-            config={data.config}
-            onChanged={refreshProject}
-          />
-          <div id="sec-tokens" className="st__anchor">
-            <TokenUsagePanel
-              telemetry={telemetry}
-              sessions={sessions}
-              onReset={async () => {
-                await resetProjectTelemetry(entry.id);
-                await refreshProject();
-              }}
-            />
-          </div>
-          <div id="sec-activity" className="st__anchor"><ActivityPanel telemetry={telemetry} /></div>
-        </div>
-      </div>
+      <NowPage
+        projectId={entry.id}
+        snap={snap}
+        config={data.config}
+        decisions={data.decisions}
+        updates={updates}
+        sessions={sessions}
+        approvals={approvals}
+        environments={environments}
+        currentUser={authStatus?.principal?.user ?? null}
+        assetsEnabled={isTabEnabled("assets", features, projectFeatures)}
+        onOpenSession={(sessionId) => setSessionParam(sessionId)}
+        onReviewApproval={(approvalId) => {
+          if (approvals?.find((approval) => approval.id === approvalId)?.origin === "launch") showLaunchApproval(approvalId);
+          else setParams({ tab: "agents", view: "approvals", approval: approvalId });
+        }}
+        onStartAgent={() => startAgent()}
+        onChanged={refreshProject}
+        onApprovalsChanged={() => void loadApprovals()}
+      />
     );
   }
 
@@ -289,14 +392,6 @@ export function ProjectDetail() {
         onDataChange={refreshProject}
         configurationOnly
       />
-      {snap && (
-        <StatusStrip
-          snap={snap}
-          activeRuns={activeRuns}
-          onShowInfo={() => setShowInfo(true)}
-        />
-      )}
-
       {content}
 
       {showInfo && (
@@ -320,7 +415,27 @@ export function ProjectDetail() {
           knownSessions={sessions ?? []}
           onClose={() => setSessionParam(null)}
           onOpenSession={(sessionId) => setSessionParam(sessionId)}
-          onChanged={() => { if (id) listSessions(id).then(setSessions).catch(() => undefined); }}
+          onChanged={() => {
+            if (id) listSessions(id).then(setSessions).catch(() => undefined);
+            void loadApprovals();
+          }}
+        />
+      ) : null}
+      {launchApprovalId ? (
+        <LaunchApprovalDialog
+          key={launchApprovalId}
+          approvalId={launchApprovalId}
+          profiles={data.config?.agents?.profiles ?? []}
+          defaultProfileId={data.config?.agents?.default_profile ?? null}
+          onClose={() => setLaunchApprovalId(null)}
+          onOpenSession={(sessionId) => {
+            setLaunchApprovalId(null);
+            setSessionParam(sessionId);
+          }}
+          onChanged={() => {
+            void loadApprovals();
+            void refreshProject();
+          }}
         />
       ) : null}
       <ConfigurationDialog
@@ -333,6 +448,32 @@ export function ProjectDetail() {
           setSearchParams(next);
         }}
       />
+    </div>
+  );
+}
+
+const AGENT_VIEW_LABELS: Array<{ id: AgentView; label: string }> = [
+  { id: "sessions", label: "Sessions" },
+  { id: "approvals", label: "Approvals" },
+  { id: "memory", label: "Memory" },
+];
+
+/** Agents holds sessions, approvals and memory; the switch sits under its heading. */
+function AgentsViewSwitch({ view, waiting, onView }: { view: AgentView; waiting: number; onView: (view: AgentView) => void }) {
+  return (
+    <div className="k-pagehead">
+      <div className="k-pagehead__text">
+        <h1 className="k-display-sm">Agents</h1>
+        <div className="plan__switch">
+          <div className="k-seg" role="group" aria-label="Agents view">
+            {AGENT_VIEW_LABELS.map((item) => (
+              <button key={item.id} type="button" className={`k-seg__btn${view === item.id ? " k-seg__btn--active" : ""}`} aria-pressed={view === item.id} onClick={() => onView(item.id)}>
+                {item.label}{item.id === "approvals" && waiting > 0 ? ` ${waiting}` : ""}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

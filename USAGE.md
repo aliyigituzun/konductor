@@ -105,27 +105,40 @@ telemetry checks are needed.
 konductor dashboard
 ```
 
-The dashboard opens a portfolio and per-project tabs:
+The dashboard opens a portfolio of your projects, each showing its phase, what
+needs you, and which agents are working. Inside a project:
 
-- Status: updates, phases, blockers, decisions, dependencies, tokens, and activity.
-  Click a decision to choose an option, add features it should create, and
-  optionally hand the chosen option to an agent with further instructions.
-- Features: feature categories, multi-select phase filtering, feature-scoped launches,
-  and each feature's linked decisions with their outcomes.
-- Agents: direct launches, agent configuration, sessions, and completed tasks.
-- Assets: optional folder/asset/variation library for enabled agent profiles.
+- Now: the current phase, the agents running now on a shared timeline, and
+  everything that needs you: pushes to approve, decisions to make, blockers. Click
+  **Decide** to choose an option, add features it should create, and optionally
+  hand the chosen option to an agent. The header's amber "need you" count links
+  here.
+- Plan: features (categories, phase filters, linked decisions) and to-dos (the work
+  queue and asset requests). Select some and choose **Start an agent**.
+- Agents: start an agent (describe the task, attach to-dos, features or a phase;
+  the rest is under Options), the session lists and environments, plus the
+  Approvals inbox and project Memory as views.
+- Assets: optional asset library. Approve or reject variations agents made, upload,
+  and request assets that aren't made yet.
 - Reviews: start a preview of any branch, mint customer review links, and triage the
   change requests customers submit.
-- Project Details: file browser and reader for project documentation and source files.
+- Docs: the project wiki.
+
+Project details (the file browser) and Configuration are in the project menu next
+to the project name.
 
 The dashboard terminal mirrors a pane and can send messages, but `konductor session
 attach <session>` (or `agent attach <slug>`) remains the way to take over an agent
-terminal.
+terminal. **Take over** in a session hands the agent to tmux and gives you the command
+to attach; **Attach** shows it again, and **Hand back** returns the agent to the
+dashboard. To get a command that works from other computers, save the machine's SSH
+address under Configure › Remote on the Project Space. Your computer must be able to
+reach that machine over SSH; Konductor does not set that up.
 
 To try the decisions flow on a fresh project, `bun run seed:decisions [repoPath]`
 inserts sample open and resolved decisions; re-running it is a no-op.
 
-Open Configuration from the gear in a project header for that project's General,
+Open Configuration from the project menu in the header for that project's General,
 Integrations, and Access tokens settings. On the portfolio, open the Project Profile
 switcher and choose **Configure** for the Project Space, which additionally owns
 Remote, Ports, and Authentication:
@@ -285,14 +298,83 @@ root session, or a signed-in admin.
 - **Browser**: open the public URL and sign in. Nothing to install.
 - **CLI**: `konductor connect https://konductor.example.com` checks the instance,
   asks for your email and password, and creates a personal access token for this
-  machine (granted on the server's projects at your account's role). The token is
-  stored mode-600 under `<KONDUCTOR_HOME>/secrets/remotes/`; the remote itself is
+  machine (granted on the server's projects at your account's role, and never more
+  than your account may do right now), plus a narrower agent token for the agents you
+  run here. Both are stored mode-600 under `<KONDUCTOR_HOME>/secrets/remotes/`; the remote itself is
   recorded in `<KONDUCTOR_HOME>/remotes.json`. Use `--token-file <path>` (or
   `--token`) to paste an existing token instead, `--name` to pick the remote name,
   and `--no-use` to keep the current remote.
 - `konductor remote list`, `remote use <name>`, and `remote remove <name>` manage
   saved remotes. `KONDUCTOR_REMOTE=<name>` selects one for a single command.
 - **MCP**: agents reach the server at `<public URL>/mcp` with a token.
+  `konductor mcp serve --remote <name>` uses the agent token, which can write status,
+  updates, decisions, and memory for you but never resolve decisions or approvals.
+
+## Approvals on a server
+
+On a server with sign-in, agents act for the person who started them and wait for
+people at the boundary. What needs approval is set per project under **Approvals ›
+Policy**; out of the box:
+
+- Work inside an isolated environment (Docker, E2B, Daytona, Modal, managed) runs.
+- Harness prompts on the server's own checkout and network access ask the person
+  who started the session (or anyone allowed to steer it). If nobody answers within
+  five minutes, the agent is told to carry on and the request waits in the inbox.
+- Pushing a branch, opening a pull request, publishing a customer preview, spending
+  past a budget, switching provider or model, launching on the server's own
+  checkout, and destructive Konductor actions need an approver who is not the
+  requester (an administrator approving their own is flagged).
+- Pushing to the default branch, reading Konductor's secrets, and changing an
+  agent's own permissions are never allowed.
+
+Agents ask with the `request_action` tool, for example to push their branch. The
+push is bound to the commit they asked about: if the branch moves before someone
+approves, a new request replaces it. Approve from **Agents › Approvals** (once, for
+the rest of the session, or always), or from a terminal:
+
+```sh
+konductor approvals list
+konductor approvals approve apr_… --scope once   # opens the dashboard to confirm
+```
+
+Members launch only isolated environments. Budgets (per session, per member per
+day, per project per month) stop new launches when reached and pause a running
+session until someone approves the overrun. Disabling or removing a member pauses
+their sessions, revokes their tokens, cancels their requests, and hands their
+sessions to you.
+
+## GitHub
+
+Connect a project to its repository under **Configuration › Integrations ›
+GitHub**, or from the project directory on the host:
+
+```sh
+konductor github link acme/app --link-features
+```
+
+On a server, register the instance's GitHub App first. `konductor setup --server`
+prints the link, and `konductor github app` prints a fresh one. GitHub creates the
+App and then asks which repositories to install it on. Each member then clicks
+**Connect GitHub** in their profile, so their pushes and pull requests show as
+them. On your own machine there is no App: Konductor uses your `gh` login.
+
+With **Link features to issues** on, each feature can create or link one issue,
+and **Import issues** turns open issues into features. Closing an issue on GitHub
+suggests marking the feature done; reopening it moves a done feature back to
+needs revision. Marking a feature done offers to close its issue.
+
+Starting an agent on a single to-do puts it on that to-do's branch
+(`kd/<issue>-<title>`); **Start branch** does the same without an agent. Agents
+hold no GitHub credentials. When an approved push or pull request runs, Konductor
+does it as the person who started the session. Each commit names that person and
+carries `Konductor-Session`, `Konductor-Todo`, and `Requested-by` trailers. If the
+person has not connected GitHub, the App's bot pushes instead. To-dos then follow
+GitHub: In review, CI failing, PR closed, and Done (verified) once the PR merges.
+A to-do an agent marked done without a merged PR shows Done (reported).
+
+Servers get changes by webhook. Your machine checks every minute while the
+dashboard is open. **Resync with GitHub** (or `konductor github resync`) re-reads
+everything; `konductor github status` shows recent webhook deliveries.
 
 ## Remote agents
 

@@ -1,4 +1,5 @@
 import type {
+  Actor,
   AgentAdapterManifest,
   AgentProfile,
   EnvironmentKind,
@@ -6,12 +7,13 @@ import type {
   LaunchMode,
   PromptPack,
   ProviderConnection,
+  ReasoningEffort,
   RegistryEntry,
   RunOrchestration,
   SessionVisibility,
   TransportKind,
 } from "@konductor/schema";
-import { EnvironmentKindSchema, TransportKindSchema } from "@konductor/schema";
+import { EnvironmentKindSchema, ReasoningEffortSchema, TransportKindSchema, validateProfile } from "@konductor/schema";
 import { getProject, readConfig, readProviderSecret, readStatus } from "@konductor/store";
 import { resolveAdapter, resolveAdapterBinary, resolveModel } from "@konductor/agents";
 import { HostApiError } from "../errors.js";
@@ -40,6 +42,10 @@ export type LaunchRunRequest = {
   /** Orchestrator limits; each falls back to the profile's `orchestration` defaults. */
   max_subagents?: number;
   subagent_model?: string;
+  /** Run overrides of the profile's effort and limits; null clears the profile's limit. */
+  effort?: ReasoningEffort | null;
+  max_budget_usd?: number | null;
+  max_turns?: number | null;
   // ---- sessions ----
   environment_kind?: EnvironmentKind;
   transport?: TransportKind;
@@ -47,6 +53,8 @@ export type LaunchRunRequest = {
   title?: string;
   /** Dashboard user starting the session; set by the dashboard API, null for local/CLI. */
   owner_user_id?: string | null;
+  /** Who is launching (R3); set by the dashboard API or derived from a bearer token. */
+  actor?: Actor | null;
 };
 
 export const MAX_SUBAGENTS_LIMIT = 32;
@@ -71,6 +79,9 @@ export type LaunchPlan = {
   todoIds: string[];
   source: "dashboard" | "cli";
   prompt: string;
+  /** Effort and limits after run overrides; the supervisor decides how each is held. */
+  effort: ReasoningEffort | null;
+  limits: { max_budget_usd: number | null; max_turns: number | null };
 };
 
 function idList(list: string[] | undefined, single: string | null | undefined): string[] {
@@ -168,6 +179,23 @@ export async function resolveLaunchPlan(projectId: string, body: LaunchRunReques
     });
   }
 
+  const override = <T>(value: T | null | undefined, fallback: T | undefined): T | null =>
+    value === undefined ? fallback ?? null : value;
+  const effort = override(body.effort, profile.effort);
+  if (effort !== null && !ReasoningEffortSchema.safeParse(effort).success) {
+    throw new HostApiError(`Unknown reasoning effort: ${String(effort)}.`, { status: 400, code: "RUN_LIMITS_INVALID" });
+  }
+  const limits = {
+    max_budget_usd: override(body.max_budget_usd, profile.limits?.max_budget_usd),
+    max_turns: override(body.max_turns, profile.limits?.max_turns),
+  };
+  if (limits.max_budget_usd !== null && !(typeof limits.max_budget_usd === "number" && limits.max_budget_usd > 0 && limits.max_budget_usd <= 10_000)) {
+    throw new HostApiError("Spend limit must be a positive amount up to $10,000.", { status: 400, code: "RUN_LIMITS_INVALID", details: [`Received: ${String(limits.max_budget_usd)}`] });
+  }
+  if (limits.max_turns !== null && !(Number.isInteger(limits.max_turns) && limits.max_turns >= 1 && limits.max_turns <= 10_000)) {
+    throw new HostApiError("Turn limit must be a whole number from 1 to 10,000.", { status: 400, code: "RUN_LIMITS_INVALID", details: [`Received: ${String(limits.max_turns)}`] });
+  }
+
   // The subagent count needs only the profile, so a bad one fails before any
   // binary probing; the subagent model is checked against the manifest below.
   const maxSubagents = body.mode === "orchestrator"
@@ -190,6 +218,19 @@ export async function resolveLaunchPlan(projectId: string, body: LaunchRunReques
       status: 400,
       code: "ADAPTER_NOT_FOUND",
       hint: "Run `konductor adapters list` to see what is available.",
+    });
+  }
+
+  // Preflight: the same checks the configuration dialog and the save route run.
+  // Errors here mean the saved profile cannot launch the way it reads.
+  const preflight = validateProfile({ ...profile, ...(effort ? { effort } : {}) }, manifest, config.agents.provider_connections ?? [])
+    .filter((issue) => issue.severity === "error" && issue.field !== "provider_connection_id" && issue.field !== "provider");
+  if (preflight.length > 0) {
+    throw new HostApiError(`The "${profile.title}" profile cannot launch as configured.`, {
+      status: 400,
+      code: "PROFILE_INVALID",
+      hint: "Edit the profile in the agent configuration.",
+      details: preflight.map((issue) => issue.message),
     });
   }
 
@@ -292,5 +333,7 @@ export async function resolveLaunchPlan(projectId: string, body: LaunchRunReques
     todoIds,
     source: body.source ?? "dashboard",
     prompt: body.prompt,
+    effort,
+    limits,
   };
 }

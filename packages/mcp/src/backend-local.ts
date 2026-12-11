@@ -56,9 +56,11 @@ import {
   identityCanUseAssets,
 } from "./run-context.js";
 import type { RateLimiter } from "./rate-limit.js";
+import { approvalStatus, approvalView, parseActionRequest, requestAction } from "./approvals.js";
 import {
   ToolAccessError,
   ToolError,
+  type ApprovalBackend,
   type AssetBackend,
   type AssetMetadataUpdate,
   type AssetRequestInput,
@@ -144,6 +146,7 @@ export class LocalBackend implements Backend {
   readonly assets: AssetBackend;
   readonly memory: MemoryBackend;
   readonly sessions: SessionBackend;
+  readonly approvals: ApprovalBackend;
   private readonly options: LocalBackendOptions;
 
   constructor(options: LocalBackendOptions) {
@@ -151,6 +154,14 @@ export class LocalBackend implements Backend {
     this.assets = new LocalAssets(this);
     this.memory = new LocalMemory(this);
     this.sessions = new LocalSessions(this);
+    this.approvals = {
+      request: async (input, ctx) => approvalView(await requestAction(this.options.token, ctx.identity, parseActionRequest(input))),
+      status: async (id, ctx) => approvalView(await approvalStatus(id, ctx)),
+    };
+  }
+
+  workdir(): string {
+    return this.options.cwd;
   }
 
   callerProfileId(): string | null {
@@ -164,6 +175,11 @@ export class LocalBackend implements Backend {
 
   get cwd(): string {
     return this.options.cwd;
+  }
+
+  /** The raw bearer, for forwarding an action request to the host's agent API. */
+  get token(): string {
+    return this.options.token;
   }
 
   projectId(): string {
@@ -821,6 +837,7 @@ class LocalMemory implements MemoryBackend {
       session_id: sessionId,
       run_id: ctx.run.run_id,
       author: ctx.identity.label,
+      author_user_id: ctx.identity.on_behalf_of_user_id ?? null,
     }));
     await logMemoryAccess(ctx, "write", [entry.id, ...input.supersedes]);
     return entry;

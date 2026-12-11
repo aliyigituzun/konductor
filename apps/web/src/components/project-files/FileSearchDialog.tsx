@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { formatApiError, searchProjectFiles, type ProjectFileEntry } from "../../lib/registry.js";
 import { ModalBackdrop } from "../ModalBackdrop.js";
 import { SearchIcon, XIcon } from "../icons.js";
+import { ErrorNotice } from "../ErrorNotice.js";
 
 interface FileSearchDialogProps {
   projectId: string;
@@ -79,7 +80,7 @@ export function FileSearchDialog({ projectId, onClose, onSelect }: FileSearchDia
           <div className="fs__results" aria-live="polite">
             {!query.trim() ? <p className="k-empty">Start typing to search this repository.</p> : null}
             {loading ? <p className="k-empty">Searching files…</p> : null}
-            {error ? <p className="k-error">{error}</p> : null}
+            <ErrorNotice error={error} />
             {!loading && !error && query.trim() && !files.length ? <p className="k-empty">No files match “{query.trim()}”.</p> : null}
             {!loading && !error ? <>
               <ResultGroup title="Documents" files={documents} onSelect={onSelect} />

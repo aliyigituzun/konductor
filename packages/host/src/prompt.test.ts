@@ -175,3 +175,31 @@ test("every brief tells the agent about project memory and carries the block", a
   expect(text).toContain("memory_write");
   expect(text.indexOf("## Project Memory")).toBeLessThan(text.indexOf("## Operator Prompt"));
 });
+
+test("file references are deduplicated, capped per file, budgeted, and every omission is reported", async () => {
+  const { writeFile: write } = await import("node:fs/promises");
+  await write(join(repo, "small.md"), "small file\n");
+  await write(join(repo, "big.md"), `${"line of text\n".repeat(4000)}`);
+  await write(join(repo, "big2.md"), `${"more text\n".repeat(4000)}`);
+  await write(join(repo, "late.md"), `${"x".repeat(3000)}\n`);
+  const pack = (id: string, refs: string[]) => ({ id, title: id, instructions: "Follow.", file_refs: refs, mcp_reminder: null });
+  const { text, kickoff } = await composePrompt(
+    repo, "Do it", [pack("a", ["small.md", "big.md", "missing.md", "../outside.md"]), pack("b", ["./small.md", "big2.md", "late.md"])],
+    [], [], null, "run-b", "demo", profile, "Claude Code", "dashboard", true, null, null,
+    { max_brief_tokens: 2500, max_file_ref_tokens: 1000 },
+  );
+  expect(text).toContain("## File Reference: small.md\nsmall file");
+  expect(text).toContain("[… truncated by Konductor:");
+  expect(text).not.toContain("line of text\n".repeat(1100));
+  const reasons = Object.fromEntries(kickoff.omitted.map((item) => [item.ref, item.reason]));
+  expect(reasons).toMatchObject({ "big.md": "truncated", "missing.md": "missing", "../outside.md": "outside_repo", "small.md": "duplicate", "late.md": "over_budget" });
+  expect(text).toContain("## Files to read\nThese references did not fit the kickoff budget");
+  expect(text).toContain("- late.md");
+  expect(kickoff.budget_tokens).toBe(2500);
+  expect(kickoff.estimated_tokens).toBeLessThanOrEqual(2600);
+});
+
+test("the profile's context budget applies when the launch gives none", async () => {
+  const { kickoff } = await composePrompt(repo, "Do it", [], [], [], null, "run-c", "demo", { ...profile, context: { max_brief_tokens: 9000 } }, "Claude Code", "dashboard", true);
+  expect(kickoff).toMatchObject({ budget_tokens: 9000, file_ref_budget_tokens: 8000, omitted: [] });
+});

@@ -2,6 +2,7 @@ import { readConfig, resolveRemote } from "@konductor/store";
 import { hostBaseUrl } from "@konductor/host";
 import { fmt, relativeTime, table } from "../ui/format.js";
 import { ensureHostRunning, formatHostRequestError, hostAuthHeaders, parseFlag, runningHostPort } from "./host-client.js";
+import { exitWithError } from "./errors.js";
 
 /**
  * `konductor session|memory|env`: sessions, project memory, and environments over
@@ -9,7 +10,7 @@ import { ensureHostRunning, formatHostRequestError, hostAuthHeaders, parseFlag, 
  * KONDUCTOR_REMOTE) with the remote's bearer token.
  */
 
-type Client = {
+export type Client = {
   base: string;
   headers: Record<string, string>;
   remote: string | null;
@@ -18,14 +19,14 @@ type Client = {
 
 type Json = Record<string, unknown>;
 
-function fail(message: string, extra: string[] = []): never {
+export function fail(message: string, extra: string[] = []): never {
   console.error(`${fmt.red("✗")} ${message}`);
   for (const line of extra) console.error(`  ${fmt.dim(line)}`);
   process.exit(1);
 }
 
 /** Positional arguments, with `--flag value` pairs and bare switches removed. */
-function positionals(args: string[], switches: string[] = []): string[] {
+export function positionals(args: string[], switches: string[] = []): string[] {
   const out: string[] = [];
   for (let i = 0; i < args.length; i += 1) {
     const arg = args[i]!;
@@ -38,7 +39,7 @@ function positionals(args: string[], switches: string[] = []): string[] {
   return out;
 }
 
-async function client(cwd: string, args: string[]): Promise<Client> {
+export async function client(cwd: string, args: string[]): Promise<Client> {
   const remoteName = parseFlag(args, "--remote") ?? (process.env["KONDUCTOR_REMOTE"] || undefined);
   const explicitProject = parseFlag(args, "--project") ?? null;
   if (remoteName) {
@@ -71,12 +72,12 @@ async function client(cwd: string, args: string[]): Promise<Client> {
   };
 }
 
-function project(c: Client): string {
+export function project(c: Client): string {
   if (!c.projectId) fail("No project here.", ["Run inside a Konductor project, or pass --project <id>."]);
   return encodeURIComponent(c.projectId);
 }
 
-async function call<T = Json>(c: Client, method: string, path: string, body?: unknown): Promise<T> {
+export async function call<T = Json>(c: Client, method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
   try {
     res = await fetch(`${c.base}${path}`, {
@@ -95,12 +96,7 @@ async function call<T = Json>(c: Client, method: string, path: string, body?: un
     parsed = text;
   }
   if (!res.ok) {
-    const err = (parsed ?? {}) as { error?: string; code?: string; hint?: string; details?: string[] };
-    fail(err.error ?? `HTTP ${res.status}`, [
-      ...(err.code ? [`code: ${err.code}`] : []),
-      ...(err.hint ? [`hint: ${err.hint}`] : []),
-      ...(err.details ?? []),
-    ]);
+    exitWithError("", parsed, res.status, "The host refused the request");
   }
   return parsed as T;
 }

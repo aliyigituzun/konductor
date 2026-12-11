@@ -115,3 +115,21 @@ test("cli-token needs a session and mints an external token over registered proj
     expect(authenticated.kind).toBe("external");
   `);
 });
+
+test("SSH access is saved for the host only, validated, cleared with null, and kept out of public info", async () => {
+  await worker(`
+    const url = "http://localhost/api/config/host/local/ssh";
+    const saved = await call("PUT", url, { ssh: { host: "agent-host", user: "dev", port: 2222 } });
+    expect(saved.status).toBe(200);
+    expect(saved.json.settings.instance.ssh_access).toEqual({ host: "agent-host", user: "dev", port: 2222, container: null });
+    expect(JSON.stringify((await call("GET", "http://localhost/api/instance")).json)).not.toContain("agent-host");
+    const bad = await call("PUT", url, { ssh: { host: "-oProxyCommand=id" } });
+    expect(bad.json.code).toBe("SSH_SETTINGS_INVALID");
+    expect(store.readInstanceSettings().ssh_access.host).toBe("agent-host");
+    const scoped = await call("PUT", "http://localhost/api/config/project_space/personal/ssh", { ssh: null });
+    expect(scoped.json.code).toBe("SSH_SCOPE_INVALID");
+    expect((await call("PUT", url, { ssh: null })).status).toBe(200);
+    expect(store.readInstanceSettings().ssh_access).toBeNull();
+    expect((await call("PUT", url, {})).json.code).toBe("SSH_SETTINGS_INVALID");
+  `);
+});

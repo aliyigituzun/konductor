@@ -94,7 +94,7 @@ export const decisionTools: ToolDefinition[] = [
       },
       required: ["id"],
     },
-    permission: "decisions.write",
+    permission: "decisions.resolve",
     handler: async (backend, args, ctx) => {
       const a = input<DecisionResolution & { id?: string }>(args);
       if (!a.id) return textResult({ error: "id is required" }, true);

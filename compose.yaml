@@ -1,0 +1,38 @@
+# Konductor server. Standalone it listens on 127.0.0.1:4096 only; add
+# compose.edge.yaml to put it behind the shared Caddy proxy instead.
+#
+#   printf '%s' 'a-long-password' > deploy/docker/admin-password   # 12+ chars
+#   KONDUCTOR_ADMIN_EMAIL=you@example.com docker compose up -d --build
+services:
+  konductor:
+    build: .
+    restart: unless-stopped
+    environment:
+      KONDUCTOR_PUBLIC_URL: "${KONDUCTOR_PUBLIC_URL:-http://127.0.0.1:4096}"
+      KONDUCTOR_ADMIN_EMAIL: "${KONDUCTOR_ADMIN_EMAIL:-}"
+      KONDUCTOR_ADMIN_NAME: "${KONDUCTOR_ADMIN_NAME:-Admin}"
+      KONDUCTOR_ADMIN_PASSWORD_FILE: /run/secrets/konductor_admin_password
+      KONDUCTOR_DEFAULT_ENVIRONMENT: "${KONDUCTOR_DEFAULT_ENVIRONMENT:-worktree}"
+    secrets:
+      - konductor_admin_password
+    ports:
+      - "127.0.0.1:4096:4096"
+    volumes:
+      - konductor_home:/home/konductor
+      - konductor_workspace:/workspace
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:4096/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    security_opt:
+      - no-new-privileges:true
+
+secrets:
+  konductor_admin_password:
+    file: ./deploy/docker/admin-password
+
+volumes:
+  konductor_home:
+  konductor_workspace:

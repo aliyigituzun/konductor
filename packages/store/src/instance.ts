@@ -298,6 +298,8 @@ export type AddRemoteInput = {
   name: string;
   url: string;
   token: string;
+  /** The delegated token for the member's own agents, when the server issued one. */
+  agent_token?: string | null;
   user_email?: string | null;
   default_project_id?: string | null;
   /** Defaults to true when no remote is current yet. */
@@ -308,10 +310,12 @@ export type AddRemoteInput = {
 export async function addRemote(input: AddRemoteInput): Promise<Remote> {
   const url = input.url.replace(/\/+$/, "");
   const tokenRef = await writeSecret(input.name, input.token, "remotes");
+  const agentTokenRef = input.agent_token ? await writeSecret(`${input.name}.agent`, input.agent_token, "remotes") : null;
   const remote = RemoteSchema.parse({
     name: input.name,
     url,
     token_ref: tokenRef,
+    agent_token_ref: agentTokenRef,
     user_email: input.user_email ?? null,
     default_project_id: input.default_project_id ?? null,
     added_at: new Date().toISOString(),
@@ -328,6 +332,7 @@ export async function removeRemote(name: string): Promise<boolean> {
   const found = file.remotes.find((entry) => entry.name === name);
   if (!found) return false;
   await removeSecret(found.token_ref);
+  if (found.agent_token_ref) await removeSecret(found.agent_token_ref);
   writeRemotesFile({
     ...file,
     current: file.current === name ? null : file.current,
@@ -344,7 +349,14 @@ export async function useRemote(name: string): Promise<Remote> {
   return found;
 }
 
-export type ResolvedRemote = { name: string; url: string; token: string; default_project_id: string | null };
+export type ResolvedRemote = {
+  name: string;
+  url: string;
+  token: string;
+  /** What agents on this machine use; falls back to the member's token on older remotes. */
+  agent_token: string;
+  default_project_id: string | null;
+};
 
 /**
  * The remote a client command should talk to: `name`, else `KONDUCTOR_REMOTE`, else
@@ -363,5 +375,6 @@ export async function resolveRemote(name?: string): Promise<ResolvedRemote | nul
   }
   const token = await readSecret(remote.token_ref);
   if (!token) throw new Error(`The token for remote ${remote.name} is missing. Run \`konductor connect ${remote.url}\` again.`);
-  return { name: remote.name, url: remote.url, token, default_project_id: remote.default_project_id };
+  const agentToken = remote.agent_token_ref ? await readSecret(remote.agent_token_ref) : null;
+  return { name: remote.name, url: remote.url, token, agent_token: agentToken ?? token, default_project_id: remote.default_project_id };
 }

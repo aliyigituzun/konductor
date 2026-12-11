@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { ApiErrorBodySchema } from "@konductor/schema";
 import { ApiError, Router, errorResponse, json } from "./router.js";
 
 const req = (method: string, path: string, body?: unknown) =>
@@ -67,32 +68,65 @@ describe("Router", () => {
 
   test("a thrown ApiError becomes its declared status and code", async () => {
     const router = new Router().get("/api/boom", () => {
-      throw new ApiError("Nope.", { status: 404, code: "GONE", hint: "Try again." });
+      throw new ApiError("Nope.", { status: 404, code: "PROJECT_UNREACHABLE", hint: "Try again." });
     });
     const res = await router.handle(req("GET", "/api/boom"));
     expect(res?.status).toBe(404);
     expect(await res!.json()).toEqual({
       error: "Nope.",
-      code: "GONE",
+      code: "PROJECT_UNREACHABLE",
+      category: "not_found",
       hint: "Try again.",
       details: [],
     });
   });
 
-  test("an unexpected throw becomes a 500 rather than escaping the router", async () => {
+  test("an unexpected throw becomes a 500 with a reference and no internals", async () => {
     const router = new Router().get("/api/boom", () => {
-      throw new TypeError("undefined is not a function");
+      throw new TypeError("undefined is not a function at /secret/path.ts");
     });
-    const res = await router.handle(req("GET", "/api/boom"));
-    expect(res?.status).toBe(500);
-    expect(((await res!.json()) as { code: string }).code).toBe("API_ERROR");
+    const originalError = console.error;
+    const logged: unknown[][] = [];
+    console.error = (...args: unknown[]) => { logged.push(args); };
+    try {
+      const res = await router.handle(req("GET", "/api/boom"));
+      expect(res?.status).toBe(500);
+      const body = (await res!.json()) as { code: string; category: string; error: string; reference: string };
+      expect(body.code).toBe("INTERNAL_ERROR");
+      expect(body.category).toBe("internal");
+      expect(body.error).not.toContain("secret");
+      expect(body.reference).toMatch(/^err_/);
+      expect(String(logged[0]?.[0])).toContain(body.reference);
+    } finally {
+      console.error = originalError;
+    }
   });
 });
 
 describe("errorResponse", () => {
-  test("gives every failure the same shape", async () => {
-    const fromApi = (await errorResponse(new ApiError("a")).json()) as Record<string, unknown>;
-    const fromPlain = (await errorResponse(new Error("b")).json()) as Record<string, unknown>;
-    expect(Object.keys(fromApi).sort()).toEqual(Object.keys(fromPlain).sort());
+  test("gives every failure the shared envelope", async () => {
+    const originalError = console.error;
+    console.error = () => {};
+    try {
+      for (const error of [new ApiError("a"), new Error("b")]) {
+        const body = await errorResponse(error).json();
+        expect(ApiErrorBodySchema.safeParse(body).success).toBe(true);
+      }
+    } finally {
+      console.error = originalError;
+    }
+  });
+
+  test("a code's category sets the default status", () => {
+    expect(new ApiError("x", { code: "PROJECT_NOT_FOUND" }).status).toBe(404);
+    expect(new ApiError("x", { code: "BRANCH_LEASED" }).status).toBe(409);
+    expect(new ApiError("x", { code: "PROJECT_NOT_FOUND", status: 400 }).status).toBe(400);
+  });
+
+  test("errors relayed from a peer keep their code, known or not", () => {
+    expect(ApiError.fromPeer({ error: "Gone.", code: "RUN_NOT_FOUND" }, 404, "fallback").code).toBe("RUN_NOT_FOUND");
+    const future = ApiError.fromPeer({ code: "SOMETHING_NEW" }, 418, "Fallback.");
+    expect(future.code as string).toBe("SOMETHING_NEW");
+    expect(future.message).toBe("Fallback.");
   });
 });

@@ -4,7 +4,9 @@ import { join } from "node:path";
 import type { Database } from "bun:sqlite";
 import {
   AccessTokenRecordSchema,
+  AuthUserSchema,
   TOKEN_ROLE_PERMISSIONS,
+  userAllowsTokenPermission,
   TokenAuditEventSchema,
   TokenProjectGrantSchema,
   type AccessTokenKind,
@@ -14,6 +16,7 @@ import {
   type TokenPermission,
   type TokenProjectGrant,
   type TokenRole,
+  type AuthUser,
 } from "@konductor/schema";
 import { withDatabase } from "./database.js";
 import { GLOBAL_DATABASE, INTERNAL_TOKEN_SECRETS_DIR } from "./paths.js";
@@ -21,6 +24,7 @@ import { GLOBAL_DATABASE, INTERNAL_TOKEN_SECRETS_DIR } from "./paths.js";
 const INTERNAL_AGENT_PERMISSIONS: TokenPermission[] = [
   ...TOKEN_ROLE_PERMISSIONS.contributor,
   "assets.delete",
+  "decisions.resolve",
 ];
 export const TOKEN_AUDIT_EVENT_LIMIT = 25_000;
 const TOKEN_CREATE_ATTEMPTS = 5;
@@ -36,6 +40,10 @@ export type CreateAccessTokenInput = {
   kind: AccessTokenKind;
   name: string;
   agent_profile_id?: string | null;
+  /** Internal tokens minted for one instance session. */
+  session_id?: string | null;
+  /** The person the token acts for (rule R1). Required for delegated tokens. */
+  on_behalf_of_user_id?: string | null;
   grants: TokenGrantInput[];
   created_by: string;
   expires_at?: string | null;
@@ -52,7 +60,10 @@ export type AuthenticatedToken = {
   label: string;
   agent_profile_id: string | null;
   project_id: string;
+  /** The grant's capabilities, narrowed to what the token's user may currently do. */
   permissions: TokenPermission[];
+  session_id: string | null;
+  on_behalf_of_user_id: string | null;
 };
 
 export type AccessTokenAuditActor = Pick<
@@ -88,12 +99,19 @@ function hashToken(token: string): string {
   return createHash("sha256").update(token, "utf-8").digest("hex");
 }
 
+const KIND_PREFIX: Record<AccessTokenKind, string> = { internal: "int", external: "ext", delegated: "dlg" };
+
 function tokenPrefix(kind: AccessTokenKind, id: string): string {
-  return `knd_${kind === "internal" ? "int" : "ext"}_${id.replace(/-/g, "").slice(0, 12)}`;
+  return `knd_${KIND_PREFIX[kind]}_${id.replace(/-/g, "").slice(0, 12)}`;
 }
 
 function prefixFromToken(token: string): string | null {
-  return token.match(/^(knd_(?:int|ext)_[a-f0-9]{12})_[A-Za-z0-9_-]{40,}$/)?.[1] ?? null;
+  return token.match(/^(knd_(?:int|ext|dlg)_[a-f0-9]{12})_[A-Za-z0-9_-]{40,}$/)?.[1] ?? null;
+}
+
+function readUser(db: Database, id: string): AuthUser | null {
+  const row = db.query<{ body: string }, [string]>("SELECT body FROM auth_users WHERE id = ?").get(id);
+  return row ? AuthUserSchema.parse(JSON.parse(row.body)) : null;
 }
 
 function summarize(record: AccessTokenRecord): AccessTokenSummary {
@@ -224,8 +242,14 @@ export async function createAccessToken(input: CreateAccessTokenInput): Promise<
   if (input.kind === "internal" && !input.agent_profile_id) {
     throw new Error("Internal tokens must identify an agent profile.");
   }
-  if (input.kind === "external" && input.agent_profile_id) {
+  if (input.kind !== "internal" && input.agent_profile_id) {
     throw new Error("External tokens cannot impersonate an internal agent profile.");
+  }
+  if (input.kind !== "internal" && input.session_id) {
+    throw new Error("Only internal tokens are bound to a session.");
+  }
+  if (input.kind === "delegated" && !input.on_behalf_of_user_id) {
+    throw new Error("Delegated tokens must name the member they act for.");
   }
   const now = new Date().toISOString();
   const grants = input.grants.map(normalizeGrant);
@@ -243,6 +267,8 @@ export async function createAccessToken(input: CreateAccessTokenInput): Promise<
       kind: input.kind,
       name: input.name,
       agent_profile_id: input.agent_profile_id ?? null,
+      session_id: input.session_id ?? null,
+      on_behalf_of_user_id: input.on_behalf_of_user_id ?? null,
       grants,
       created_at: now,
       created_by: input.created_by,
@@ -399,8 +425,29 @@ export async function authenticateAccessToken(
         actor,
       );
     }
+    // R1: a token acting for a person can never do more than that person could,
+    // rechecked on every call so narrowing or disabling the user takes effect at once.
+    let permissions = grant.permissions;
+    if (record.on_behalf_of_user_id) {
+      const user = readUser(db, record.on_behalf_of_user_id);
+      if (!user || user.status === "disabled") {
+        throw new AccessTokenAuthenticationError(
+          "The member this access token acts for is no longer active.",
+          "revoked",
+          actor,
+        );
+      }
+      if (permission && !userAllowsTokenPermission(user, projectId, permission)) {
+        throw new AccessTokenAuthenticationError(
+          `${user.display_name} does not have permission for ${permission} on this project.`,
+          "permission_denied",
+          actor,
+        );
+      }
+      permissions = grant.permissions.filter((item) => userAllowsTokenPermission(user, projectId, item));
+    }
     if (options.record_use === false) {
-      return { record, grant };
+      return { record, grant: { ...grant, permissions } };
     }
     const next = AccessTokenRecordSchema.parse({
       ...record,
@@ -408,7 +455,7 @@ export async function authenticateAccessToken(
       use_count: record.use_count + 1,
     });
     writeTokenRow(db, next);
-    return { record: next, grant };
+    return { record: next, grant: { ...grant, permissions } };
   }).immediate());
   return {
     token_id: authenticated.record.id,
@@ -417,6 +464,8 @@ export async function authenticateAccessToken(
     agent_profile_id: authenticated.record.agent_profile_id,
     project_id: projectId,
     permissions: authenticated.grant.permissions,
+    session_id: authenticated.record.session_id,
+    on_behalf_of_user_id: authenticated.record.on_behalf_of_user_id,
   };
 }
 
@@ -466,6 +515,7 @@ export async function ensureInternalProfileToken(
   const candidates = (await listAccessTokens(projectId)).filter((record) =>
     record.kind === "internal" &&
     record.agent_profile_id === profileId &&
+    record.session_id === null &&
     !record.revoked_at &&
     (!record.expires_at || Date.parse(record.expires_at) > Date.now()),
   );
@@ -530,4 +580,71 @@ export async function reconcileInternalProfileTokens(
     issued.set(profile.id, await ensureInternalProfileToken(projectId, profile.id, profile.title));
   }
   return issued;
+}
+
+/**
+ * The internal identity of one instance session: bound to the profile and the
+ * session, and acting for the session's requester (R1). Reused while it is valid;
+ * minted again when its secret is missing or Konductor's internal capability set
+ * changed.
+ */
+export async function ensureSessionToken(input: {
+  project_id: string;
+  profile_id: string;
+  profile_title?: string;
+  session_id: string;
+  /** Null when nobody signed in launched it (e.g. the CLI on the server itself). */
+  on_behalf_of_user_id: string | null;
+}): Promise<IssuedAccessToken> {
+  const candidates = (await listAccessTokens(input.project_id)).filter((record) =>
+    record.kind === "internal" &&
+    record.session_id === input.session_id &&
+    !record.revoked_at &&
+    (!record.expires_at || Date.parse(record.expires_at) > Date.now()),
+  );
+  for (const candidate of candidates) {
+    const usable = candidate.on_behalf_of_user_id === input.on_behalf_of_user_id
+      && candidate.agent_profile_id === input.profile_id
+      && hasInternalPermissions(candidate)
+      ? await usableInternalToken(candidate)
+      : null;
+    if (usable) return { token: usable, record: candidate };
+    await revokeAccessToken(candidate.id, {
+      revoked_by: "konductor-internal-token-manager",
+      reason: "Session identity changed; rotating credential.",
+    });
+  }
+  return createAccessToken({
+    kind: "internal",
+    name: `${input.profile_title ?? input.profile_id} (${input.session_id})`,
+    agent_profile_id: input.profile_id,
+    session_id: input.session_id,
+    on_behalf_of_user_id: input.on_behalf_of_user_id,
+    grants: [{ project_id: input.project_id, role: "custom", permissions: INTERNAL_AGENT_PERMISSIONS }],
+    created_by: "konductor-internal-token-manager",
+  });
+}
+
+/** Revoke every live token bound to a session (archive, reassignment). */
+export async function revokeSessionTokens(sessionId: string, reason: string): Promise<number> {
+  let count = 0;
+  for (const record of await listAccessTokens()) {
+    if (record.session_id !== sessionId || record.revoked_at) continue;
+    await revokeAccessToken(record.id, { revoked_by: "konductor-internal-token-manager", reason });
+    count += 1;
+  }
+  return count;
+}
+
+/** Revoke the external and delegated tokens that act for a user (offboarding, R6). */
+export async function revokeUserTokens(userId: string, revokedBy: string, reason: string): Promise<number> {
+  let count = 0;
+  for (const record of await listAccessTokens()) {
+    if (record.revoked_at) continue;
+    if (record.on_behalf_of_user_id !== userId && record.created_by !== `user:${userId}`) continue;
+    if (record.kind === "internal") continue;
+    await revokeAccessToken(record.id, { revoked_by: revokedBy, reason });
+    count += 1;
+  }
+  return count;
 }

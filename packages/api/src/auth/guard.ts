@@ -2,6 +2,7 @@ import { isAuthenticationRequired, resolveAuthSession } from "@konductor/store";
 import { ApiError, errorResponse, type RouteGuard } from "../router.js";
 import { SESSION_COOKIE, readCookie } from "./cookies.js";
 import { hasPermission, isPublicRoute, isSessionOnlyRoute, requiredPermission } from "./policy.js";
+import { describeRequirement, memberSatisfies, projectRequirement } from "./project-policy.js";
 
 /**
  * Cookie-authenticated writes must come from the dashboard's own origin. SameSite=Lax
@@ -43,11 +44,22 @@ export const authorizeRequest: RouteGuard = async ({ request, url }) => {
   }
   if (isSessionOnlyRoute(url.pathname)) return principal;
   const permission = requiredPermission(request.method, url.pathname);
-  if (!hasPermission(principal, permission)) {
+  const project = projectRequirement(request.method, url.pathname);
+  // A project's own token page is the one place a set grants more than the role:
+  // `tokens.manage` on that project.
+  const projectTokens = project !== null && /^\/api\/config\/project\/[^/]+\/tokens(\/|$)/.test(url.pathname);
+  if (!hasPermission(principal, permission) && !(projectTokens && memberSatisfies(principal, project.projectId, project.require))) {
     return errorResponse(new ApiError(`This action needs the ${permission} permission.`, {
       status: 403,
       code: "PERMISSION_DENIED",
       details: [permission],
+    }));
+  }
+  if (project && !memberSatisfies(principal, project.projectId, project.require)) {
+    return errorResponse(new ApiError(`This action needs ${describeRequirement(project.require)}.`, {
+      status: 403,
+      code: "PROJECT_PERMISSION_DENIED",
+      details: Array.isArray(project.require) ? [...project.require] : [project.require],
     }));
   }
   return principal;

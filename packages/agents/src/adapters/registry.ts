@@ -2,9 +2,10 @@ import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { GLOBAL_DIR } from "@konductor/store";
-import type { AgentAdapterManifest } from "@konductor/schema";
-import { AgentAdapterManifestSchema } from "@konductor/schema";
+import type { AgentAdapterManifest, HarnessCapabilities } from "@konductor/schema";
+import { AgentAdapterManifestSchema, harnessCapabilities, pinnableTransports } from "@konductor/schema";
 import { builtinAdapters } from "./builtin.js";
+import { modelCatalog, withCatalogModels } from "../models/catalog.js";
 import { adapterSetupStatus, resolveAdapterBinary } from "../setup.js";
 
 export type AdapterSource = "builtin" | "user" | "project";
@@ -127,6 +128,8 @@ export type AdapterCatalogEntry = {
   telemetry: AgentAdapterManifest["telemetry"]["kind"];
   /** Structured transports the manifest declares, in preference order. */
   transports: AgentAdapterManifest["transports"];
+  /** What the harness can do over each transport it may use, tmux last. */
+  capabilities: HarnessCapabilities[];
   setup: Awaited<ReturnType<typeof adapterSetupStatus>>;
   installed: boolean;
   path: string | null;
@@ -166,7 +169,7 @@ export async function detectAdapter(manifest: AgentAdapterManifest): Promise<Ada
  * Profile editing is configuration and must keep working while no agent is running.
  */
 export async function adapterCatalog(repoPath?: string): Promise<AdapterCatalog> {
-  const registry = await loadAdapters(repoPath);
+  const [registry, models] = await Promise.all([loadAdapters(repoPath), modelCatalog()]);
   const adapters = await Promise.all(
     registry.adapters.map(async ({ manifest, source, path: manifestPath }) => {
       const [detection, setup] = await Promise.all([
@@ -183,12 +186,13 @@ export async function adapterCatalog(repoPath?: string): Promise<AdapterCatalog>
         source,
         manifest_path: manifestPath,
         launch: [manifest.binary, ...manifest.launch.args].join(" "),
-        providers: manifest.providers,
+        providers: withCatalogModels(manifest.providers, models),
         model_format: manifest.model_format,
         subagents: manifest.subagents,
         mcp: manifest.mcp.kind,
         telemetry: manifest.telemetry.kind,
         transports: manifest.transports,
+        capabilities: pinnableTransports(manifest).map((kind) => harnessCapabilities(manifest, kind)),
         setup,
         ...detection,
         installed: effectiveBinary !== null,

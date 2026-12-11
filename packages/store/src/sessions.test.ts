@@ -39,6 +39,7 @@ test("v10 database migrates every run to one session with mapped status", async 
     CREATE TABLE runs (id TEXT PRIMARY KEY, repo_path TEXT NOT NULL, started_at INTEGER NOT NULL, body TEXT NOT NULL);
     CREATE TABLE run_feature_items (run_id TEXT NOT NULL, feature_item_id TEXT NOT NULL, PRIMARY KEY(run_id, feature_item_id));
     CREATE TABLE imports (source TEXT PRIMARY KEY);
+    CREATE TABLE auth_users (id TEXT PRIMARY KEY, scope_type TEXT NOT NULL, scope_id TEXT NOT NULL, email TEXT NOT NULL, credential_hash TEXT NOT NULL, body TEXT NOT NULL);
     PRAGMA user_version = 10;
   `);
   const runs = [
@@ -106,10 +107,13 @@ test("events: seq, validation, usage rollup into session and run, blobs, pub-sub
       { type: "tool.completed", tool_call_id: "t1", name: "Bash", ok: true, output: big },
       { type: "usage", usage: { input_tokens: 1, cache_read_tokens: 3 } },
     ]);
+    expect((await store.getSession(session.id)).reported_model).toBeNull();
     expect(events.map((e) => e.seq)).toEqual([2, 3, 4, 5]);
     expect(seen).toEqual([2, 3, 4, 5]);
     off();
+    await store.appendEvents(session.id, "r1", [{ type: "model.reported", model: "m-1" }]);
     await store.appendEvents(session.id, "r1", [{ type: "turn.completed" }]);
+    expect((await store.getSession(session.id)).reported_model).toBe("m-1");
     expect(seen).toHaveLength(4);
     await expect(store.appendEvents(session.id, "r1", [{ type: "nope" }])).rejects.toThrow();
     await expect(store.appendEvents("missing", null, [{ type: "turn.completed" }])).rejects.toThrow();
@@ -122,7 +126,7 @@ test("events: seq, validation, usage rollup into session and run, blobs, pub-sub
     await expect(store.readBlob("../state.sqlite")).rejects.toThrow();
 
     const saved = await store.getSession(session.id);
-    expect(saved.last_seq).toBe(6);
+    expect(saved.last_seq).toBe(7);
     expect(saved.last_activity_at).not.toBeNull();
     expect(saved.usage).toEqual({ input_tokens: 11, output_tokens: 5, cache_read_tokens: 3, cache_write_tokens: 0, cost_usd: 0.5 });
     expect((await store.readGlobalRunSummary("r1")).usage).toEqual(saved.usage);

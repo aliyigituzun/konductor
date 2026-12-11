@@ -5,6 +5,7 @@ import {
   type PreviewInstance,
   type RegistryEntry,
   type ReviewSession,
+  type ErrorCode,
 } from "@konductor/schema";
 import {
   ReviewError,
@@ -33,14 +34,14 @@ import { requireProject } from "./projects.js";
  * the link token alone, which is the only guard on them.
  */
 
-function reviewError(error: unknown, fallbackCode: string): never {
+function reviewError(error: unknown, fallbackCode: ErrorCode): never {
   if (error instanceof ReviewError) {
     throw new ApiError(error.message, { status: 400, code: fallbackCode });
   }
   throw error;
 }
 
-function invalid(message: string, code: string, issues: { errors: Array<{ path: PropertyKey[]; message: string }> }): never {
+function invalid(message: string, code: ErrorCode, issues: { errors: Array<{ path: PropertyKey[]; message: string }> }): never {
   throw new ApiError(message, {
     status: 400,
     code,

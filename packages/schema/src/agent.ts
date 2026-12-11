@@ -83,6 +83,35 @@ export const AdapterInvocationSchema = z.object({
 export const ModelOptionSchema = z.object({
   id: z.string().min(1),
   title: z.string().optional(),
+  /** Context window in tokens, when the list says. */
+  context_window: z.number().int().positive().optional(),
+  /** The provider has announced its retirement; still offered, marked as such. */
+  deprecated: z.boolean().optional(),
+});
+
+/** Where a provider's model list came from. */
+export const ModelListSourceSchema = z.object({
+  /**
+   * - `manifest`   written into the harness manifest; may lag behind the provider
+   * - `catalog`    the public models.dev catalog
+   * - `connection` the provider's own endpoint, asked with the project's connection
+   */
+  kind: z.enum(["manifest", "catalog", "connection"]),
+  fetched_at: z.string().datetime().nullable().default(null),
+});
+
+/** The reduced public catalog, as cached on disk: models by models.dev provider id. */
+export const ModelCatalogSchema = z.object({
+  version: z.literal(1),
+  url: z.string(),
+  fetched_at: z.string().datetime(),
+  providers: z.record(z.array(ModelOptionSchema)),
+});
+
+/** Response of the route that asks a provider connection for its models. */
+export const ConnectionModelsSchema = z.object({
+  models: z.array(ModelOptionSchema),
+  source: ModelListSourceSchema,
 });
 
 /**
@@ -97,6 +126,15 @@ export const AdapterProviderSchema = z.object({
   id: z.string().regex(/^[a-z0-9][a-z0-9_-]*$/, "provider id must be kebab/snake case"),
   title: z.string(),
   models: z.array(ModelOptionSchema).default([]),
+  /** Short names the harness itself resolves to a current model, e.g. `sonnet`. */
+  model_aliases: z.array(z.string().min(1)).optional(),
+  /**
+   * Provider id in the models.dev catalog, whose list then replaces `models`.
+   * Absent means the manifest's own list is the only one.
+   */
+  models_catalog: z.string().min(1).optional(),
+  /** Set when the catalog is served, never in a manifest. */
+  models_source: ModelListSourceSchema.optional(),
 });
 
 /**
@@ -215,6 +253,9 @@ export type AdapterMcp = z.infer<typeof AdapterMcpSchema>;
 export type AdapterTelemetry = z.infer<typeof AdapterTelemetrySchema>;
 export type AdapterInvocation = z.infer<typeof AdapterInvocationSchema>;
 export type ModelOption = z.infer<typeof ModelOptionSchema>;
+export type ModelListSource = z.infer<typeof ModelListSourceSchema>;
+export type ModelCatalog = z.infer<typeof ModelCatalogSchema>;
+export type ConnectionModels = z.infer<typeof ConnectionModelsSchema>;
 export type AdapterProvider = z.infer<typeof AdapterProviderSchema>;
 export type ModelFormat = z.infer<typeof ModelFormatSchema>;
 export type AgentAdapterManifest = z.infer<typeof AgentAdapterManifestSchema>;

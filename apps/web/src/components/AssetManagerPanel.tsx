@@ -13,6 +13,7 @@ import {
   requestManagedAsset,
   resolveAssetRequest,
   saveAssetSettings,
+  setAssetVariationApproval,
   setAssetVariationUsage,
   updateAssetCategoryMetadata,
   updateAssetCategorySettings,
@@ -26,7 +27,11 @@ import { ContextPickerField } from "./agents/ContextPickerField.js";
 import "./AssetManager.css";
 import { ModalBackdrop } from "./ModalBackdrop.js";
 import { formatBytes } from "../styles/ui.js";
-import { ChevronRightIcon, FileDirectoryFillIcon, PauseIcon, PlayIcon, PlusIcon, XIcon } from "./icons.js";
+import { ChevronRightIcon, FileDirectoryFillIcon, PauseIcon, PlayIcon, PlusIcon, SearchIcon, XIcon } from "./icons.js";
+import { StatusGlyph } from "./StatusGlyph.js";
+import { toast } from "../lib/toast.js";
+import { ErrorNotice } from "./ErrorNotice.js";
+import { InputError } from "../lib/errors.js";
 
 const UNCATEGORIZED_BUCKET_ID = "uncategorized";
 
@@ -205,14 +210,14 @@ function DocumentPreview({ src, kind }: { src: string; kind: "text" | "markdown"
     setContent(null);
     setLoadError(null);
     void fetch(src)
-      .then((response) => { if (!response.ok) throw new Error("Could not load document."); return response.text(); })
+      .then((response) => { if (!response.ok) throw new InputError("Couldn't load the document."); return response.text(); })
       .then((value) => { if (active) setContent(kind === "rtf" ? rtfToText(value) : value); })
       .catch((error) => { if (active) setLoadError(error instanceof Error ? error.message : "Could not load document."); });
     return () => { active = false; };
   }, [kind, src]);
 
   if (kind === "pdf") return <iframe style={{ width: "100%", height: "100%", minHeight: 560, border: 0 }} src={src} title="PDF preview" />;
-  if (loadError) return <div className="am__tile" style={{ minHeight: 420 }}><span className="k-error">{loadError}</span></div>;
+  if (loadError) return <div className="am__tile" style={{ minHeight: 420 }}><ErrorNotice error={loadError} /></div>;
   if (content === null) return <div className="am__tile" style={{ minHeight: 420 }}>…</div>;
   if (kind === "markdown") return <article className="am__doc"><div className="prose"><ReactMarkdown remarkPlugins={[remarkGfm]}>{content}</ReactMarkdown></div></article>;
   return <div className="am__doc"><pre>{content || "(empty)"}</pre></div>;
@@ -412,6 +417,49 @@ function FolderIcon({ color = "gray" }: { color?: AssetBucketColor }) {
   return <FileDirectoryFillIcon className="am__folder-icon" fill={folderColorValue(color)} />;
 }
 
+type AssetKind = "image" | "audio" | "video" | "model" | "document" | "other" | "requested";
+
+const KIND_FILTERS: Array<{ id: AssetKind; label: string; one: string }> = [
+  { id: "image", label: "Images", one: "Image" },
+  { id: "audio", label: "Audio", one: "Audio" },
+  { id: "video", label: "Video", one: "Video" },
+  { id: "model", label: "Models", one: "Model" },
+  { id: "document", label: "Documents", one: "Document" },
+  { id: "other", label: "Other", one: "File" },
+];
+
+/** What an asset is, from its primary variation's media type. */
+function assetKind(asset: ManagedAsset): AssetKind {
+  const variation = primaryVariation(asset);
+  if (!variation) return "requested";
+  const type = variation.media_type;
+  if (type.startsWith("image/")) return "image";
+  if (type.startsWith("audio/")) return "audio";
+  if (type.startsWith("video/")) return "video";
+  if (type.startsWith("model/") || /\.(glb|gltf|fbx|obj|usdz)$/i.test(variation.file_name)) return "model";
+  if (isDocumentVariation(variation)) return "document";
+  return "other";
+}
+
+/** The first variation waiting for the operator, with its 1-based position. */
+function pendingVariation(asset: ManagedAsset): { variation: AssetVariation; number: number } | null {
+  const index = asset.variations.findIndex((variation) => variation.approval === "pending");
+  return index >= 0 ? { variation: asset.variations[index]!, number: index + 1 } : null;
+}
+
+function fileFormat(variation: AssetVariation): string {
+  return variation.file_name.includes(".") ? variation.file_name.split(".").pop()!.toUpperCase() : variation.media_type.split("/").pop()?.toUpperCase() ?? "";
+}
+
+function madeBy(variation: AssetVariation, profiles: AgentProfile[]): string {
+  if (variation.created_by === "agent") {
+    const profile = profiles.find((item) => item.id === variation.originating_profile_id);
+    return profile ? profile.title : "An agent";
+  }
+  if (variation.created_by === "import") return "Imported";
+  return "Uploaded from the dashboard";
+}
+
 export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: string; profiles: AgentProfile[]; phases: FeaturePhase[] }) {
   const [data, setData] = useState<AssetWorkspaceData | null>(null);
   const [busy, setBusy] = useState(false);
@@ -441,6 +489,11 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
   const [editingFolder, setEditingFolder] = useState(false);
   const [moveTarget, setMoveTarget] = useState<{ kind: "asset"; asset: ManagedAsset } | { kind: "folder"; folder: AssetBucket } | null>(null);
   const [moveDestination, setMoveDestination] = useState(UNCATEGORIZED_BUCKET_ID);
+  const [showSetup, setShowSetup] = useState(false);
+  const [query, setQuery] = useState("");
+  const [kindFilter, setKindFilter] = useState<AssetKind | "all" | "pending">("all");
+  const [panelVariationId, setPanelVariationId] = useState<string | null>(null);
+  const [managedAssetId, setManagedAssetId] = useState<string | null>(null);
 
   const reload = async () => setData(await fetchAssetWorkspace(projectId));
   useEffect(() => { void reload().catch((event) => setError(formatApiError(event))); }, [projectId]);
@@ -458,7 +511,7 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
     finally { setBusy(false); }
   };
 
-  if (!data) return <p className={error ? "k-error" : "k-empty"}>{error ?? "…"}</p>;
+  if (!data) return error ? <ErrorNotice error={error} /> : <p className="k-empty">…</p>;
 
   const settings = data.settings;
   const buckets = data.library.buckets;
@@ -466,14 +519,26 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
   const requestByAsset = new Map((data.requests ?? []).flatMap((todo) => todo.requested_asset_id ? [[todo.requested_asset_id, todo] as const] : []));
   const updateSettings = (patch: Partial<typeof settings>) => mutate(async () => { setData(await saveAssetSettings(projectId, { ...settings, ...patch })); });
 
+  if (!settings.enabled && !showSetup) {
+    return (
+      <div className="am">
+        <h1 className="k-display-sm">Assets</h1>
+        <p className="k-section-empty am__off">
+          The asset library is off for this project.{" "}
+          <button type="button" className="k-btn k-btn--sm" onClick={() => setShowSetup(true)}>Turn on the asset library</button>
+        </p>
+      </div>
+    );
+  }
+
   if (!settings.enabled) {
     return (
       <section className="k-section">
-        <div className="k-section__header">Asset manager<span className="k-tag">off</span></div>
+        <div className="k-section__header">Turn on the asset library</div>
         <div className="k-section__body" style={{ display: "grid", gap: 12 }}>
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-field">
-            <span className="k-label">Organisation</span>
+            <span className="k-label">How assets are organised</span>
             <div className="am__presets">
               {presets.map((item) => (
                 <button key={item.id} type="button" className={`am__preset${settings.preset === item.id ? " am__preset--active" : ""}`} onClick={() => setData({ ...data, settings: { ...settings, preset: item.id } })}>
@@ -495,7 +560,8 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
             </div>
           </div>
           <div className="k-actions">
-            <button type="button" className="k-btn k-btn--primary" disabled={busy || settings.selected_profile_ids.length === 0} onClick={() => void updateSettings({ enabled: true })}>Enable</button>
+            <button type="button" className="k-btn k-btn--primary" disabled={busy || settings.selected_profile_ids.length === 0} onClick={() => void updateSettings({ enabled: true })}>Turn on</button>
+            <button type="button" className="k-btn k-btn--ghost" onClick={() => setShowSetup(false)}>Cancel</button>
           </div>
         </div>
       </section>
@@ -517,7 +583,7 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
       if (!assetFolder) missing.push("folder");
       if (!assetName.trim()) missing.push("name");
       if (assetFiles.length === 0) missing.push("file");
-      if (missing.length > 0) throw new Error(`Missing ${missing.join(", ")}.`);
+      if (missing.length > 0) throw new InputError(`Missing ${missing.join(", ")}.`);
       const [first, ...rest] = assetFiles;
       const created = await uploadManagedAsset(projectId, { bucket_id: assetFolder, name: assetName.trim(), metadata: emptyMetadata(), upload: { file_name: first!.name, media_type: first!.type, content_base64: await fileToBase64(first!), variation_name: first!.name, used: assetUsed } });
       for (const file of rest) await uploadAssetVariation(projectId, created.id, { file_name: file.name, media_type: file.type, content_base64: await fileToBase64(file), variation_name: file.name, used: assetUsed });
@@ -545,7 +611,7 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
         await requestManagedAsset(projectId, requestTarget.asset.id, request);
         return;
       }
-      if (!requestFolder || !requestName.trim()) throw new Error(`Missing ${[!requestFolder ? "folder" : null, !requestName.trim() ? "name" : null].filter(Boolean).join(", ")}.`);
+      if (!requestFolder || !requestName.trim()) throw new InputError(`Missing ${[!requestFolder ? "folder" : null, !requestName.trim() ? "name" : null].filter(Boolean).join(", ")}.`);
       const [first, ...rest] = requestFiles;
       // Operator uploads resolve an open request, so every attached file lands
       // before the request is raised; a file-less request is one call.
@@ -612,13 +678,97 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
     </div>
   );
 
+  const filtering = query.trim() !== "" || kindFilter !== "all";
+  const needle = query.trim().toLowerCase();
+  const allAssets = data.library.assets;
+  const matchesQuery = (asset: ManagedAsset) => !needle
+    || asset.name.toLowerCase().includes(needle)
+    || asset.metadata.tags.some((tag) => tag.toLowerCase().includes(needle))
+    || asset.metadata.description.toLowerCase().includes(needle)
+    || (buckets.find((bucket) => bucket.id === asset.bucket_id)?.title.toLowerCase().includes(needle) ?? false);
+  const matchesKind = (asset: ManagedAsset) => kindFilter === "all"
+    || (kindFilter === "pending" ? pendingVariation(asset) !== null : assetKind(asset) === kindFilter);
+  // The top level lists every asset after the folders, so "All" means all; a folder narrows to its own.
+  const shownAssets = filtering ? allAssets.filter((asset) => matchesQuery(asset) && matchesKind(asset)) : activeFolderId ? folderAssets : allAssets;
+  const kindCounts = new Map<AssetKind, number>();
+  for (const asset of allAssets) kindCounts.set(assetKind(asset), (kindCounts.get(assetKind(asset)) ?? 0) + 1);
+  const pendingAssets = allAssets.filter((asset) => pendingVariation(asset) !== null).length;
+  const pendingVariations = allAssets.reduce((total, asset) => total + asset.variations.filter((variation) => variation.approval === "pending").length, 0);
+  const requestedCount = allAssets.filter((asset) => requestByAsset.has(asset.id)).length;
+  const summary = [
+    `${allAssets.length} asset${allAssets.length === 1 ? "" : "s"}.`,
+    pendingVariations > 0 ? `${pendingVariations} variation${pendingVariations === 1 ? " waits" : "s wait"} for approval${requestedCount > 0 ? "," : "."}` : "",
+    requestedCount > 0 ? `${requestedCount} asset${requestedCount === 1 ? " is" : "s are"} requested.` : "",
+  ].filter(Boolean).join(" ");
+
+  const panelVariation = selectedAsset
+    ? selectedAsset.variations.find((variation) => variation.id === panelVariationId) ?? pendingVariation(selectedAsset)?.variation ?? primaryVariation(selectedAsset)
+    : undefined;
+  const panelNumber = selectedAsset && panelVariation ? selectedAsset.variations.indexOf(panelVariation) + 1 : 0;
+  const managedAsset = managedAssetId ? allAssets.find((asset) => asset.id === managedAssetId) ?? null : null;
+
+  const selectAsset = (asset: ManagedAsset) => {
+    setSelectedAssetId(asset.id);
+    setPanelVariationId(null);
+  };
+  const approve = (asset: ManagedAsset, variation: AssetVariation, number: number) => void mutate(async () => {
+    await setAssetVariationApproval(projectId, asset.id, variation.id, "approved");
+    toast(`Approved variation ${number}`);
+  });
+  const requestChanges = (asset: ManagedAsset, variation: AssetVariation | undefined) => {
+    if (variation?.approval === "pending") void mutate(() => setAssetVariationApproval(projectId, asset.id, variation.id, "refused"));
+    openRequest({ kind: "existing", asset });
+  };
+
+  const tileMeta = (asset: ManagedAsset): { text: string; tone: "amber" | "plain" } => {
+    const pending = pendingVariation(asset);
+    if (pending) return { text: `Variation ${pending.number} needs approval`, tone: "amber" };
+    const request = requestByAsset.get(asset.id);
+    if (!primaryVariation(asset)) return { text: request ? "Requested" : "No files yet", tone: "plain" };
+    const kind = KIND_FILTERS.find((item) => item.id === assetKind(asset))?.one ?? "File";
+    const count = asset.variations.length;
+    return { text: `${kind}, ${count} variation${count === 1 ? "" : "s"}${request ? ", requested" : ""}`, tone: "plain" };
+  };
+
   return (
     <div className="am">
-      {error ? <p className="k-error">{error}</p> : null}
-      <section className="k-section">
-        <div className="k-section__header am__header">
+      <div className="k-pagehead">
+        <div className="k-pagehead__text">
+          <h1 className="k-display-sm">Assets</h1>
+          <p className="am__summary">{summary}</p>
+        </div>
+        <div className="am__search">
+          <SearchIcon className="am__search-icon" />
+          <input className="k-input" type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search by name, folder or tag" aria-label="Search assets" />
+        </div>
+      </div>
+
+      <div className="am__bar">
+        <div className="k-filters" role="group" aria-label="Filter assets">
+          <button type="button" className="k-filter" aria-pressed={kindFilter === "all"} onClick={() => setKindFilter("all")}>All <span className="k-filter__count">{allAssets.length}</span></button>
+          {KIND_FILTERS.filter((item) => (kindCounts.get(item.id) ?? 0) > 0).map((item) => (
+            <button key={item.id} type="button" className="k-filter" aria-pressed={kindFilter === item.id} onClick={() => setKindFilter(item.id)}>{item.label} <span className="k-filter__count">{kindCounts.get(item.id)}</span></button>
+          ))}
+          {(kindCounts.get("requested") ?? 0) > 0 ? (
+            <button type="button" className="k-filter" aria-pressed={kindFilter === "requested"} onClick={() => setKindFilter("requested")}>Not made yet <span className="k-filter__count">{kindCounts.get("requested")}</span></button>
+          ) : null}
+          {pendingAssets > 0 ? (
+            <button type="button" className="k-filter" aria-pressed={kindFilter === "pending"} onClick={() => setKindFilter("pending")}><StatusGlyph kind="approval" size={12} />Needs approval <span className="k-filter__count">{pendingAssets}</span></button>
+          ) : null}
+        </div>
+        <div className="k-actions">
+          <button type="button" className="k-btn" onClick={openUpload}><PlusIcon />Upload</button>
+          <button type="button" className="k-btn" onClick={() => openRequest({ kind: "new" })}>Request an asset</button>
+          <button type="button" className="k-btn k-btn--ghost" onClick={() => { setError(null); setFolderModalOpen(true); }}>New folder</button>
+        </div>
+      </div>
+
+      <ErrorNotice error={error} />
+
+      {!filtering ? (
+        <div className="am__folderbar">
           <nav className="am__crumbs" aria-label="Folder path">
-            {activeFolderId ? <button type="button" className="am__crumb" onClick={() => setActiveFolderId(null)}>Assets</button> : <span className="am__crumb am__crumb--current">Assets</span>}
+            {activeFolderId ? <button type="button" className="am__crumb" onClick={() => setActiveFolderId(null)}>All folders</button> : <span className="am__crumb am__crumb--current">All folders</span>}
             {trail.map((folder, index) => (
               <span key={folder.id} className="am__crumb-seg">
                 <ChevronRightIcon className="am__crumb-sep" size={12} />
@@ -628,117 +778,110 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
               </span>
             ))}
           </nav>
-          <span className="k-section__count">{childFolders.length + folderAssets.length}</span>
-          <span className="k-spacer" />
-          <div className="k-seg" aria-label="View">
-            <button type="button" className={`k-seg__btn${libraryView === "grid" ? " k-seg__btn--active" : ""}`} aria-pressed={libraryView === "grid"} onClick={() => setLibraryView("grid")}>Grid</button>
-            <button type="button" className={`k-seg__btn${libraryView === "list" ? " k-seg__btn--active" : ""}`} aria-pressed={libraryView === "list"} onClick={() => setLibraryView("list")}>List</button>
-          </div>
-          <button type="button" className="k-btn k-btn--sm" onClick={() => { setError(null); setFolderModalOpen(true); }}><PlusIcon />Folder</button>
-          <button type="button" className="k-btn k-btn--sm" onClick={openUpload}><PlusIcon />Upload</button>
-          <button type="button" className="k-btn k-btn--sm" onClick={() => openRequest({ kind: "new" })}><PlusIcon />Request</button>
-          <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => void updateSettings({ enabled: false })}>Disable</button>
-        </div>
-
-        {activeFolder ? (
-          <div className="am__folder-tools">
-            <span className="k-faint k-truncate">{activeFolder.instruction || "No placement instruction"}</span>
-            <span className="k-spacer" />
-            <label className="k-check k-faint" title="Prevent agents from uploading here">
-              <input type="checkbox" checked={activeFolder.prevent_agent_uploads} disabled={busy} onChange={(event) => void mutate(async () => { await updateAssetCategorySettings(projectId, activeFolder.id, { prevent_agent_uploads: event.target.checked }); })} />
-              No agent uploads
-            </label>
-            <label className="am__color-picker">
-              <span className="am__color-swatch" style={{ backgroundColor: folderColorValue(activeFolder.color) }} aria-hidden="true" />
-              <span className="k-faint">Color</span>
-              <select className="k-select" aria-label="Folder color" value={activeFolder.color} disabled={busy} onChange={(event) => void mutate(() => updateAssetCategorySettings(projectId, activeFolder.id, { color: event.target.value as AssetBucketColor }))}>
-                {folderColors.map((color) => <option key={color.id} value={color.id}>{color.label}</option>)}
-              </select>
-            </label>
-            <button type="button" className="k-btn k-btn--ghost k-btn--sm" aria-pressed={editingFolder} onClick={() => setEditingFolder((v) => !v)}>Metadata</button>
-            <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => openMove({ kind: "folder", folder: activeFolder })}>Move</button>
-            <button type="button" className="k-btn k-btn--ghost k-btn--sm k-btn--danger" disabled={busy} onClick={() => deleteFolder(activeFolder)}>Delete</button>
-          </div>
-        ) : null}
-
-        <div className="am__explorer">
-          {editingFolder && activeFolder ? <MetadataEditor title="folder" value={activeFolder.metadata} busy={busy} onSave={(metadata) => mutate(() => updateAssetCategoryMetadata(projectId, activeFolder.id, metadata))} /> : null}
-          {childFolders.length === 0 && folderAssets.length === 0 ? (
-            <p className="k-empty">Empty</p>
-          ) : libraryView === "grid" ? (
-            <>
-              {childFolders.length > 0 ? <div className="am__folders">{childFolders.map(folderTile)}</div> : null}
-              {folderAssets.length > 0 ? (
-                <div className="am__grid">
-                  {folderAssets.map((asset) => {
-                    const variation = primaryVariation(asset);
-                    const requested = requestByAsset.has(asset.id);
-                    return (
-                      <article key={asset.id} className="am__card">
-                        <div className="am__thumb" role="button" tabIndex={0} aria-label={`Open ${asset.name}`} onClick={() => setSelectedAssetId(asset.id)} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") setSelectedAssetId(asset.id); }}>
-                          <AssetPreview projectId={projectId} asset={asset} variation={variation} requested={requested} />
-                          {requested && variation ? <span className="k-tag k-tag--accent am__thumb-tag">Requested</span> : null}
-                        </div>
-                        <div className="am__card-foot">
-                          <button type="button" className="am__card-body" onClick={() => setSelectedAssetId(asset.id)}>
-                            <strong className="k-truncate">{asset.name}</strong>
-                            <span className="k-faint">{asset.variations.length} var · {asset.variations.filter((item) => item.used).length} used{asset.metadata.tags[0] ? ` · ${asset.metadata.tags[0]}` : ""}</span>
-                          </button>
-                          <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} title="Move asset" aria-label={`Move ${asset.name}`} onClick={() => openMove({ kind: "asset", asset })}>Move</button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              ) : null}
-            </>
-          ) : (
-            <div className="am__list">
-              {childFolders.map((folder) => (
-                <div key={folder.id} className="am__folder-row">
-                  <button type="button" className="am__folder-open" onClick={() => setActiveFolderId(folder.id)}>
-                    <FolderIcon color={folder.color} />
-                    <strong className="k-truncate">{folder.title}</strong>
-                    <span className="k-faint">{folderItemCount(folder.id)} items</span>
-                  </button>
-                  <span className="k-spacer" />
-                  <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={() => openMove({ kind: "folder", folder })}>Move</button>
-                  <button type="button" className="k-btn k-btn--sm k-btn--danger" disabled={busy} onClick={() => deleteFolder(folder)}>Delete</button>
-                </div>
-              ))}
-              {folderAssets.map((asset) => (
-                <article key={asset.id} className="am__asset">
-                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                    <strong>{asset.name}</strong>
-                    {requestByAsset.has(asset.id) ? <span className="k-tag k-tag--accent">Requested</span> : null}
-                    <span className="k-faint">{asset.variations.length} var · {new Date(asset.updated_at).toLocaleString()}</span>
-                    <span className="k-spacer" />
-                    <button type="button" className="k-btn k-btn--sm" onClick={() => setSelectedAssetId(asset.id)}>Open</button>
-                    <button type="button" className="k-btn k-btn--sm" disabled={busy} onClick={() => openMove({ kind: "asset", asset })}>Move</button>
-                    <button type="button" className="k-btn k-btn--sm k-btn--danger" disabled={busy} onClick={() => deleteAsset(asset)}>Delete</button>
-                  </div>
-                  <MetadataEditor title="metadata" value={asset.metadata} busy={busy} onSave={(metadata) => mutate(() => updateAssetMetadata(projectId, asset.id, metadata))} />
-                  <div>
-                    {asset.variations.length === 0 ? <p className="k-empty">No variations</p> : asset.variations.map((variation) => (
-                      <div key={variation.id} className="am__variation">
-                        <div className="k-truncate">
-                          <strong>{variation.name}</strong>
-                          <span className="k-faint" style={{ marginLeft: 8 }}>{variation.file_name} · {formatBytes(variation.size_bytes)} · {variation.created_by} · {variation.approval}</span>
-                        </div>
-                        <label className="k-check"><input type="checkbox" checked={variation.used} disabled={busy} onChange={(event) => void mutate(() => setAssetVariationUsage(projectId, asset.id, variation.id, event.target.checked))} />Used</label>
-                        <button type="button" className="k-btn k-btn--ghost k-btn--sm k-btn--danger" disabled={busy} onClick={() => window.confirm(`Delete variation "${variation.name}"?`) && void mutate(() => deleteAssetVariationRequest(projectId, asset.id, variation.id))}>Delete</button>
-                      </div>
-                    ))}
-                  </div>
-                  <VariationUploader asset={asset} busy={busy} onUpload={(assetId, file, name, used) => mutate(async () => { await uploadAssetVariation(projectId, assetId, { file_name: file.name, media_type: file.type, content_base64: await fileToBase64(file), variation_name: name || file.name, used }); })} />
-                </article>
-              ))}
+          {activeFolder ? (
+            <div className="am__folder-tools">
+              <span className="k-faint k-truncate">{activeFolder.instruction}</span>
+              <label className="k-check k-faint" title="Prevent agents from uploading here">
+                <input type="checkbox" checked={activeFolder.prevent_agent_uploads} disabled={busy} onChange={(event) => void mutate(async () => { await updateAssetCategorySettings(projectId, activeFolder.id, { prevent_agent_uploads: event.target.checked }); })} />
+                No agent uploads
+              </label>
+              <label className="am__color-picker">
+                <span className="am__color-swatch" style={{ backgroundColor: folderColorValue(activeFolder.color) }} aria-hidden="true" />
+                <span className="k-faint">Colour</span>
+                <select className="k-select" aria-label="Folder colour" value={activeFolder.color} disabled={busy} onChange={(event) => void mutate(() => updateAssetCategorySettings(projectId, activeFolder.id, { color: event.target.value as AssetBucketColor }))}>
+                  {folderColors.map((color) => <option key={color.id} value={color.id}>{color.label}</option>)}
+                </select>
+              </label>
+              <button type="button" className="k-btn k-btn--ghost k-btn--sm" aria-pressed={editingFolder} onClick={() => setEditingFolder((v) => !v)}>Details</button>
+              <button type="button" className="k-btn k-btn--ghost k-btn--sm" disabled={busy} onClick={() => openMove({ kind: "folder", folder: activeFolder })}>Move</button>
+              <button type="button" className="k-btn k-btn--ghost k-btn--sm k-btn--danger" disabled={busy} onClick={() => deleteFolder(activeFolder)}>Delete folder</button>
             </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      <div className="am__body">
+        <div className="am__main">
+          {editingFolder && activeFolder && !filtering ? <MetadataEditor title="folder" value={activeFolder.metadata} busy={busy} onSave={(metadata) => mutate(() => updateAssetCategoryMetadata(projectId, activeFolder.id, metadata))} /> : null}
+          {!filtering && childFolders.length > 0 ? <div className="am__folders">{childFolders.map(folderTile)}</div> : null}
+          {shownAssets.length === 0 ? (
+            <p className="k-section-empty">{filtering ? "No assets match." : childFolders.length > 0 ? "" : "This folder is empty. Upload a file or request an asset."}</p>
+          ) : (
+            <ul className="am__grid">
+              {shownAssets.map((asset) => {
+                const variation = primaryVariation(asset);
+                const pending = pendingVariation(asset);
+                const meta = tileMeta(asset);
+                const selected = asset.id === selectedAssetId;
+                return (
+                  <li key={asset.id}>
+                    <button type="button" className={`am__tile-btn${selected ? " am__tile-btn--selected" : ""}`} aria-pressed={selected} onClick={() => selectAsset(asset)}>
+                      <span className={`am__thumb${variation ? "" : " am__thumb--missing"}`}>
+                        {variation ? <AssetPreview projectId={projectId} asset={asset} variation={pending?.variation ?? variation} interactive={false} /> : <span>Not made yet</span>}
+                        {pending ? <span className="am__thumb-flag"><StatusGlyph kind="approval" size={12} label="Needs approval" /></span> : null}
+                      </span>
+                      <span className="am__tile-name">{asset.name}</span>
+                      <span className={`am__tile-meta${meta.tone === "amber" ? " am__tile-meta--amber" : ""}`}>{meta.text}</span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </div>
-      </section>
 
-      <button type="button" className="k-btn k-btn--primary am__fab" aria-label="Upload asset" title="Upload asset" onClick={openUpload}><PlusIcon size={24} /></button>
+        {selectedAsset ? (
+          <aside className="am__panel" aria-label={selectedAsset.name}>
+            <div className="am__panel-head">
+              <h2 className="k-title k-truncate">{selectedAsset.name}</h2>
+              {panelVariation ? <span className="k-small">{formatBytes(panelVariation.size_bytes)} {fileFormat(panelVariation)}</span> : null}
+              <button type="button" className="k-dialog__close" aria-label="Close" onClick={() => setSelectedAssetId(null)}><XIcon /></button>
+            </div>
+            <div className="am__panel-preview">
+              {panelVariation ? <AssetPreview projectId={projectId} asset={selectedAsset} variation={panelVariation} large /> : <span className="k-small">Not made yet</span>}
+            </div>
+            {selectedAsset.variations.length > 1 ? (
+              <div className="am__variations">
+                <span className="am__panel-label">Variations</span>
+                <div className="am__variation-row">
+                  {selectedAsset.variations.map((variation, index) => (
+                    <button
+                      key={variation.id}
+                      type="button"
+                      className={`am__variation-btn${variation.id === panelVariation?.id ? " am__variation-btn--selected" : ""}`}
+                      aria-label={`Variation ${index + 1}${variation.approval === "pending" ? ", needs approval" : ""}`}
+                      aria-pressed={variation.id === panelVariation?.id}
+                      onClick={() => setPanelVariationId(variation.id)}
+                    >
+                      <AssetPreview projectId={projectId} asset={selectedAsset} variation={variation} interactive={false} />
+                      {variation.approval === "pending" ? <span className="am__thumb-flag"><StatusGlyph kind="approval" size={10} /></span> : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            <dl className="k-kv am__facts">
+              <dt>Folder</dt><dd>{selectedAsset.bucket_id === UNCATEGORIZED_BUCKET_ID ? "No folder" : folderTrail(buckets, selectedAsset.bucket_id).map((folder) => folder.title).join(" / ")}</dd>
+              {panelVariation ? <><dt>Made by</dt><dd>{madeBy(panelVariation, profiles)}</dd></> : null}
+              {panelVariation ? <><dt>Status</dt><dd>{panelVariation.approval === "pending" ? "Needs approval" : panelVariation.approval === "refused" ? "Changes requested" : panelVariation.used ? "Approved, in use" : "Approved"}</dd></> : null}
+              {selectedAsset.metadata.tags.length ? <><dt>Tags</dt><dd>{selectedAsset.metadata.tags.join(", ")}</dd></> : null}
+              {selectedAsset.metadata.description ? <><dt>About</dt><dd>{selectedAsset.metadata.description}</dd></> : null}
+              {requestByAsset.get(selectedAsset.id)?.description ? <><dt>Request</dt><dd>{requestByAsset.get(selectedAsset.id)!.description}</dd></> : null}
+            </dl>
+            <div className="am__panel-actions">
+              {panelVariation?.approval === "pending" ? (
+                <button type="button" className="k-btn k-btn--primary k-btn--lg" disabled={busy} onClick={() => approve(selectedAsset, panelVariation, panelNumber)}>Approve variation {panelNumber}</button>
+              ) : null}
+              <button type="button" className="k-btn k-btn--lg" disabled={busy} onClick={() => requestChanges(selectedAsset, panelVariation)}>{panelVariation ? "Request changes" : "Add to the request"}</button>
+            </div>
+            <div className="am__panel-more">
+              <button type="button" className="k-link" onClick={() => setManagedAssetId(selectedAsset.id)}>Manage files</button>
+              <button type="button" className="k-link" disabled={busy} onClick={() => openMove({ kind: "asset", asset: selectedAsset })}>Move</button>
+              <button type="button" className="k-link am__danger-link" disabled={busy} onClick={() => deleteAsset(selectedAsset)}>Delete</button>
+            </div>
+          </aside>
+        ) : null}
+      </div>
 
       {folderModalOpen ? (
         <FormDialog title="New folder" onClose={() => setFolderModalOpen(false)}>
@@ -746,7 +889,7 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
           <div className="k-field"><label className="k-label">Name</label><input className="k-input" value={folderTitle} onChange={(event) => setFolderTitle(event.target.value)} placeholder="Characters" autoFocus /></div>
           <div className="k-field"><label className="k-label">Placement instruction</label><textarea className="k-textarea" style={{ minHeight: 64 }} value={folderInstruction} onChange={(event) => setFolderInstruction(event.target.value)} /></div>
           <label className="k-check"><input type="checkbox" checked={folderPreventAgentUploads} onChange={(event) => setFolderPreventAgentUploads(event.target.checked)} />No agent uploads</label>
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions" style={{ justifyContent: "flex-end" }}>
             <button type="button" className="k-btn" onClick={() => setFolderModalOpen(false)}>Cancel</button>
             <button type="button" className="k-btn k-btn--primary" disabled={busy || !folderTitle.trim()} onClick={() => void createFolder()}>Create</button>
@@ -772,7 +915,7 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
             <span className="k-faint">Files become variations</span>
           </div>
           <label className="k-check"><input type="checkbox" checked={assetUsed} onChange={(event) => setAssetUsed(event.target.checked)} />Mark as used</label>
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions" style={{ justifyContent: "flex-end" }}>
             <button type="button" className="k-btn" onClick={() => setUploadModalOpen(false)}>Cancel</button>
             <button type="button" className="k-btn k-btn--primary" disabled={busy} onClick={() => void uploadNewAsset()}>Upload</button>
@@ -806,7 +949,7 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
               <span className="k-faint">Optional. Attached files stay requested until resolved.</span>
             </div>
           ) : null}
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions" style={{ justifyContent: "flex-end" }}>
             <button type="button" className="k-btn" onClick={() => setRequestTarget(null)}>Cancel</button>
             <button type="button" className="k-btn k-btn--primary" disabled={busy || (requestTarget.kind === "new" && !requestName.trim())} onClick={() => void submitRequest()}>Request</button>
@@ -820,7 +963,7 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
             <label className="k-label">Destination</label>
             <FolderSelect value={moveDestination} options={moveOptions} includeRoot onChange={setMoveDestination} autoFocus />
           </div>
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions" style={{ justifyContent: "flex-end" }}>
             <button type="button" className="k-btn" onClick={() => setMoveTarget(null)}>Cancel</button>
             <button type="button" className="k-btn k-btn--primary" disabled={busy} onClick={() => void submitMove()}>Move</button>
@@ -828,20 +971,20 @@ export function AssetManagerPanel({ projectId, profiles, phases }: { projectId: 
         </FormDialog>
       ) : null}
 
-      {selectedAsset ? (
+      {managedAsset ? (
         <AssetDetailDialog
           projectId={projectId}
-          asset={selectedAsset}
-          request={requestByAsset.get(selectedAsset.id) ?? null}
+          asset={managedAsset}
+          request={requestByAsset.get(managedAsset.id) ?? null}
           phases={phases}
           busy={busy}
-          onClose={() => setSelectedAssetId(null)}
-          onRequest={() => openRequest({ kind: "existing", asset: selectedAsset })}
-          onResolveRequest={() => void mutate(async () => { await resolveAssetRequest(projectId, selectedAsset.id); })}
+          onClose={() => setManagedAssetId(null)}
+          onRequest={() => openRequest({ kind: "existing", asset: managedAsset })}
+          onResolveRequest={() => void mutate(async () => { await resolveAssetRequest(projectId, managedAsset.id); })}
           onUpload={(assetId, file, name, used) => mutate(async () => { await uploadAssetVariation(projectId, assetId, { file_name: file.name, media_type: file.type, content_base64: await fileToBase64(file), variation_name: name || file.name, used }); })}
-          onSetUsed={(variationId, used) => void mutate(() => setAssetVariationUsage(projectId, selectedAsset.id, variationId, used))}
-          onDeleteVariation={(variation) => { if (window.confirm(`Delete variation "${variation.name}"?`)) void mutate(() => deleteAssetVariationRequest(projectId, selectedAsset.id, variation.id)); }}
-          onDeleteAsset={() => { if (window.confirm(`Delete "${selectedAsset.name}" and all variations?`)) void mutate(() => deleteManagedAssetRequest(projectId, selectedAsset.id)); }}
+          onSetUsed={(variationId, used) => void mutate(() => setAssetVariationUsage(projectId, managedAsset.id, variationId, used))}
+          onDeleteVariation={(variation) => { if (window.confirm(`Delete variation "${variation.name}"?`)) void mutate(() => deleteAssetVariationRequest(projectId, managedAsset.id, variation.id)); }}
+          onDeleteAsset={() => { if (window.confirm(`Delete "${managedAsset.name}" and all variations?`)) void mutate(() => deleteManagedAssetRequest(projectId, managedAsset.id)); }}
         />
       ) : null}
     </div>

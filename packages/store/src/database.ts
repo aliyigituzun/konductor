@@ -1,7 +1,8 @@
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { UpdateEntrySchema } from "@konductor/schema";
+import { ACCOUNT_PERMISSIONS, UpdateEntrySchema } from "@konductor/schema";
+import { GLOBAL_DATABASE } from "./paths.js";
 import { inferUpdateTags } from "./update-tags.js";
 import { backfillUpdates } from "./update-backfill.js";
 import { backfillRunSessions } from "./session-backfill.js";
@@ -16,7 +17,7 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA foreign_keys = ON");
     const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-    if (version > 11) throw new Error(`Unsupported Konductor database version ${version}: ${path}`);
+    if (version > 13) throw new Error(`Unsupported Konductor database version ${version}: ${path}`);
     if (version < 1) db.transaction(() => {
       db.exec(`
         CREATE TABLE IF NOT EXISTS imports (source TEXT PRIMARY KEY);
@@ -277,10 +278,81 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
       backfillRunSessions(db);
       db.exec("PRAGMA user_version = 11");
     }).immediate();
+    // Agent ownership and approvals: who caused each session event, durable approval
+    // requests, and per-branch session leases. Host-database tables; the ladder
+    // creates them in project databases too, where they stay empty.
+    if (version < 12) db.transaction(() => {
+      const columns = db.query<{ name: string }, []>("PRAGMA table_info(session_events)").all().map((row) => row.name);
+      if (!columns.includes("actor")) db.exec("ALTER TABLE session_events ADD COLUMN actor TEXT");
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS approvals (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          session_id TEXT,
+          status TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          expires_at INTEGER NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body))
+        );
+        CREATE INDEX IF NOT EXISTS approvals_project_status ON approvals(project_id, status, created_at DESC);
+        CREATE INDEX IF NOT EXISTS approvals_session ON approvals(session_id, status);
+        CREATE TABLE IF NOT EXISTS branch_leases (
+          project_id TEXT NOT NULL,
+          branch TEXT NOT NULL,
+          session_id TEXT NOT NULL,
+          acquired_at INTEGER NOT NULL,
+          PRIMARY KEY(project_id, branch)
+        );
+        PRAGMA user_version = 12;
+      `);
+    }).immediate();
+    // GitHub integration. Project databases hold feature → issue links (overlaid on
+    // the status snapshot) and the issue/PR cache; the host database holds the
+    // webhook delivery log. Both files get every table.
+    if (version < 13) db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS feature_issue_links (
+          feature_id TEXT PRIMARY KEY,
+          body TEXT NOT NULL CHECK(json_valid(body))
+        );
+        CREATE TABLE IF NOT EXISTS github_cache (
+          key TEXT PRIMARY KEY,
+          etag TEXT,
+          updated_at INTEGER NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body))
+        );
+        CREATE TABLE IF NOT EXISTS github_deliveries (
+          id TEXT PRIMARY KEY,
+          event TEXT NOT NULL,
+          received_at INTEGER NOT NULL,
+          processed_at INTEGER,
+          error TEXT,
+          body TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS github_deliveries_received ON github_deliveries(received_at);
+        PRAGMA user_version = 13;
+      `);
+    }).immediate();
+    if (path === GLOBAL_DATABASE) grantAccountPermissions(db);
     return work(db);
   } finally {
     db.close();
   }
+}
+
+/**
+ * Members could always edit their own profile before that became a permission, so
+ * sets saved earlier receive it once. Later sets hold whatever the form chose.
+ */
+function grantAccountPermissions(db: Database): void {
+  importOnce(db, "auth_users#account-permissions", () => {
+    for (const row of db.query<{ id: string; body: string }, []>("SELECT id, body FROM auth_users").all()) {
+      const user = JSON.parse(row.body) as { permission_sets?: Array<{ permissions: string[] }> };
+      if (!user.permission_sets?.length) continue;
+      for (const set of user.permission_sets) set.permissions = [...new Set([...set.permissions, ...ACCOUNT_PERMISSIONS])];
+      db.query("UPDATE auth_users SET body = ? WHERE id = ?").run(JSON.stringify(user), row.id);
+    }
+  });
 }
 
 /** Import and marker commit together. Failed validation leaves the source retryable.

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AuthUserRoleSchema, AuthUserSchema } from "./configuration.js";
+import { AuthUserRoleSchema, AuthUserSchema, type AuthUser } from "./configuration.js";
 
 /**
  * Dashboard permissions. These govern what a signed-in operator may do through the
@@ -25,13 +25,26 @@ export const AuthPermissionSchema = z.enum([
 ]);
 
 /**
- * Role expansion for dashboard sessions. Every role currently expands to the full
- * permission set: the policy model is in place, but no permission is withheld from
- * members yet. Narrow `member` here when that changes.
+ * Role expansion for dashboard sessions. Members never delete projects, change
+ * space configuration, manage users, or manage tokens space-wide; their project
+ * writes are further narrowed by permission sets (`packages/api/src/auth/
+ * project-policy.ts`), which can also grant `tokens.manage` on one project.
  */
 export const AUTH_ROLE_PERMISSIONS = {
   admin: AuthPermissionSchema.options,
-  member: AuthPermissionSchema.options,
+  member: [
+    "projects:read",
+    "projects:write",
+    "runs:read",
+    "runs:manage",
+    "files:read",
+    "files:write",
+    "assets:read",
+    "assets:write",
+    "reviews:read",
+    "reviews:manage",
+    "config:read",
+  ],
 } as const satisfies Record<z.infer<typeof AuthUserRoleSchema>, readonly z.infer<typeof AuthPermissionSchema>[]>;
 
 /** Stored per session; the browser only ever holds an encrypted, opaque cookie. */
@@ -63,3 +76,30 @@ export type AuthPermission = z.infer<typeof AuthPermissionSchema>;
 export type AuthSession = z.infer<typeof AuthSessionSchema>;
 export type AuthPrincipal = z.infer<typeof AuthPrincipalSchema>;
 export type AuthStatus = z.infer<typeof AuthStatusSchema>;
+
+export interface AuthUserRemovalBlock {
+  code: "OTHER_USERS_REMAIN" | "AUTHENTICATION_ENABLED";
+  message: string;
+}
+
+/**
+ * Why a user cannot be removed from their scope, or null when they can. Only the
+ * last active administrator is ever blocked: first by the users who would be left
+ * without one, then, as the last user, by authentication still being on.
+ */
+export function authUserRemovalBlock(
+  user: Pick<AuthUser, "id" | "role" | "status">,
+  users: ReadonlyArray<Pick<AuthUser, "id" | "role" | "status">>,
+  authenticationEnabled: boolean,
+): AuthUserRemovalBlock | null {
+  if (user.role !== "admin" || user.status !== "active") return null;
+  const others = users.filter((other) => other.id !== user.id);
+  if (others.some((other) => other.role === "admin" && other.status === "active")) return null;
+  if (others.length > 0) {
+    return { code: "OTHER_USERS_REMAIN", message: "This is the only active administrator. Remove all other users first." };
+  }
+  if (authenticationEnabled) {
+    return { code: "AUTHENTICATION_ENABLED", message: "This is the last user. Turn off authentication first." };
+  }
+  return null;
+}

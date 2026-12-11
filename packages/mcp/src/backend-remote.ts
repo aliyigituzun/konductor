@@ -5,6 +5,7 @@ import { AGENT_API_PREFIX } from "./agent-api.js";
 import {
   ToolAccessError,
   ToolError,
+  type ApprovalBackend,
   type AssetBackend,
   type AssetMetadataUpdate,
   type AssetRequestInput,
@@ -56,6 +57,7 @@ export class RemoteBackend implements Backend {
   readonly assets: AssetBackend;
   readonly memory: MemoryBackend;
   readonly sessions: SessionBackend;
+  readonly approvals: ApprovalBackend;
   private readonly base: string;
   private readonly token: string;
   private readonly cwd: string;
@@ -71,6 +73,10 @@ export class RemoteBackend implements Backend {
     this.assets = new RemoteAssets(this);
     this.memory = new RemoteMemory(this);
     this.sessions = new RemoteSessions(this);
+    this.approvals = {
+      request: async (input) => (await this.call<{ approval: unknown }>("POST", "/actions", input)).approval,
+      status: async (id) => (await this.call<{ approval: unknown }>("GET", `/actions/${encodeURIComponent(id)}`)).approval,
+    };
   }
 
   callerProfileId(): string | null {

@@ -2,6 +2,8 @@ import type { EnvironmentCapabilities, EnvironmentState } from "@konductor/schem
 import type { EnvProcess, ExecResult } from "./process.js";
 import {
   EnvironmentError,
+  attachUnsupported,
+  type Availability,
   type EnvironmentHandle,
   type EnvironmentProvider,
   type ProvisionContext,
@@ -142,6 +144,10 @@ export class ManagedEnvironmentHandle implements EnvironmentHandle {
 
   takeoverCommand(): null {
     return null;
+  }
+
+  async attachSupport(): Promise<Availability> {
+    return attachUnsupported(this.kind);
   }
 }
 

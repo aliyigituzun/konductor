@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Konductor tokens</title>
+<!-- Static demo from the Konductor dashboard redesign canvas. Reference only: build it in React with tokens.css. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/instrument-sans@5.3.1/wdth.css">
+<style>
+body{margin:0}
+a{color:#3940D8}a:hover{color:#1C1B22}
+</style>
+</head>
+<body>
+<div style="width:1280px;box-sizing:border-box;padding:56px 64px;background:#F1F2EE;color:#1C1B22;font-family:'Instrument Sans Variable',system-ui,sans-serif;font-size:14px;line-height:20px;font-variant-numeric:tabular-nums">
+  <h1 style="margin:0;font-size:52px;line-height:52px;font-weight:600;font-stretch:75%;letter-spacing:-0.02em">Konductor tokens</h1>
+  <p style="margin:12px 0 40px;max-width:64ch;font-size:16px;line-height:24px;color:#3D3C45">Ink on paper for everything structural. Colour is reserved for state, so a glance at any screen shows what is working, what is waiting and what is stuck.</p>
+
+  <div style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:48px">
+    <div style="display:flex;flex-direction:column;gap:28px">
+      <div>
+        <h2 style="margin:0 0 12px;font-size:17px;font-weight:600">Colour, light</h2>
+        <div style="display:grid;grid-template-columns:44px 110px 80px minmax(0,1fr);gap:8px 14px;align-items:center">
+          <span style="width:44px;height:32px;border-radius:6px;background:#F1F2EE;border:1px solid #DEDED8"></span><b>Paper</b><span style="color:#5E5D68">#F1F2EE</span><span style="color:#5E5D68">App background</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#FFFFFF;border:1px solid #DEDED8"></span><b>Sheet</b><span style="color:#5E5D68">#FFFFFF</span><span style="color:#5E5D68">Surfaces that hold work</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#1C1B22"></span><b>Ink</b><span style="color:#5E5D68">#1C1B22</span><span style="color:#5E5D68">Text, primary buttons, commits</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#5E5D68"></span><b>Graphite</b><span style="color:#5E5D68">#5E5D68</span><span style="color:#5E5D68">Secondary text, 6.4:1 on sheet</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#DEDED8"></span><b>Rule</b><span style="color:#5E5D68">#DEDED8</span><span style="color:#5E5D68">Borders and dividers</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#3940D8"></span><b>Baton</b><span style="color:#5E5D68">#3940D8</span><span style="color:#5E5D68">Working now, focus, links</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#B86E00"></span><b>Amber</b><span style="color:#5E5D68">#B86E00</span><span style="color:#5E5D68">Needs a person</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#B3261E"></span><b>Brick</b><span style="color:#5E5D68">#B3261E</span><span style="color:#5E5D68">Blocked or failed</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#2E7D4F"></span><b>Moss</b><span style="color:#5E5D68">#2E7D4F</span><span style="color:#5E5D68">Done and verified</span>
+        </div>
+      </div>
+      <div style="background:#18181D;color:#ECEBF2;border-radius:12px;padding:20px 24px">
+        <h2 style="margin:0 0 12px;font-size:17px;font-weight:600">Colour, dark</h2>
+        <div style="display:grid;grid-template-columns:44px 110px 80px minmax(0,1fr);gap:8px 14px;align-items:center">
+          <span style="width:44px;height:32px;border-radius:6px;background:#18181D;border:1px solid #33333C"></span><b>Paper</b><span style="color:#A09FAB">#18181D</span><span style="color:#A09FAB">App background</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#212128;border:1px solid #33333C"></span><b>Sheet</b><span style="color:#A09FAB">#212128</span><span style="color:#A09FAB">Surfaces</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#ECEBF2"></span><b>Ink</b><span style="color:#A09FAB">#ECEBF2</span><span style="color:#A09FAB">Text</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#A09FAB"></span><b>Graphite</b><span style="color:#A09FAB">#A09FAB</span><span style="color:#A09FAB">Secondary text</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#8C91FF"></span><b>Baton</b><span style="color:#A09FAB">#8C91FF</span><span style="color:#A09FAB">Working now</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#E3A142"></span><b>Amber</b><span style="color:#A09FAB">#E3A142</span><span style="color:#A09FAB">Needs a person</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#F0776B"></span><b>Brick</b><span style="color:#A09FAB">#F0776B</span><span style="color:#A09FAB">Blocked</span>
+          <span style="width:44px;height:32px;border-radius:6px;background:#5FBF86"></span><b>Moss</b><span style="color:#A09FAB">#5FBF86</span><span style="color:#A09FAB">Done</span>
+        </div>
+      </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:28px">
+      <div>
+        <h2 style="margin:0 0 12px;font-size:17px;font-weight:600">Type: Instrument Sans, one family</h2>
+        <div style="display:grid;grid-template-columns:120px minmax(0,1fr);gap:14px 16px;align-items:baseline;background:#FFFFFF;border:1px solid #DEDED8;border-radius:12px;padding:20px 24px">
+          <span style="color:#5E5D68">Display<br>52, width 75</span><span style="font-size:52px;line-height:52px;font-weight:600;font-stretch:75%;letter-spacing:-0.02em">Vertical slice</span>
+          <span style="color:#5E5D68">Title 17</span><span style="font-size:17px;font-weight:600">Running now</span>
+          <span style="color:#5E5D68">Body 14/20</span><span>Combat loop is playable and the boss arena is greyboxed.</span>
+          <span style="color:#5E5D68">Small 12.5</span><span style="font-size:12.5px;color:#5E5D68">Mira, Claude Code in Docker</span>
+          <span style="color:#5E5D68">Figures</span><span>Tabular: 14:21, 3 of 6, 24 sprites</span>
+        </div>
+      </div>
+      <div>
+        <h2 style="margin:0 0 12px;font-size:17px;font-weight:600">Shape and state</h2>
+        <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px">
+          <div style="background:#FFFFFF;border:1px solid #DEDED8;border-radius:12px;padding:16px">
+            <svg width="16" height="16" viewBox="0 0 14 14" aria-hidden="true"><rect x="2.5" y="2.5" width="9" height="9" transform="rotate(45 7 7)" fill="#B86E00"/></svg>
+            <div style="font-weight:600;margin-top:8px">Diamond</div><div style="color:#5E5D68;font-size:13px">Approval waiting</div>
+          </div>
+          <div style="background:#FFFFFF;border:1px solid #DEDED8;border-radius:12px;padding:16px">
+            <svg width="16" height="16" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="5" fill="none" stroke="#1C1B22" stroke-width="2"/></svg>
+            <div style="font-weight:600;margin-top:8px">Ring</div><div style="color:#5E5D68;font-size:13px">Open decision</div>
+          </div>
+          <div style="background:#FFFFFF;border:1px solid #DEDED8;border-radius:12px;padding:16px">
+            <svg width="16" height="16" viewBox="0 0 14 14" aria-hidden="true"><rect x="2" y="2" width="10" height="10" rx="1.5" fill="#B3261E"/></svg>
+            <div style="font-weight:600;margin-top:8px">Square</div><div style="color:#5E5D68;font-size:13px">Blocker</div>
+          </div>
+        </div>
+        <p style="margin:12px 0 0;color:#5E5D68">Radius 8 on controls, 12 on sheets, full round only on the "need you" pill. Spacing steps 4, 8, 12, 16, 24, 32, 48. One 1px rule weight; shadows only on popovers.</p>
+      </div>
+      <div>
+        <h2 style="margin:0 0 8px;font-size:17px;font-weight:600">Rules</h2>
+        <ul style="margin:0;padding-left:18px;display:flex;flex-direction:column;gap:6px">
+          <li>Colour always means a state. Decoration stays ink and paper.</li>
+          <li>Every status has a shape as well as a colour, so it survives colour blindness and greyscale.</li>
+          <li>Screens lead with what needs a person, then what is running, then history.</li>
+          <li>An empty section collapses to one line instead of an empty box.</li>
+          <li>Show words people use: "In progress" and phase titles, never in_progress or slice.</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

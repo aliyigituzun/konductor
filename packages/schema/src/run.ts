@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AgentStatusSchema, AgentTransportSchema } from "./agent.js";
 import { RunKindSchema, TokenUsageSchema } from "./session.js";
+import { KickoffReportSchema, RunPolicySchema } from "./profile-policy.js";
 
 export const RunSourceSchema = z.enum(["dashboard", "cli"]);
 export const RunStatusSchema = z.enum(["queued", "running", "succeeded", "failed", "stopped"]);
@@ -53,6 +54,10 @@ export const RunSummarySchema = z.object({
   environment_id: z.string().nullable().default(null),
   /** Exact usage from transport events; null for tmux runs. */
   usage: TokenUsageSchema.nullable().default(null),
+  /** Effort, limits, and how each is enforced; null on runs recorded before policies. */
+  policy: RunPolicySchema.nullable().default(null),
+  /** Estimated size of the kickoff brief and what was trimmed from it. */
+  kickoff: KickoffReportSchema.nullable().default(null),
   /** Runs recorded before the pipe mode was retired carry "headless" here. */
   transport: AgentTransportSchema.default("headless"),
   /** tmux session, window and pane, when transport is "tmux". */

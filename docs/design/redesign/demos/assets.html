@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hollowmere assets</title>
+<!-- Static demo from the Konductor dashboard redesign canvas. Reference only: build it in React with tokens.css. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fontsource-variable/instrument-sans@5.3.1/wdth.css">
+<style>
+body{margin:0;background:#F1F2EE}
+a{color:#1C1B22;text-decoration:none}a:hover{color:#3940D8}
+button{font:inherit;cursor:pointer}
+:focus-visible{outline:2px solid #3940D8;outline-offset:2px}
+</style>
+</head>
+<body>
+<div style="min-height:100vh;background:#F1F2EE;color:#1C1B22;font-family:'Instrument Sans Variable',system-ui,sans-serif;font-size:14px;line-height:20px;font-variant-numeric:tabular-nums">
+
+<header style="display:flex;flex-wrap:wrap;align-items:center;gap:8px 32px;min-height:56px;padding:0 32px;background:#FFFFFF;border-bottom:1px solid #DEDED8">
+  <div style="display:flex;align-items:center;gap:10px">
+    <span style="font-size:18px;font-weight:700;font-stretch:75%;letter-spacing:-0.01em">Konductor</span>
+    <span style="color:#A8A7B0" aria-hidden="true">/</span>
+    <span style="font-weight:600;padding:0 10px">Hollowmere</span>
+  </div>
+  <nav aria-label="Project" style="display:flex;flex-wrap:wrap;gap:2px">
+    <a href="now.html" style="padding:8px 12px;border-radius:8px;color:#5E5D68">Now</a>
+    <a href="#" style="padding:8px 12px;border-radius:8px;color:#5E5D68">Plan</a>
+    <a href="#" style="padding:8px 12px;border-radius:8px;color:#5E5D68">Agents</a>
+    <a href="#" aria-current="page" style="padding:8px 12px;border-radius:8px;background:#F1F2EE;font-weight:600">Assets</a>
+    <a href="#" style="padding:8px 12px;border-radius:8px;color:#5E5D68">Reviews</a>
+    <a href="#" style="padding:8px 12px;border-radius:8px;color:#5E5D68">Docs</a>
+  </nav>
+  <div style="margin-left:auto;display:flex;align-items:center;gap:12px;padding:10px 0">
+    <a href="now.html#needs" style="display:flex;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:999px;background:#FBEFD9;color:#7A4700;font-weight:600">
+      <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" transform="rotate(45 5 5)" fill="#B86E00"/></svg>3 need you</a>
+    <span aria-label="Yigit Uzun" style="display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#1C1B22;color:#F1F2EE;font-size:12px;font-weight:600">YU</span>
+  </div>
+</header>
+
+<main style="max-width:1280px;margin:0 auto;padding:40px 32px 64px;display:flex;flex-direction:column;gap:24px">
+  <div style="display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:16px">
+    <div>
+      <h1 style="margin:0;font-size:44px;line-height:44px;font-weight:600;font-stretch:75%;letter-spacing:-0.02em">Assets</h1>
+      <p style="margin:8px 0 0;font-size:16px;line-height:24px;color:#3D3C45">148 files. 2 variations wait for approval, 1 asset is requested.</p>
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;min-height:40px;padding:0 12px;width:280px;max-width:100%;box-sizing:border-box;background:#FFFFFF;border:1px solid #DEDED8;border-radius:8px">
+      <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="#5E5D68" stroke-width="1.5"/><path d="M9.5 9.5L13 13" stroke="#5E5D68" stroke-width="1.5"/></svg>
+      <input aria-label="Search assets" placeholder="Search by name, feature or tag" style="border:0;outline:0;flex:1;min-width:0;font:inherit;background:transparent;color:#1C1B22">
+    </label>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;gap:8px" role="group" aria-label="Filter assets">
+    <button aria-pressed="true" style="min-height:40px;padding:0 14px;border:1px solid #1C1B22;border-radius:8px;background:#1C1B22;color:#FFFFFF;font-weight:600">All 148</button>
+    <button aria-pressed="false" style="min-height:40px;padding:0 14px;border:1px solid #DEDED8;border-radius:8px;background:#FFFFFF;color:#1C1B22">Sprites 64</button>
+    <button aria-pressed="false" style="min-height:40px;padding:0 14px;border:1px solid #DEDED8;border-radius:8px;background:#FFFFFF;color:#1C1B22">Textures 31</button>
+    <button aria-pressed="false" style="min-height:40px;padding:0 14px;border:1px solid #DEDED8;border-radius:8px;background:#FFFFFF;color:#1C1B22">Audio 22</button>
+    <button aria-pressed="false" style="min-height:40px;padding:0 14px;border:1px solid #DEDED8;border-radius:8px;background:#FFFFFF;color:#1C1B22">Models 9</button>
+    <button aria-pressed="false" style="display:flex;align-items:center;gap:8px;min-height:40px;padding:0 14px;border:1px solid #DEDED8;border-radius:8px;background:#FFFFFF;color:#1C1B22"><svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><rect x="1.5" y="1.5" width="7" height="7" transform="rotate(45 5 5)" fill="#B86E00"/></svg>Needs approval 2</button>
+  </div>
+
+  <div style="display:flex;flex-wrap:wrap;gap:24px;align-items:flex-start">
+    <div style="flex:999 1 600px;min-width:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:20px 16px">
+      <div>
+        <div style="aspect-ratio:1;border-radius:10px;background:#C8D3C0;display:grid;place-items:end center;overflow:hidden"><svg viewBox="0 0 60 60" width="100%" aria-hidden="true"><path d="M14 60V22M22 60V12M30 60V26M38 60V16M46 60V28" stroke="#4F6B47" stroke-width="3" stroke-linecap="round"/></svg></div>
+        <div style="margin-top:8px;font-weight:600">reed_cluster_02</div><div style="font-size:12.5px;color:#5E5D68">Sprite, 3 variations</div>
+      </div>
+      <div>
+        <div style="aspect-ratio:1;border-radius:10px;background:#B9C6CF;display:grid;place-items:center"><svg viewBox="0 0 60 60" width="70%" aria-hidden="true"><path d="M6 34c8-6 16-6 24 0s16 6 24 0M6 44c8-6 16-6 24 0s16 6 24 0" fill="none" stroke="#4C6474" stroke-width="3"/></svg></div>
+        <div style="margin-top:8px;font-weight:600">water_edge_tiles</div><div style="font-size:12.5px;color:#5E5D68">Texture, 2048 px</div>
+      </div>
+      <div>
+        <div style="position:relative;aspect-ratio:1;border-radius:10px;background:#D9CDBE;display:grid;place-items:center;outline:2px solid #3940D8;outline-offset:3px"><svg viewBox="0 0 60 60" width="62%" aria-hidden="true"><ellipse cx="30" cy="40" rx="20" ry="8" fill="#8A6F52"/><path d="M14 38c6-10 26-10 32 0" fill="none" stroke="#6E5640" stroke-width="3"/><circle cx="26" cy="34" r="3" fill="#F1F2EE"/><circle cx="34" cy="34" r="3" fill="#F1F2EE"/></svg>
+          <svg width="16" height="16" viewBox="0 0 14 14" style="position:absolute;top:8px;right:8px" role="img" aria-label="Needs approval"><rect x="2.5" y="2.5" width="9" height="9" transform="rotate(45 7 7)" fill="#B86E00" stroke="#FFFFFF" stroke-width="1.5"/></svg></div>
+        <div style="margin-top:8px;font-weight:600">heron_nest</div><div style="font-size:12.5px;color:#9A5B00">Variation 3 needs approval</div>
+      </div>
+      <div>
+        <div style="aspect-ratio:1;border-radius:10px;background:#CFC8D9;display:grid;place-items:center"><svg viewBox="0 0 60 60" width="60%" aria-hidden="true"><circle cx="30" cy="30" r="16" fill="none" stroke="#5F5475" stroke-width="4"/><circle cx="30" cy="30" r="5" fill="#5F5475"/></svg></div>
+        <div style="margin-top:8px;font-weight:600">rune_stone_glow</div><div style="font-size:12.5px;color:#5E5D68">Sprite, 1 variation</div>
+      </div>
+      <div>
+        <div style="aspect-ratio:1;border-radius:10px;background:#D6D6D1;display:grid;place-items:center"><svg viewBox="0 0 60 60" width="70%" aria-hidden="true"><path d="M8 30v0M14 24v12M20 18v24M26 26v8M32 14v32M38 22v16M44 27v6M50 20v20" stroke="#5E5D68" stroke-width="3" stroke-linecap="round"/></svg></div>
+        <div style="margin-top:8px;font-weight:600">marsh_ambience_loop</div><div style="font-size:12.5px;color:#5E5D68">Audio, 1:12</div>
+      </div>
+      <div>
+        <div style="aspect-ratio:1;border-radius:10px;background:#C9CDD6;display:grid;place-items:center"><svg viewBox="0 0 60 60" width="62%" aria-hidden="true"><path d="M30 6l20 12v24L30 54 10 42V18z" fill="none" stroke="#4A5266" stroke-width="2.5"/><path d="M10 18l20 12 20-12M30 30v24" fill="none" stroke="#4A5266" stroke-width="2"/></svg></div>
+        <div style="margin-top:8px;font-weight:600">heron_matriarch_rig</div><div style="font-size:12.5px;color:#5E5D68">Model, 3 LODs</div>
+      </div>
+      <div>
+        <div style="aspect-ratio:1;border-radius:10px;background:#BFAE98;display:grid;place-items:center"><svg viewBox="0 0 60 60" width="70%" aria-hidden="true"><circle cx="16" cy="18" r="4" fill="#7E6A51"/><circle cx="38" cy="14" r="3" fill="#7E6A51"/><circle cx="28" cy="34" r="5" fill="#7E6A51"/><circle cx="46" cy="40" r="4" fill="#7E6A51"/><circle cx="12" cy="46" r="3" fill="#7E6A51"/></svg></div>
+        <div style="margin-top:8px;font-weight:600">mud_ground_albedo</div><div style="font-size:12.5px;color:#5E5D68">Texture, 1024 px</div>
+      </div>
+      <div>
+        <div style="position:relative;aspect-ratio:1;border-radius:10px;background:#BFD0C4;display:grid;place-items:center"><svg viewBox="0 0 60 60" width="64%" aria-hidden="true"><path d="M30 30L30 12A18 18 0 1 1 14 22Z" fill="#4F7A5E"/><path d="M44 48a8 8 0 1 1 0-1z" fill="#4F7A5E"/></svg>
+          <svg width="16" height="16" viewBox="0 0 14 14" style="position:absolute;top:8px;right:8px" role="img" aria-label="Needs approval"><rect x="2.5" y="2.5" width="9" height="9" transform="rotate(45 7 7)" fill="#B86E00" stroke="#FFFFFF" stroke-width="1.5"/></svg></div>
+        <div style="margin-top:8px;font-weight:600">lily_pads</div><div style="font-size:12.5px;color:#9A5B00">Variation 2 needs approval</div>
+      </div>
+      <div>
+        <div style="aspect-ratio:1;border-radius:10px;border:2px dashed #B9B8C0;box-sizing:border-box;display:grid;place-items:center;color:#5E5D68;font-size:13px;text-align:center;padding:12px">Not made yet</div>
+        <div style="margin-top:8px;font-weight:600">boss_arena_gate</div><div style="font-size:12.5px;color:#5E5D68">Requested by Greybox boss arena</div>
+      </div>
+      <div>
+        <div style="aspect-ratio:1;border-radius:10px;background:#D7D3E8;display:grid;place-items:center"><svg viewBox="0 0 60 60" width="64%" aria-hidden="true"><path d="M30 8l4 16 16 6-16 6-4 16-4-16-16-6 16-6z" fill="#6A5FA0"/></svg></div>
+        <div style="margin-top:8px;font-weight:600">parry_spark_vfx</div><div style="font-size:12.5px;color:#5E5D68">Sprite sheet, 12 frames</div>
+      </div>
+    </div>
+
+    <aside aria-label="Selected asset" style="flex:1 1 340px;min-width:0;background:#FFFFFF;border:1px solid #DEDED8;border-radius:12px;padding:20px 24px 24px">
+      <div style="display:flex;align-items:baseline;justify-content:space-between;gap:12px">
+        <h2 style="margin:0;font-size:17px;font-weight:600">heron_nest</h2>
+        <span style="font-size:12.5px;color:#5E5D68">512 × 512 PNG</span>
+      </div>
+      <div style="margin-top:14px;aspect-ratio:4/3;border-radius:10px;background:#D9CDBE;display:grid;place-items:center"><svg viewBox="0 0 60 60" width="46%" aria-hidden="true"><ellipse cx="30" cy="40" rx="20" ry="8" fill="#8A6F52"/><path d="M14 38c6-10 26-10 32 0" fill="none" stroke="#6E5640" stroke-width="3"/><circle cx="26" cy="34" r="3" fill="#F1F2EE"/><circle cx="34" cy="34" r="3" fill="#F1F2EE"/><circle cx="30" cy="31" r="3" fill="#F1F2EE"/></svg></div>
+      <div style="margin-top:16px;font-weight:600">Variations</div>
+      <div style="display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:8px">
+        <button aria-label="Variation 1" style="aspect-ratio:1;border:1px solid #DEDED8;border-radius:8px;background:#E4DACD;padding:0"></button>
+        <button aria-label="Variation 2" style="aspect-ratio:1;border:1px solid #DEDED8;border-radius:8px;background:#DDD0C0;padding:0"></button>
+        <button aria-label="Variation 3, selected" aria-pressed="true" style="aspect-ratio:1;border:2px solid #3940D8;border-radius:8px;background:#D9CDBE;padding:0"></button>
+        <button aria-label="Variation 4" style="aspect-ratio:1;border:1px solid #DEDED8;border-radius:8px;background:#CFC2B1;padding:0"></button>
+      </div>
+      <div style="display:grid;grid-template-columns:96px minmax(0,1fr);gap:8px 12px;margin-top:18px;font-size:13px">
+        <span style="color:#5E5D68">Feature</span><span>Marsh biome tileset</span>
+        <span style="color:#5E5D68">Made by</span><span>Asset librarian, for Mira</span>
+        <span style="color:#5E5D68">From</span><span>Prompt pack "Marsh v2", reference board 3</span>
+        <span style="color:#5E5D68">Reviews</span><span>Publisher left 1 comment on variation 2</span>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:20px">
+        <button style="min-height:44px;padding:0 16px;border:0;border-radius:8px;background:#1C1B22;color:#FFFFFF;font-weight:600">Approve variation 3</button>
+        <button style="min-height:44px;padding:0 16px;border:1px solid #DEDED8;border-radius:8px;background:#FFFFFF;color:#1C1B22">Request changes</button>
+      </div>
+    </aside>
+  </div>
+</main>
+</div>
+</body>
+</html>

@@ -1,4 +1,5 @@
 import type { AgentAdapterManifest, TransportCapabilities } from "@konductor/schema";
+import { createServer } from "node:net";
 import { resolveArgs } from "../invoke.js";
 import { JsonRpcConnection, JsonRpcError, METHOD_NOT_FOUND, type JsonRpcId } from "./jsonrpc.js";
 import { PermissionBroker } from "./permissions.js";
@@ -15,6 +16,18 @@ import {
   type ProcessLauncher,
   type TransportStartSpec,
 } from "./types.js";
+
+/** A loopback port nothing is listening on, for harnesses that insist on a server. */
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      server.close(() => (address && typeof address === "object" ? resolve(address.port) : reject(new Error("No free port."))));
+    });
+  });
+}
 
 /*
  * Generic Agent Client Protocol client (protocol version 1).
@@ -34,8 +47,11 @@ import {
  * Konductor declares no client fs/terminal capabilities, so agents use their own
  * file and shell tools; `fs/*` and `terminal/*` requests are refused.
  *
- * Model selection has no stable ACP method; put `{{model}}` in the adapter's
- * `acp` argv (e.g. ["--acp", "--model", "{{model}}"]) to pass it on the command line.
+ * Model selection: an adapter whose `acp` argv carries `{{model}}` (e.g.
+ * ["--acp", "--model", "{{model}}"]) gets it on the command line. Otherwise it is set
+ * through the session's `model` config option (`session/set_config_option`; verified
+ * against `opencode acp` 1.18). The option is per connection: OpenCode returns to its
+ * default when a session is loaded again, so it is set on every open.
  */
 
 export const ACP_PROTOCOL_VERSION = 1;
@@ -58,6 +74,12 @@ function asRecord(value: unknown): Json {
 }
 function str(value: unknown): string | null {
   return typeof value === "string" ? value : null;
+}
+/** The session config option that selects the model, when the agent offers one. */
+function modelOption(options: unknown): Json | null {
+  if (!Array.isArray(options)) return null;
+  const records = options.map(asRecord).filter((item) => str(item.id));
+  return records.find((item) => item.category === "model") ?? records.find((item) => item.id === "model") ?? null;
 }
 
 export function acpMcpServers(servers: Record<string, McpServerSpec>, allowHttp: boolean): Json[] {
@@ -117,6 +139,10 @@ export class AcpSession extends BaseTransportSession {
   private lastCost: number | null = null;
   /** True while session/load replays history; replayed updates are not re-emitted. */
   private replaying = false;
+  /** What the agent says it runs; null while it has not said. */
+  private model: string | null = null;
+  private modelProblem: string | null = null;
+  private opened = false;
   private stderrTail = "";
   private stopping = false;
 
@@ -130,6 +156,7 @@ export class AcpSession extends BaseTransportSession {
     const args = resolveArgs(spec.adapter_transport.argv, {
       model: spec.model ?? undefined,
       provider: spec.provider ?? undefined,
+      free_port: spec.adapter_transport.argv.includes("{{free_port}}") ? String(await freePort()) : undefined,
     });
     const proc = spec.launcher.spawn([binary, ...args], { cwd: spec.launcher.workdir, env: spec.env });
     this.proc = proc;
@@ -166,13 +193,14 @@ export class AcpSession extends BaseTransportSession {
       }
 
       const resumeId = spec.resume_harness_session_id && !spec.fork ? spec.resume_harness_session_id : null;
+      let opened: Json;
       if (resumeId && sessionCaps.resume) {
-        await this.conn.request("session/resume", { sessionId: resumeId, ...base });
+        opened = asRecord(await this.conn.request("session/resume", { sessionId: resumeId, ...base }));
         this.harnessId = resumeId;
       } else if (resumeId && caps.loadSession === true) {
         this.replaying = true;
         try {
-          await this.conn.request("session/load", { sessionId: resumeId, ...base });
+          opened = asRecord(await this.conn.request("session/load", { sessionId: resumeId, ...base }));
         } finally {
           this.replaying = false;
         }
@@ -180,10 +208,11 @@ export class AcpSession extends BaseTransportSession {
       } else if (resumeId) {
         throw new Error(`${spec.manifest.title} cannot resume ACP sessions (no loadSession or session/resume).`);
       } else {
-        const created = asRecord(await this.conn.request("session/new", base));
-        this.harnessId = str(created.sessionId);
+        opened = asRecord(await this.conn.request("session/new", base));
+        this.harnessId = str(opened.sessionId);
         if (!this.harnessId) throw new Error("session/new returned no sessionId.");
       }
+      await this.selectModel(opened.configOptions);
     } catch (error) {
       const message = `ACP agent failed to start: ${errorMessage(error)}`;
       this.emit({ type: "run.started", kind: runKindFor(spec), transport: this.kind, harness_session_id: null });
@@ -194,7 +223,31 @@ export class AcpSession extends BaseTransportSession {
     }
 
     this.emit({ type: "run.started", kind: runKindFor(spec), transport: this.kind, harness_session_id: this.harnessId });
+    this.opened = true;
+    this.reportModel(this.model);
+    if (this.modelProblem) this.emitError(this.modelProblem);
     if (spec.initial_prompt) await this.send(spec.initial_prompt, spec.initial_prompt_author ?? "konductor");
+  }
+
+  /**
+   * Put the session on the model the launch asked for. A refusal does not stop the
+   * run, but it is never silent: the timeline says which model runs instead.
+   */
+  private async selectModel(configOptions: unknown): Promise<void> {
+    const option = modelOption(configOptions);
+    this.model = str(option?.currentValue);
+    const wanted = this.spec.model;
+    if (!wanted || !option || !this.conn || this.model === wanted) return;
+    if (this.spec.adapter_transport.argv.some((arg) => arg.includes("{{model}}"))) return;
+    try {
+      const result = asRecord(
+        await this.conn.request("session/set_config_option", { sessionId: this.harnessId, configId: option.id, value: wanted }),
+      );
+      this.model = str(modelOption(result.configOptions)?.currentValue) ?? wanted;
+    } catch (error) {
+      this.modelProblem = `${this.spec.manifest.title} did not accept the model "${wanted}" (${errorMessage(error)}). `
+        + (this.model ? `Running ${this.model} instead.` : "Running its default model instead.");
+    }
   }
 
   /**
@@ -331,11 +384,20 @@ export class AcpSession extends BaseTransportSession {
             this.emit({
               type: "usage",
               usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: delta },
-              model: this.spec.model,
+              model: this.model ?? this.spec.model,
             });
           }
         }
         this.emit({ type: "raw", transport: this.kind, data: update });
+        return;
+      }
+      case "config_option_update": {
+        const current = str(modelOption(update.configOptions)?.currentValue);
+        if (current) {
+          this.model = current;
+          // Before `run.started` the opening code reports it, in order.
+          if (this.opened) this.reportModel(current);
+        }
         return;
       }
       case "plan":

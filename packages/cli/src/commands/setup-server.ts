@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { readGitHubApp } from "@konductor/store";
+import { githubAppRegistrationLink } from "./github.js";
 import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -333,12 +335,24 @@ export async function runServerSetup(args: string[]): Promise<void> {
     console.log(nginxSnippet(publicUrl, port).replace(/^/gm, "  "));
   }
 
-  // 6. Next steps.
+  // 6. GitHub App (manifest flow). Webhooks need the public URL, so only then.
+  let githubLink: string | null = null;
+  if (publicUrl && !args.includes("--no-github") && !(await readGitHubApp())) {
+    githubLink = await githubAppRegistrationLink(option(args, "--github-owner"));
+  }
+
+  // 7. Next steps.
   const url = publicUrl ?? `http://127.0.0.1:${port}`;
   console.log(`\n${fmt.bold("Next steps")}`);
   if (service === "none") console.log(`  Start the host:        ${fmt.bold("konductor start --headless")}`);
   console.log(`  Open:                  ${fmt.cyan(url)}`);
   console.log(`  Members connect with:  ${fmt.bold(`konductor connect ${url}`)}`);
   console.log(`  MCP endpoint:          ${fmt.cyan(`${url}/mcp`)}`);
-  console.log(`  Add members in the dashboard under Configuration → Users.\n`);
+  console.log(`  Add members in the dashboard under Configuration → Users.`);
+  if (githubLink) {
+    console.log(`  Register the GitHub App (once the host is reachable at ${publicUrl}):`);
+    console.log(`                         ${fmt.cyan(githubLink)}`);
+    console.log(fmt.dim(`                         Valid for an hour; ${fmt.bold("konductor github app")} prints a fresh one.`));
+  }
+  console.log("");
 }

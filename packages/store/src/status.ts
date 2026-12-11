@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { repoLocal } from "./paths.js";
 import { StatusSnapshotSchema, type StatusSnapshot } from "@konductor/schema";
 import { listTodos } from "./todos.js";
+import { listFeatureIssueLinks } from "./github.js";
 
 /**
  * To-dos are owned by the project database (see todos.ts). The snapshot file is
@@ -12,15 +13,18 @@ import { listTodos } from "./todos.js";
  */
 async function overlayTodos(cwd: string, snapshot: StatusSnapshot): Promise<StatusSnapshot> {
   const todos = await listTodos(cwd);
+  // Issue links live in the project database for the same reason as to-dos.
+  const issues = await listFeatureIssueLinks(cwd);
   const todoIdByFeature = new Map<string, string>();
   for (const todo of todos) {
     if (todo.feature_item_id && !todoIdByFeature.has(todo.feature_item_id)) todoIdByFeature.set(todo.feature_item_id, todo.id);
   }
   const features = snapshot.features?.map((category) => ({
     ...category,
-    items: category.items.map(({ todo_id: _stale, ...item }) => {
+    items: category.items.map(({ todo_id: _stale, github_issue: _staleIssue, ...item }) => {
       const todoId = todoIdByFeature.get(item.id);
-      return todoId ? { ...item, todo_id: todoId } : item;
+      const issue = issues.get(item.id);
+      return { ...item, ...(todoId ? { todo_id: todoId } : {}), ...(issue ? { github_issue: issue } : {}) };
     }),
   }));
   return { ...snapshot, ...(features ? { features } : {}), todos };
@@ -40,7 +44,11 @@ export async function writeStatus(
   // Callers may originate outside TypeScript's type boundary (for example, MCP
   // and HTTP request handlers), so validate the complete snapshot before backing
   // up or replacing the current status file.
-  const { todos: _ownedByDatabase, ...validatedSnapshot } = StatusSnapshotSchema.parse(snapshot);
+  const { todos: _ownedByDatabase, ...parsedSnapshot } = StatusSnapshotSchema.parse(snapshot);
+  // Issue links are owned by the project database too (github.ts).
+  const validatedSnapshot = parsedSnapshot.features
+    ? { ...parsedSnapshot, features: parsedSnapshot.features.map((category) => ({ ...category, items: category.items.map(({ github_issue: _owned, ...item }) => item) })) }
+    : parsedSnapshot;
   const paths = repoLocal(cwd);
   // Import any legacy `todos` still in the file before this write drops them.
   await listTodos(cwd);

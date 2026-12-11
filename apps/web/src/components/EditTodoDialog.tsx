@@ -4,6 +4,8 @@ import { ContextPickerField } from "./agents/ContextPickerField.js";
 import { ModalBackdrop } from "./ModalBackdrop.js";
 import { ItemStatusOptions } from "./ItemStatusOptions.js";
 import { XIcon } from "./icons.js";
+import { ErrorNotice } from "./ErrorNotice.js";
+import { formatApiError } from "../lib/errors.js";
 
 const IMMINENT_PHASE_ID = "__konductor_imminent__";
 
@@ -67,7 +69,7 @@ export function EditTodoDialog({ todo, features, phases, assets, buckets, onClos
         imminent,
       });
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(formatApiError(caught));
     } finally {
       setSaving(false);
     }
@@ -132,7 +134,7 @@ export function EditTodoDialog({ todo, features, phases, assets, buckets, onClos
             selected={relatedAssets}
             onChange={setRelatedAssets}
           />
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           <div className="k-actions">
             <button type="submit" className="k-btn k-btn--primary" disabled={saving || !title.trim()}>{saving ? "Saving…" : "Save changes"}</button>
             <button type="button" className="k-btn k-btn--ghost" disabled={saving} onClick={onClose}>Cancel</button>

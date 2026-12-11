@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   TmuxError,
   attachCommand,
+  sshAttachCommand,
   captureArgs,
   newWindowArgs,
   parsePaneLine,
@@ -130,6 +131,48 @@ describe("attachCommand", () => {
 
   test("escapes a quote inside the session name", () => {
     expect(attachCommand("it's", "@1")).toContain(`'=it'\\''s'`);
+  });
+});
+
+describe("sshAttachCommand", () => {
+  const target = { session: "konductor", windowId: "@3" };
+  const ssh = { host: "agent-host", user: null, port: null, container: null };
+
+  /** What the local shell hands to ssh, and what the remote shell then hands to tmux. */
+  function throughShells(command: string): { local: string[]; remote: string[] } {
+    const words = (line: string, program: string) => {
+      const run = Bun.spawnSync(["bash", "-c", `${program}() { for a in "$@"; do printf '%s\\0' "$a"; done; }; ${line}`]);
+      return run.stdout.toString().split("\0").slice(0, -1);
+    };
+    const local = words(command, "ssh");
+    return { local, remote: words(local.at(-1)!, local.at(-1)!.startsWith("docker") ? "docker" : "tmux") };
+  }
+
+  test("wraps the attach for a user, a port, and an alias", () => {
+    expect(sshAttachCommand(target, { ...ssh, user: "developer" })).toBe(
+      `ssh -t developer@agent-host 'tmux attach-session -t "=konductor" \\; select-window -t @3'`,
+    );
+    expect(sshAttachCommand(target, { ...ssh, port: 2222 })).toStartWith("ssh -t -p 2222 agent-host '");
+    expect(sshAttachCommand(target, { ...ssh, host: "build-box" })).toStartWith("ssh -t build-box '");
+  });
+
+  test("goes through the container the host runs in", () => {
+    const { remote } = throughShells(sshAttachCommand(target, { ...ssh, container: "konductor-1" }));
+    expect(remote).toEqual(["exec", "-it", "konductor-1", "tmux", "attach-session", "-t", "=konductor", ";", "select-window", "-t", "@3"]);
+  });
+
+  test("names a tmux binary a plain SSH shell would not find", () => {
+    expect(sshAttachCommand({ ...target, tmuxPath: "/opt/homebrew/bin/tmux" }, ssh)).toContain("'/opt/homebrew/bin/tmux attach-session");
+    expect(sshAttachCommand({ ...target, tmuxPath: "/usr/bin/tmux" }, ssh)).toContain("'tmux attach-session");
+  });
+
+  test("hostile session names stay one argument through both shells", () => {
+    for (const session of ["it's", "a b", "$(touch /tmp/x)", "`id`", `q"; rm -rf ~; "`]) {
+      const { local, remote } = throughShells(sshAttachCommand({ ...target, session }, ssh));
+      expect(local.slice(0, 2)).toEqual(["-t", "agent-host"]);
+      expect(local).toHaveLength(3);
+      expect(remote).toEqual(["attach-session", "-t", `=${session}`, ";", "select-window", "-t", "@3"]);
+    }
   });
 });
 

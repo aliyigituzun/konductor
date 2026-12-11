@@ -140,9 +140,11 @@ test("a disabled user cannot sign in and existing sessions die with revoke-all",
 
     const bob = await call("POST", "/api/auth/login", { email: "bob@example.com", password: "another long password" });
     expect(bob.status).toBe(200);
-    // Members currently hold every permission.
-    expect(bob.json.principal.permissions.sort()).toEqual([...bob.json.principal.permissions].sort());
-    expect(bob.json.principal.permissions).toContain("users:manage");
+    // Members never manage users, tokens, or space configuration.
+    expect(bob.json.principal.permissions).toContain("projects:write");
+    expect(bob.json.principal.permissions).not.toContain("users:manage");
+    expect(bob.json.principal.permissions).not.toContain("tokens:manage");
+    expect(bob.json.principal.permissions).not.toContain("projects:delete");
     const bobCookie = cookie;
 
     const sessions = await call("GET", "/api/auth/sessions");
@@ -191,7 +193,50 @@ test("the policy maps every route to a permission and keeps sign-in public", asy
     expect(requiredPermission("POST", "/api/config/project_space/team/auth/users")).toBe("users:manage");
     expect(requiredPermission("PUT", "/api/config/project_space/team/auth/users/u1/permission-sets")).toBe("users:manage");
     expect(requiredPermission("POST", "/api/config/host/local/tokens")).toBe("tokens:manage");
-    expect(requiredPermission("DELETE", "/api/access-tokens/x")).toBe("tokens:manage");
+    // Revocation checks tokens.manage per project in the handler.
+    expect(requiredPermission("DELETE", "/api/access-tokens/x")).toBe("config:read");
     expect(requiredPermission("PUT", "/api/config/host/local/general")).toBe("config:write");
+  `);
+});
+
+test("the last administrator goes only after every other user, and only with authentication off", async () => {
+  await worker(`
+    const base = "/api/config/project_space/team/auth";
+    const password = "correct horse battery";
+    const add = async (name, role) => {
+      const created = await call("POST", base + "/users", { display_name: name, email: name + "@example.com", password, role });
+      return created.json.users.find((user) => user.email === name + "@example.com").id;
+    };
+    const ada = await add("ada", "admin");
+    const bob = await add("bob", "member");
+    const cy = await add("cy", "admin");
+    await call("PUT", base, { enabled: true });
+    await call("POST", "/api/auth/login", { email: "ada@example.com", password });
+    const owned = await store.createSession({ project_id: "p1", profile_id: "claude", adapter_id: "claude_code", title: "Work", transport: "claude_agent_sdk", owner_user_id: ada });
+
+    expect((await call("PUT", base + "/users/" + ada + "/status", { status: "disabled" })).json.code).toBe("OFFBOARD_SELF");
+
+    // With another administrator, removing yourself hands your sessions to them.
+    expect((await call("DELETE", base + "/users/" + ada)).status).toBe(200);
+    expect((await store.getSession(owned.id)).owner_user_id).toBe(cy);
+    expect((await call("GET", "/api/registry")).status).toBe(401);
+
+    // The only administrator is refused, and nothing is offboarded on the way.
+    await call("POST", "/api/auth/login", { email: "cy@example.com", password });
+    const token = await store.createAccessToken({ kind: "external", name: "CLI", created_by: "user:" + cy, on_behalf_of_user_id: cy, grants: [{ project_id: "p1", role: "observer" }] });
+    const others = await call("DELETE", base + "/users/" + cy);
+    expect([others.status, others.json.code]).toEqual([409, "OTHER_USERS_REMAIN"]);
+    expect((await call("DELETE", base + "/users/" + bob)).status).toBe(200);
+    const last = await call("DELETE", base + "/users/" + cy);
+    expect([last.status, last.json.code]).toEqual([409, "AUTHENTICATION_ENABLED"]);
+    await store.authenticateAccessToken(token.token, "p1", "status.read");
+
+    // With authentication off nobody needs to be signed in, and the last user can go.
+    expect((await call("PUT", base, { enabled: false })).status).toBe(200);
+    signOutLocally();
+    const gone = await call("DELETE", base + "/users/" + cy);
+    expect(gone.status).toBe(200);
+    expect(gone.json.state.users).toEqual([]);
+    expect((await store.getSession(owned.id)).owner_user_id).toBeNull();
   `);
 });

@@ -4,6 +4,8 @@ import { join } from "node:path";
 import {
   KonductorConfigSchema,
   MemorySettingsSchema,
+  AgentPolicySettingsSchema,
+  ProjectGitHubSettingsSchema,
   type KonductorConfig,
   type AgentProfile,
   type PromptPack,
@@ -77,6 +79,7 @@ export function normalizeConfig(raw: unknown): KonductorConfig {
         prompt_packs?: PromptPack[];
         skill_profiles?: SkillProfile[];
         provider_connections?: ProviderConnection[];
+        max_concurrent_sessions?: number;
         tasks?: Array<{ id: string; run_id: string; status: "running" | "succeeded" | "failed" | "stopped"; started_at: string }>;
       }
     | null;
@@ -125,6 +128,8 @@ export function normalizeConfig(raw: unknown): KonductorConfig {
       prompt_packs: promptPacks,
       skill_profiles: skillProfiles,
       provider_connections: providerConnections,
+      // Every agents key must be carried here explicitly, or normalization drops it.
+      ...(existingAgents?.max_concurrent_sessions !== undefined ? { max_concurrent_sessions: existingAgents.max_concurrent_sessions } : {}),
       tasks: existingAgents?.tasks,
     },
     agent: data["agent"] as KonductorConfig["agent"],
@@ -138,6 +143,8 @@ export function normalizeConfig(raw: unknown): KonductorConfig {
     },
     // Rebuilt field by field like everything above, so new keys survive normalization.
     memory: MemorySettingsSchema.parse(data["memory"] ?? {}),
+    agent_policy: AgentPolicySettingsSchema.parse(data["agent_policy"] ?? {}),
+    github: ProjectGitHubSettingsSchema.parse(data["github"] ?? {}),
   };
 
   return KonductorConfigSchema.parse(normalized);

@@ -14,6 +14,7 @@
   "dependencies": {
     "@konductor/agents": "workspace:*",
     "@konductor/environments": "workspace:*",
+    "@konductor/github": "workspace:*",
     "@konductor/schema": "workspace:*",
     "@konductor/store": "workspace:*"
   },

@@ -5,6 +5,8 @@ export type InvocationValues = {
   model?: string | undefined;
   session_id?: string | undefined;
   task_file?: string | undefined;
+  /** A loopback port picked per launch, for harnesses that open their own server. */
+  free_port?: string | undefined;
 };
 
 const PLACEHOLDER = /^\{\{([a-z_]+)\}\}$/;

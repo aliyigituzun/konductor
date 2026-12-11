@@ -15,8 +15,9 @@ import { TodoItemSchema, type TodoItem } from "@konductor/schema";
 
 const LEGACY_IMPORT_SUFFIX = "#todos";
 
-export type CreateTodoInput = Omit<TodoItem, "id" | "related_phase_ids" | "kind" | "requested_asset_id"> & {
+export type CreateTodoInput = Omit<TodoItem, "id" | "related_phase_ids" | "kind" | "requested_asset_id" | "git"> & {
   id?: string;
+  git?: TodoItem["git"];
   related_phase_ids?: string[];
   /** Only asset-requests.ts sets these; plain work to-dos take the schema defaults. */
   kind?: TodoItem["kind"];
@@ -104,6 +105,17 @@ export async function updateTodo(cwd: string, id: string, patch: TodoPatch): Pro
     const current = selectTodo(db, id);
     if (!current) throw new Error(`To-do ${id} not found.`);
     const next = TodoItemSchema.parse({ ...current, ...patch });
+    replaceTodo(db, next);
+    return next;
+  }).immediate());
+}
+
+/** The to-do's branch and GitHub state; only the GitHub sync and branch start write it. */
+export async function setTodoGit(cwd: string, id: string, update: (current: TodoItem) => Partial<Pick<TodoItem, "git" | "status">>): Promise<TodoItem> {
+  return withTodos(cwd, (db) => db.transaction(() => {
+    const current = selectTodo(db, id);
+    if (!current) throw new Error(`To-do ${id} not found.`);
+    const next = TodoItemSchema.parse({ ...current, ...update(current) });
     replaceTodo(db, next);
     return next;
   }).immediate());

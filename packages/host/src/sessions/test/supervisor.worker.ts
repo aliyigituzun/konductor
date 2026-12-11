@@ -6,7 +6,9 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as store from "@konductor/store";
-import { CLAUDE_AGENT_SDK_CAPABILITIES, TMUX_CAPABILITIES } from "@konductor/agents";
+import { hostname } from "node:os";
+import type { AgentHandle } from "@konductor/schema";
+import { CLAUDE_AGENT_SDK_CAPABILITIES, TmuxTransport, TmuxTransportDriver, type StartSpec } from "@konductor/agents";
 import { createEnvironmentRegistry } from "@konductor/environments";
 import { EnvironmentManager } from "../environments.js";
 import { SessionSupervisor } from "../supervisor.js";
@@ -35,7 +37,24 @@ await store.upsertProject({
 });
 
 const sdk = new FakeDriver("claude_agent_sdk", CLAUDE_AGENT_SDK_CAPABILITIES);
-const tmux = new FakeDriver("tmux", TMUX_CAPABILITIES);
+/** tmux without a tmux server: every window opens, and stays until `closed`. */
+class FakeTmux extends TmuxTransport {
+  readonly started: StartSpec[] = [];
+  closed = false;
+  override async start(spec: StartSpec): Promise<AgentHandle> {
+    this.started.push(spec);
+    this.closed = false;
+    return { slug: spec.slug, run_id: spec.run_id, session_name: spec.session, window_id: `@${this.started.length}`, pane_id: `%${this.started.length}` };
+  }
+  override async attachable(handle: AgentHandle) { return this.closed ? null : handle; }
+  override async status() { return { status: "working" as const, reason: "", matched: null, exit_code: null }; }
+  override async read() { return ""; }
+  override async alive() { return !this.closed; }
+  override async stop() { this.closed = true; }
+}
+const fakeTmux = new FakeTmux();
+const tmux = new TmuxTransportDriver({ tmuxSession: "konductor", transport: fakeTmux });
+let inContainer = false;
 const environments = new EnvironmentManager(createEnvironmentRegistry());
 const supervisor = new SessionSupervisor({
   drivers: { claude_agent_sdk: sdk, tmux },
@@ -44,6 +63,7 @@ const supervisor = new SessionSupervisor({
   cliScript: "/dev/null",
   flushMs: 2,
   tmuxAvailable: async () => true,
+  containerized: () => inContainer,
 });
 const routes = createHostRoutes({
   supervisor,
@@ -138,9 +158,41 @@ out.fork = {
 };
 
 // ---- takeover and handback ----
+const takeoverPath = `/sessions/${session.id}/takeover`;
+const runsBefore = (await store.listRunsForSession(session.id)).length;
+const ready = (await request("GET", takeoverPath)).json;
+const untouched = (await store.listRunsForSession(session.id)).length === runsBefore && fakeTmux.started.length === 0;
 const takeover = await supervisor.takeover(session.id, { by: "carol" });
 await until(async () => (await store.getSession(session.id))?.transport === "tmux", "tmux takeover");
-const tmuxSpec = tmux.started[0]!.spec as typeof tmux.started[0]["spec"] & { tmux?: { argv?: string[] } };
+const argv = fakeTmux.started[0]!.command;
+const again = (await request("POST", takeoverPath)).json as unknown as typeof takeover;
+const noSsh = await supervisor.takeoverStatus(session.id);
+store.writeInstanceSettings({ mode: "server", public_url: "https://k.example.com", ssh_access: { host: "agent-host", user: "dev", port: 2222, container: null } });
+const withSsh = await supervisor.takeoverStatus(session.id);
+inContainer = true;
+const unnamed = await supervisor.takeoverStatus(session.id);
+store.writeInstanceSettings({ ssh_access: { host: "agent-host", user: null, port: null, container: "konductor-1" } });
+const named = await supervisor.takeoverStatus(session.id);
+inContainer = false;
+fakeTmux.closed = true;
+const stale = await supervisor.takeoverStatus(session.id);
+const stalePost = await request("POST", takeoverPath);
+fakeTmux.closed = false;
+store.writeInstanceSettings({ mode: "local", public_url: null, ssh_access: null });
+out.attach = {
+  ready: { state: ready["state"], attach: ready["attach"], untouched },
+  target: (ready["target"] as { execution_host: unknown }).execution_host,
+  hostname: hostname(),
+  command: takeover.attach.command,
+  legacy_command: takeover.attach_command,
+  same_run: again.run.id === takeover.run.id && again.attach.command === takeover.attach.command,
+  windows_opened: fakeTmux.started.length,
+  no_ssh: { state: noSsh.state, ssh_command: noSsh.attach?.ssh_command, problem: noSsh.target.ssh_problem },
+  ssh: { kind: withSsh.target.execution_host.kind, command: withSsh.attach?.ssh_command },
+  unnamed: { command: unnamed.attach?.ssh_command, problem: unnamed.target.ssh_problem },
+  named: named.attach?.ssh_command,
+  stale: { state: stale.state, attach: stale.attach, post: stalePost.status, code: stalePost.json["code"] },
+};
 const back = await supervisor.handback(session.id, "carol");
 await until(async () => (await store.getSession(session.id))?.transport === "claude_agent_sdk" && (await status(session.id)) === "idle", "handback idle");
 const handoffs = (await store.listEvents(session.id, { types: ["transport.handoff"] })).map((event) => {
@@ -151,23 +203,78 @@ out.takeover = {
   run_kind: takeover.run.run_kind,
   slug: typeof takeover.run.slug === "string",
   terminal_ws: takeover.terminal_ws,
-  argv: tmuxSpec.tmux?.argv?.slice(-2),
+  argv: argv.slice(-2),
   handoffs,
   handback_kind: sdk.started[4]!.spec.run_kind,
   handback_resume: sdk.started[4]!.spec.resume_harness_session_id === sdk.started[0]!.harnessSessionId,
   transport: back.transport,
 };
 
+// ---- a sandbox has no terminal to take over ----
+{
+  const environment = await store.createEnvironment({
+    project_id: "demo", kind: "e2b", spec: { kind: "e2b", project_id: "demo" } as never, external_id: "sbx", workdir: "/home/user/workspace",
+  });
+  const sandboxed = await store.createSession({
+    project_id: "demo", profile_id: "claude", adapter_id: "claude_code", title: "Sandboxed", transport: "claude_agent_sdk",
+    status: "idle", environment_id: environment.id, harness_session_id: "h1",
+  } as never);
+  const opened = fakeTmux.started.length;
+  const preview = await supervisor.takeoverStatus(sandboxed.id);
+  const post = await request("POST", `/sessions/${sandboxed.id}/takeover`);
+  out.sandbox = { state: preview.state, reason: preview.reason, kind: preview.target.execution_host.kind, post: post.status, code: post.json["code"], opened: fakeTmux.started.length - opened };
+}
+
 // ---- a run that ends on its own is finalized ----
 const second = await supervisor.launch("demo", { prompt: "finish" });
 await until(async () => (await status(second.session.id)) === "idle", "second idle");
 sdk.started[5]!.finish();
 await until(async () => (await store.readGlobalRunSummary(second.run.id))?.status === "succeeded", "run finalized");
+// The run summary is written before the session is patched; wait for both.
+await until(async () => (await store.getSession(second.session.id))?.active_run_id === null, "session released");
 out.finalize = {
   session: await status(second.session.id),
   active: (await store.getSession(second.session.id))?.active_run_id,
   exit: (await store.readGlobalRunSummary(second.run.id))?.exit_code,
 };
+
+// ---- run policy and the project concurrency cap ----
+{
+  const live = supervisor.liveRuns().filter((item) => item.projectId === "demo").length;
+  const capped = store.normalizeConfig({ ...(await store.readConfig(repo)) });
+  capped.agents!.max_concurrent_sessions = live + 1;
+  capped.agents!.profiles = capped.agents!.profiles.map((profile) =>
+    profile.id === "claude" ? { ...profile, effort: "high", limits: { max_budget_usd: 2 } } : profile);
+  await store.writeConfig(repo, capped);
+  const policyLaunch = await supervisor.launch("demo", { prompt: "limited", max_turns: 7 });
+  const spec = sdk.started.at(-1)!.spec;
+  const summary = await store.readGlobalRunSummary(policyLaunch.run.id);
+  let refused: string | undefined;
+  try {
+    await supervisor.launch("demo", { prompt: "one too many" });
+  } catch (error) {
+    refused = (error as { code?: string }).code;
+  }
+  let badLimit: string | undefined;
+  try {
+    await supervisor.launch("demo", { prompt: "bad", max_budget_usd: -1 });
+  } catch (error) {
+    badLimit = (error as { code?: string }).code;
+  }
+  out.policy = {
+    effort: spec.effort,
+    limits: spec.limits,
+    budget_enforcement: summary?.policy?.budget_enforcement,
+    turn_enforcement: summary?.policy?.turn_enforcement,
+    kickoff: typeof summary?.kickoff?.estimated_tokens === "number",
+    refused,
+    bad_limit: badLimit,
+  };
+  await supervisor.stop(policyLaunch.session.id);
+  const uncapped = store.normalizeConfig({ ...(await store.readConfig(repo)) });
+  delete uncapped.agents!.max_concurrent_sessions;
+  await store.writeConfig(repo, uncapped);
+}
 
 // ---- remote kinds need a public URL ----
 try {

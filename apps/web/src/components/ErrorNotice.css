@@ -1,0 +1,61 @@
+/* Inline error notice (ErrorNotice). Brick tint, square mark, ink text. */
+.k-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius);
+  background: var(--brick-tint);
+  color: var(--ink);
+  font-size: var(--text-body);
+  line-height: 20px;
+  min-width: 0;
+  animation: k-alert-in 160ms ease-out;
+}
+.k-alert__mark { flex: none; margin-top: 4px; color: var(--brick); }
+.k-alert__body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.k-alert__title { font-weight: 600; }
+.k-alert__line { font-size: 13px; line-height: 18px; color: var(--graphite); margin-top: 2px; }
+.k-alert__ref { font-size: 12px; line-height: 18px; color: var(--graphite); margin-top: 6px; }
+.k-alert__ref code,
+.k-error-state__ref code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  user-select: all;
+  color: var(--ink);
+}
+.k-alert__actions { flex: none; display: flex; gap: 6px; align-self: center; }
+/* Inside a dense list or popover, keep the notice off the edges. */
+.k-alert--inset { margin: 0 10px 8px; }
+
+/* Whole-page or whole-panel failure (ErrorState). */
+.k-error-state {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 8px;
+  max-width: 440px;
+  margin: 12vh auto 0;
+  padding: var(--space-5);
+}
+.k-error-state > .k-alert__mark { width: 16px; height: 16px; margin: 0 0 4px; }
+.k-error-state__title {
+  margin: 0;
+  font-size: 32px;
+  line-height: 1.1;
+  font-weight: 600;
+  font-stretch: var(--display-stretch);
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.k-error-state__line { margin: 0; font-size: var(--text-body); line-height: 20px; color: var(--graphite); }
+.k-error-state__ref { margin: 4px 0 0; font-size: 12px; color: var(--graphite); }
+.k-error-state__actions { display: flex; gap: 8px; margin-top: 12px; }
+
+@keyframes k-alert-in {
+  from { opacity: 0; transform: translateY(-2px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .k-alert { animation: none; }
+}

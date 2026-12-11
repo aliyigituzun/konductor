@@ -1,6 +1,7 @@
 import type {
   AdapterTransport,
   AgentAdapterManifest,
+  ReasoningEffort,
   AgentStatus,
   RunKind,
   SessionEventPayload,
@@ -93,6 +94,12 @@ export interface TransportStartSpec {
    * per-run deltas.
    */
   usage_baseline?: TokenUsage | null;
+  /** Reasoning effort; passed only by transports whose capabilities list it. */
+  effort?: ReasoningEffort | null;
+  /** Native run ceilings, for transports that hold them themselves. */
+  limits?: { max_budget_usd: number | null; max_turns: number | null } | null;
+  /** Cap on concurrently running harness subagents, for transports that can refuse one. */
+  max_subagents?: number | null;
 }
 
 export interface TransportSession {
@@ -103,10 +110,12 @@ export interface TransportSession {
   events(): AsyncIterable<SessionEventPayload>;
   send(text: string, author?: string | null): Promise<void>;
   interrupt(): Promise<void>;
+  /** `message` explains a denial to the harness where its protocol allows it. */
   respondPermission(
     requestId: string,
     decision: "allow" | "deny",
     optionId?: string | null,
+    message?: string | null,
   ): Promise<void>;
   /** Ends the run (`run.ended` outcome "stopped"). Idempotent. */
   stop(): Promise<void>;
@@ -411,6 +420,15 @@ export abstract class BaseTransportSession implements TransportSession {
     this.queue.push(event);
   }
 
+  private lastReportedModel: string | null = null;
+
+  /** Record the model the harness names, once per change. */
+  protected reportModel(model: string | null | undefined): void {
+    if (!model || model === this.lastReportedModel) return;
+    this.lastReportedModel = model;
+    this.emit({ type: "model.reported", model });
+  }
+
   protected emitError(message: string, fatal = false): void {
     this.emit({ type: "error", message, fatal });
   }
@@ -424,6 +442,6 @@ export abstract class BaseTransportSession implements TransportSession {
 
   abstract send(text: string, author?: string | null): Promise<void>;
   abstract interrupt(): Promise<void>;
-  abstract respondPermission(requestId: string, decision: "allow" | "deny", optionId?: string | null): Promise<void>;
+  abstract respondPermission(requestId: string, decision: "allow" | "deny", optionId?: string | null, message?: string | null): Promise<void>;
   abstract stop(): Promise<void>;
 }

@@ -1,4 +1,4 @@
-import { USER_PERMISSION_GROUPS, validatePermissionSets } from "@konductor/schema";
+import { ACCOUNT_PERMISSIONS, USER_PERMISSION_GROUPS, validatePermissionSets } from "@konductor/schema";
 import type { UserPermission, UserPermissionSet } from "../lib/types.js";
 
 interface ProjectOption {
@@ -14,7 +14,7 @@ interface Props {
 }
 
 export function newPermissionSet(): UserPermissionSet {
-  return { id: crypto.randomUUID(), name: "", permissions: [], project_ids: [] };
+  return { id: crypto.randomUUID(), name: "", permissions: [...ACCOUNT_PERMISSIONS], project_ids: [] };
 }
 
 export function permissionSetErrors(sets: UserPermissionSet[], projects: ProjectOption[]): string[] {

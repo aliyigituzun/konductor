@@ -4,6 +4,7 @@ import type { EnvironmentKind, EnvironmentRecord, Session } from "@konductor/sch
 import { useAuth } from "../AuthContext.js";
 import {
   HOST_SCOPE,
+  approvalIdOf,
   fetchConfiguration,
   fetchAdapters,
   fetchFleet,
@@ -31,11 +32,12 @@ import {
   type ConfigurationSection,
 } from "./agents/AgentConfigurationDialog.js";
 import { FleetPanel } from "./agents/FleetPanel.js";
-import { LaunchAgentForm, parseMaxSubagents, type LaunchDraft } from "./agents/LaunchAgentForm.js";
+import { LaunchAgentForm, parseMaxSubagents, parseRunLimit, type LaunchDraft } from "./agents/LaunchAgentForm.js";
 import { AgentStatusIndicator } from "./agents/AgentStatusIndicator.js";
 import { RunList } from "./agents/RunLists.js";
 import { TerminalDialog } from "./agents/TerminalDialog.js";
 import {
+  archiveSession,
   createSession,
   environmentAction,
   fetchEnvironmentProviders,
@@ -45,10 +47,14 @@ import {
   type EnvironmentProviderInfo,
 } from "../lib/sessions.js";
 import { EnvironmentList, SessionList } from "./sessions/SessionList.js";
+import { toast } from "../lib/toast.js";
+import { START_HOLD_MS, atLeast } from "../lib/launch.js";
 import { splitSessions } from "./sessions/timeline.js";
 import { defaultProviderConnectionDraft, type ProviderConnectionDraft } from "./agents/ProviderConnectionsPanel.js";
 import {
   buildNextProfile,
+  profileToDraft,
+  upsertProfile,
   buildPromptPack,
   buildSkillProfile,
   defaultProfileDraft,
@@ -59,6 +65,8 @@ import {
   type ProfileDraft,
   type PromptPackDraft,
 } from "./agents/helpers.js";
+import { InputError } from "../lib/errors.js";
+import { ErrorNotice } from "./ErrorNotice.js";
 
 /** How often the live fleet is re-read while the page is open. */
 const FLEET_POLL_MS = 2000;
@@ -74,14 +82,21 @@ interface AgentsPanelProps {
   onDataChange: () => Promise<void>;
   /** Render only the project-wide configuration dialog when used by the project shell. */
   configurationOnly?: boolean;
+  /** A launch is waiting on a person; the project shell shows its progress. */
+  onApprovalRequired?: (approvalId: string) => void;
   /** The project shell owns the dialog when false. */
   renderConfiguration?: boolean;
+  /** The tab heading and its view switch, above the composer. */
+  header?: React.ReactNode;
+  /** Model usage and activity, under the session list. */
+  footer?: React.ReactNode;
 }
 
 function emptyLaunchDraft(): LaunchDraft {
   return {
-    profileId: "", mode: "single", maxSubagents: "", subagentModel: "", slug: "", prompt: "", packIds: [], phaseId: "", todoIds: [], featureItemIds: [],
+    profileId: "", mode: "single", maxSubagents: "", subagentModel: "", model: "", slug: "", prompt: "", packIds: [], phaseId: "", todoIds: [], featureItemIds: [],
     environmentKind: "", transport: "auto", visibility: "project",
+    effort: "", maxBudgetUsd: "", maxTurns: "",
   };
 }
 
@@ -96,8 +111,11 @@ export function AgentsPanel({
   initialRuns,
   refreshToken,
   onDataChange,
+  onApprovalRequired,
   configurationOnly = false,
   renderConfiguration = true,
+  header,
+  footer,
 }: AgentsPanelProps) {
   const [searchParams, setSearchParams] = useSearchParams();
   const [agents, setAgents] = useState<AgentWorkspaceConfig>(() => normalizeAgents(config));
@@ -108,7 +126,12 @@ export function AgentsPanel({
   const [adaptersError, setAdaptersError] = useState<string | null>(null);
   const [hostHealth, setHostHealth] = useState<HostHealth | null>(null);
 
-  const [launch, setLaunch] = useState<LaunchDraft>(emptyLaunchDraft);
+  // "Start an agent" from Plan or Now arrives with ?features= / ?todos= attached.
+  const [launch, setLaunch] = useState<LaunchDraft>(() => {
+    const draft = emptyLaunchDraft();
+    const list = (key: string) => (searchParams.get(key) ?? "").split(",").filter(Boolean);
+    return { ...draft, featureItemIds: list("features"), todoIds: list("todos") };
+  });
   const [profileDraft, setProfileDraft] = useState<ProfileDraft>(() => defaultProfileDraft());
   const [packDraft, setPackDraft] = useState<PromptPackDraft>(defaultPromptPackDraft);
   const [providerDraft, setProviderDraft] = useState<ProviderConnectionDraft>(defaultProviderConnectionDraft);
@@ -143,6 +166,8 @@ export function AgentsPanel({
   const [onlyMine, setOnlyMine] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [sessionTick, setSessionTick] = useState(0);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+  const [archiving, setArchiving] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     let cancelled = false;
@@ -152,11 +177,13 @@ export function AgentsPanel({
         if (cancelled) return;
         setSessions(next);
         setSessionsSupported(true);
+        setSessionsError(null);
         const nextEnvironments = await listEnvironments(projectId).catch(() => null);
         if (!cancelled && nextEnvironments) setEnvironments(nextEnvironments);
       } catch (err) {
         if (cancelled) return;
         if (isMissingRoute(err)) setSessionsSupported(false);
+        else setSessionsError(formatApiError(err));
       }
     };
     void tick();
@@ -184,6 +211,38 @@ export function AgentsPanel({
     for (const session of sessions) if (session.environment_id && !map.has(session.environment_id)) map.set(session.environment_id, session);
     return map;
   }, [sessions]);
+
+  const runsBySession = useMemo(() => {
+    const map = new Map<string, RunSummary>();
+    for (const run of runs) {
+      const known = run.session_id ? map.get(run.session_id) : undefined;
+      if (run.session_id && (!known || known.started_at < run.started_at)) map.set(run.session_id, run);
+    }
+    return map;
+  }, [runs]);
+
+  const canArchive = !authEnabled || Boolean(auth?.principal?.permissions.includes("runs:manage"));
+  const handleArchive = useCallback(async (session: Session) => {
+    const environment = session.environment_id ? environmentsById.get(session.environment_id) : undefined;
+    // Archiving only costs something when a checkout goes with it.
+    if (environment && environment.state !== "destroyed"
+      && !window.confirm(`Archive "${session.title}"? Its environment is destroyed.`)) return;
+    setArchiving((current) => new Set(current).add(session.id));
+    try {
+      await archiveSession(session.id);
+      setSessions((current) => current.map((item) => (item.id === session.id ? { ...item, status: "archived" } : item)));
+      toast("Archived");
+    } catch (err) {
+      toast(formatApiError(err), "error");
+    } finally {
+      setArchiving((current) => {
+        const next = new Set(current);
+        next.delete(session.id);
+        return next;
+      });
+      setSessionTick((current) => current + 1);
+    }
+  }, [environmentsById]);
 
   const openSession = useCallback((id: string) => {
     setSearchParams((current) => {
@@ -270,7 +329,7 @@ export function AgentsPanel({
       setSkillLinkMessage(null);
     } catch (err) {
       setSkillLink(null);
-      setSkillLinkMessage(err instanceof Error ? err.message : String(err));
+      setSkillLinkMessage(formatApiError(err));
     }
   }, [deferredQuery]);
 
@@ -300,7 +359,7 @@ export function AgentsPanel({
 
   useEffect(() => {
     const requested = searchParams.get("agentConfig");
-    if (requested === "profiles" || requested === "providers" || requested === "prompts" || requested === "skills" || requested === "assets") {
+    if (requested === "profiles" || requested === "models" || requested === "providers" || requested === "prompts" || requested === "skills" || requested === "assets") {
       setConfigurationSection(requested);
       setConfigurationOpen(true);
     }
@@ -338,10 +397,27 @@ export function AgentsPanel({
     setBusy(true);
     setError(null);
     setMessage(null);
+    // The next launch usually repeats the same shape: keep the profile, mode, and where it runs.
+    const resetDraft = () => setLaunch((current) => ({
+      ...emptyLaunchDraft(),
+      profileId: current.profileId,
+      mode: current.mode,
+      maxSubagents: current.maxSubagents,
+      subagentModel: current.subagentModel,
+      model: current.model,
+      environmentKind: current.environmentKind,
+      transport: current.transport,
+      visibility: current.visibility,
+      effort: current.effort,
+      maxBudgetUsd: current.maxBudgetUsd,
+      maxTurns: current.maxTurns,
+    }));
     try {
       // Only send the keys that are actually set: the host treats an absent field
       // as "use the profile's setting", which is not the same as an explicit false.
       const maxSubagents = parseMaxSubagents(launch.maxSubagents);
+      const maxBudget = parseRunLimit(launch.maxBudgetUsd, false);
+      const maxTurns = parseRunLimit(launch.maxTurns, true);
       const request: StartRunPayload = {
         prompt: launch.prompt,
         source: "dashboard",
@@ -350,6 +426,10 @@ export function AgentsPanel({
         ...(launch.todoIds.length > 0 ? { todo_ids: launch.todoIds } : {}),
         ...(launch.featureItemIds.length > 0 ? { feature_item_ids: launch.featureItemIds } : {}),
         ...(launch.slug.trim() ? { slug: launch.slug.trim() } : {}),
+        ...(launch.model.trim() ? { model: launch.model.trim() } : {}),
+        ...(launch.effort ? { effort: launch.effort } : {}),
+        ...(typeof maxBudget === "number" ? { max_budget_usd: maxBudget } : {}),
+        ...(typeof maxTurns === "number" ? { max_turns: maxTurns } : {}),
         ...(launch.mode === "orchestrator"
           ? {
             mode: "orchestrator" as const,
@@ -359,37 +439,34 @@ export function AgentsPanel({
           : {}),
       };
       if (sessionsSupported) {
-        const created = await createSession(projectId, {
+        const created = await atLeast(START_HOLD_MS, createSession(projectId, {
           ...request,
           ...(launch.environmentKind ? { environment_kind: launch.environmentKind } : {}),
           ...(launch.transport !== "auto" ? { transport: launch.transport } : {}),
           ...(authEnabled ? { visibility: launch.visibility } : {}),
           ...(launch.slug.trim() ? { title: launch.slug.trim() } : {}),
-        });
+        }));
         setSessionTick((current) => current + 1);
         openSession(created.id);
       } else {
-        await startProjectRun(projectId, request);
+        await atLeast(START_HOLD_MS, startProjectRun(projectId, request));
       }
-      // The next launch usually repeats the same shape: keep the profile, mode, and where it runs.
-      setLaunch((current) => ({
-        ...emptyLaunchDraft(),
-        profileId: current.profileId,
-        mode: current.mode,
-        maxSubagents: current.maxSubagents,
-        subagentModel: current.subagentModel,
-        environmentKind: current.environmentKind,
-        transport: current.transport,
-        visibility: current.visibility,
-      }));
+      resetDraft();
       await reloadWorkspace();
       await onDataChange();
     } catch (err) {
-      setError(formatApiError(err));
+      const approvalId = approvalIdOf(err);
+      if (approvalId && onApprovalRequired) {
+        // The request holds the whole launch, so a cleared form cannot send it twice.
+        resetDraft();
+        onApprovalRequired(approvalId);
+      } else {
+        setError(formatApiError(err));
+      }
     } finally {
       setBusy(false);
     }
-  }, [projectId, launch, reloadWorkspace, onDataChange, sessionsSupported, authEnabled, openSession]);
+  }, [projectId, launch, reloadWorkspace, onDataChange, sessionsSupported, authEnabled, openSession, onApprovalRequired]);
 
   const handleEnvironmentAction = useCallback(async (id: string, action: "suspend" | "resume" | "destroy") => {
     setBusy(true);
@@ -470,18 +547,26 @@ export function AgentsPanel({
     [reloadWorkspace, onDataChange],
   );
 
-  const handleAddProfile = useCallback(() => {
+  const handleSaveProfile = useCallback(() => {
     try {
       const profile = buildNextProfile(profileDraft, agents.profiles);
+      const editing = profileDraft.editingId !== null;
       setProfileDraft(defaultProfileDraft(profileDraft.adapter, profileDraft.provider));
       void persist(
-        { ...agents, profiles: [...agents.profiles, profile] },
-        `Added profile "${profile.title}".`,
+        { ...agents, profiles: upsertProfile(agents.profiles, profile) },
+        editing ? `Saved profile "${profile.title}".` : `Added profile "${profile.title}".`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatApiError(err));
     }
   }, [profileDraft, agents, persist]);
+
+  const startProfileDraft = useCallback((id: string, duplicate: boolean) => {
+    const profile = agents.profiles.find((item) => item.id === id);
+    if (!profile) return;
+    setError(null);
+    setProfileDraft(profileToDraft(profile, duplicate));
+  }, [agents.profiles]);
 
   const handleAddPack = useCallback(() => {
     try {
@@ -492,7 +577,7 @@ export function AgentsPanel({
         `Added prompt pack "${pack.title}".`,
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setError(formatApiError(err));
     }
   }, [packDraft, agents, persist]);
 
@@ -500,10 +585,10 @@ export function AgentsPanel({
     try {
       const endpoint = new URL(providerDraft.endpoint.trim());
       if (providerDraft.kind === "remote_api" && endpoint.protocol !== "https:") {
-        throw new Error("Remote APIs must use HTTPS.");
+        throw new InputError("Remote APIs must use HTTPS.");
       }
       if (providerDraft.kind === "local_endpoint" && !["localhost", "127.0.0.1", "[::1]"].includes(endpoint.host)) {
-        throw new Error("Existing local services must use localhost, 127.0.0.1, or [::1].");
+        throw new InputError("Existing local services must use localhost, 127.0.0.1, or [::1].");
       }
       const id = providerDraft.title.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "provider";
       let uniqueId = id;
@@ -511,19 +596,19 @@ export function AgentsPanel({
       while (agents.provider_connections.some((connection) => connection.id === uniqueId)) uniqueId = `${id}-${number++}`;
       const provider = providerDraft.provider.trim();
       const invalidProvider = !/^[a-z0-9][a-z0-9_-]*$/.test(provider);
-      if (invalidProvider) throw new Error("Harness provider ID must use lowercase letters, numbers, hyphens, or underscores.");
+      if (invalidProvider) throw new InputError("Harness provider ID must use lowercase letters, numbers, hyphens, or underscores.");
       if (providerDraft.authEnv.trim() && !/^[A-Z][A-Z0-9_]*$/.test(providerDraft.authEnv.trim())) {
-        throw new Error("Environment-variable names use uppercase letters, numbers, and underscores. Enter the name that already holds this API key, such as OPENAI_API_KEY.");
+        throw new InputError("Environment-variable names use uppercase letters, numbers, and underscores. Enter the name that already holds this API key, such as OPENAI_API_KEY.");
       }
       const incompatible = providerDraft.compatibleAdapters.filter((adapterId) =>
         !adapters.find((adapter) => adapter.id === adapterId)?.providers.some((item) => item.id === provider),
       );
-      if (incompatible.length > 0) throw new Error("Every compatible harness must declare this provider ID.");
+      if (incompatible.length > 0) throw new InputError("Every compatible harness must declare this provider ID.");
       const authEnv = providerDraft.authEnv.trim() || (providerDraft.apiKey.trim() ? `${provider.toUpperCase().replace(/-/g, "_")}_API_KEY` : "");
       const connection = { id: uniqueId, title: providerDraft.title.trim(), kind: providerDraft.kind, endpoint: endpoint.toString().replace(/\/$/, ""), provider, compatible_adapters: providerDraft.compatibleAdapters, models: [], ...(authEnv ? { auth_env: authEnv } : {}), enabled: true };
       setProviderDraft(defaultProviderConnectionDraft());
       void persist({ ...agents, provider_connections: [...agents.provider_connections, connection] }, `Added provider connection "${connection.title}".`, providerDraft.apiKey.trim() ? { [connection.id]: providerDraft.apiKey } : undefined);
-    } catch (err) { setError(err instanceof Error ? err.message : String(err)); }
+    } catch (err) { setError(formatApiError(err)); }
   }, [providerDraft, agents, adapters, persist]);
 
   const handleInstallSkill = useCallback(
@@ -566,12 +651,15 @@ export function AgentsPanel({
   }, [setSearchParams]);
 
   const page = (
-    <div className="k-page--fill">
-      {error ? <div className="ag__msg ag__msg--error">{error}</div> : message ? <div className="ag__msg">{message}</div> : null}
+    <div className="k-sheetpage ag__page">
+      {header}
+      {error ? <ErrorNotice error={error} className="ag__notice" /> : message ? <div className="ag__msg">{message}</div> : null}
       <div className="ag">
         <div className="ag__launch">
           <LaunchAgentForm
             status={<AgentStatusIndicator activeAgents={fleet.length} hostHealth={hostHealth} hasError={Boolean(error)} />}
+            projectId={projectId}
+            providerConnections={agents.provider_connections}
             profiles={agents.profiles}
             promptPacks={agents.prompt_packs}
             phases={status?.feature_phases ?? []}
@@ -588,8 +676,11 @@ export function AgentsPanel({
             {...(sessionsSupported ? { sessionOptions: { providers, defaultEnvironment, showVisibility: authEnabled } } : {})}
           />
         </div>
-        {sessionsSupported ? (
+        {sessionsSupported === null ? (
+          sessionsError ? <ErrorNotice error={sessionsError} /> : <p className="k-loading">Loading…</p>
+        ) : sessionsSupported ? (
           <div className="ag__right">
+            <ErrorNotice error={sessionsError} />
             <SessionList
               title="Active"
               sessions={activeSessions}
@@ -597,6 +688,7 @@ export function AgentsPanel({
               environments={environmentsById}
               showOwner={authEnabled}
               currentUserId={currentUserId}
+              runs={runsBySession}
               onOpen={openSession}
               empty="None running"
               {...(authEnabled ? {
@@ -615,7 +707,11 @@ export function AgentsPanel({
               environments={environmentsById}
               showOwner={authEnabled}
               currentUserId={currentUserId}
+              runs={runsBySession}
               onOpen={openSession}
+              {...(canArchive ? { onArchive: (session: Session) => void handleArchive(session) } : {})}
+              archiving={archiving}
+              collapseKey="konductor-agents-completed-collapsed"
               headerExtra={(
                 <label className="k-check sesl__filters">
                   <input type="checkbox" checked={showArchived} onChange={(event) => setShowArchived(event.target.checked)} />
@@ -649,6 +745,7 @@ export function AgentsPanel({
         </div>
         )}
       </div>
+      {footer}
     </div>
   );
 
@@ -666,8 +763,17 @@ export function AgentsPanel({
     onRetryAdapters={() => void reloadAdapters()}
     profileDraft={profileDraft}
     onProfileDraftChange={setProfileDraft}
-    onAddProfile={handleAddProfile}
+    onAddProfile={handleSaveProfile}
+    onEditProfile={(id) => startProfileDraft(id, false)}
+    onDuplicateProfile={(id) => startProfileDraft(id, true)}
+    onCancelProfileEdit={() => setProfileDraft(defaultProfileDraft(profileDraft.adapter, profileDraft.provider))}
+    maxConcurrentSessions={agents.max_concurrent_sessions ?? null}
+    onSetMaxConcurrentSessions={(value) => {
+      const { max_concurrent_sessions: _previous, ...rest } = agents;
+      void persist(value === null ? rest : { ...rest, max_concurrent_sessions: value }, value === null ? "Session limit removed." : "Session limit saved.");
+    }}
     onDeleteProfile={(id) => {
+      if (profileDraft.editingId === id) setProfileDraft(defaultProfileDraft(profileDraft.adapter, profileDraft.provider));
       const profiles = agents.profiles.filter((profile) => profile.id !== id);
       void persist({ ...agents, profiles, default_profile: agents.default_profile === id ? (profiles[0]?.id ?? agents.default_profile) : agents.default_profile }, "Profile removed.");
     }}

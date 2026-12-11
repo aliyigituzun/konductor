@@ -10,6 +10,8 @@ import {
   lastOwnSeq,
   mergeEvents,
   reduceTimeline,
+  runDurationLabel,
+  sessionDisplayTitle,
   sessionStatusLabel,
   sessionUsageLabel,
   splitSessions,
@@ -25,6 +27,7 @@ const ev = (seq: number, payload: SessionEventPayload, sessionId = "s1"): Sessio
   run_id: "r1",
   at: new Date(Date.UTC(2026, 11, 1, 10, 0, clock++)).toISOString(),
   payload,
+  actor: null,
 });
 
 const session = (id: string, patch: Partial<Session> = {}): Session => ({
@@ -38,18 +41,19 @@ const session = (id: string, patch: Partial<Session> = {}): Session => ({
   environment_id: null,
   harness_session_id: null,
   owner_user_id: null,
+  waiting_approval: false,
   visibility: "project",
   forked_from: null,
   status: "idle",
   active_run_id: null,
   provider: null,
-  model: null,
+  model: null, reported_model: null,
   feature_item_ids: [],
   todo_ids: [],
   decision_id: null,
   branch: null,
   last_seq: 0,
-  usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: null },
+  usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: null }, context: null,
   created_at: "2026-12-01T10:00:00.000Z",
   updated_at: "2026-12-01T10:00:00.000Z",
   last_activity_at: null,
@@ -194,5 +198,22 @@ describe("labels and lifecycle", () => {
     expect(toolInputSummary({ command: "ls -la\nmore" }, [])).toBe("ls -la");
     expect(toolInputSummary({ x: 1 }, ["a.ts", "b.ts"])).toBe("a.ts, b.ts");
     expect(toolInputSummary({ x: 1 }, [])).toBe('{"x":1}');
+  });
+});
+
+describe("session rows", () => {
+  test("only id-shaped titles give way to the task", () => {
+    expect(sessionDisplayTitle({ title: "run-50847a82" }, "Test yourself\nmore")).toBe("Test yourself");
+    expect(sessionDisplayTitle({ title: "run-50847a82" }, null)).toBe("run-50847a82");
+    expect(sessionDisplayTitle({ title: "run-tests" }, "Run the tests")).toBe("run-tests");
+  });
+
+  test("run durations", () => {
+    const start = "2026-01-01T00:00:00.000Z";
+    expect(runDurationLabel(start, null)).toBe("");
+    expect(runDurationLabel(start, "2026-01-01T00:00:04.000Z")).toBe("4s");
+    expect(runDurationLabel(start, "2026-01-01T00:12:00.000Z")).toBe("12m");
+    expect(runDurationLabel(start, "2026-01-01T03:20:00.000Z")).toBe("3h 20m");
+    expect(runDurationLabel(start, "2025-12-31T00:00:00.000Z")).toBe("");
   });
 });

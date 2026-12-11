@@ -4,6 +4,8 @@ import type { TelemetrySnapshot } from "../lib/types.js";
 import { exactSessionUsage } from "./sessions/timeline.js";
 import "./sessions/Sessions.css";
 import { ChevronRightIcon } from "./icons.js";
+import { ErrorNotice } from "./ErrorNotice.js";
+import { formatApiError } from "../lib/errors.js";
 
 function signalColor(status: string): string {
   switch (status) {
@@ -44,7 +46,7 @@ export function TokenUsagePanel({ telemetry, onReset, sessions = null }: TokenUs
     try {
       await onReset();
     } catch (error) {
-      setResetError(error instanceof Error ? error.message : String(error));
+      setResetError(formatApiError(error));
     } finally {
       setResetting(false);
     }
@@ -120,7 +122,7 @@ export function TokenUsagePanel({ telemetry, onReset, sessions = null }: TokenUs
         </div>
         </>
       )}
-      {resetError ? <p className="k-error" style={{ padding: "0 10px 8px" }}>{resetError}</p> : null}
+      <ErrorNotice error={resetError} className="k-alert--inset" />
     </details>
   );
 }

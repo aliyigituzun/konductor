@@ -81,7 +81,8 @@ export async function selectMcpServeMode(args: string[], env: NodeJS.ProcessEnv 
     return {
       mode: "remote",
       url: remote.url,
-      token: remote.token,
+      // Agents use the delegated token: it acts for the member but can never resolve.
+      token: remote.agent_token,
       projectId: projectFlag ?? remote.default_project_id,
       remote: remote.name,
     };

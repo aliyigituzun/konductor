@@ -23,8 +23,10 @@ import {
   repoLocal,
   writeConfig,
 } from "@konductor/store";
-import type { KonductorConfig, RegistryEntry, StatusSnapshot } from "@konductor/schema";
-import { KonductorConfigSchema, ProjectFeatureFlagsSchema } from "@konductor/schema";
+import type { AuthPrincipal, KonductorConfig, RegistryEntry, StatusSnapshot, UserPermission } from "@konductor/schema";
+import { KonductorConfigSchema, ProjectFeatureFlagsSchema, validateProfile } from "@konductor/schema";
+import { resolveAdapter } from "@konductor/agents";
+import { principalHas } from "../auth/project-policy.js";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 
 const MANAGED_DOCS_DIR = "docs";
@@ -281,7 +283,7 @@ export function registerProjectRoutes(router: Router): void {
     });
   });
 
-  router.put("/api/project/:id/agents/workspace", async ({ params, request }) => {
+  router.put("/api/project/:id/agents/workspace", async ({ params, request, principal }) => {
     const entry = await requireProject(params["id"]!);
     const body = await readJsonBody<{ agents?: NonNullable<KonductorConfig["agents"]>; provider_keys?: Record<string, string> }>(request);
     const current = await readConfig(entry.repo_path);
@@ -305,7 +307,45 @@ export function registerProjectRoutes(router: Router): void {
       });
     }
 
-    const next = KonductorConfigSchema.parse({ ...current, agents });
+    const missing = workspacePermissionsMissing(principal, entry.id, current.agents, agents, body.provider_keys);
+    if (missing.length > 0) {
+      throw new ApiError("You do not have permission to change these agent settings.", {
+        status: 403,
+        code: "PROJECT_PERMISSION_DENIED",
+        details: missing,
+      });
+    }
+
+    const parsed = KonductorConfigSchema.safeParse({ ...current, agents });
+    if (!parsed.success) {
+      throw new ApiError("The agent settings are invalid.", {
+        status: 400,
+        code: "PROFILE_INVALID",
+        details: parsed.error.errors.map((issue) => `${issue.path.join(".")}: ${issue.message}`),
+      });
+    }
+    const next = parsed.data;
+
+    // Preflight only profiles this save adds or changes, so a profile that went
+    // stale elsewhere (an uninstalled user harness) does not block unrelated edits.
+    const before = new Map((current.agents?.profiles ?? []).map((profile) => [profile.id, JSON.stringify(profile)]));
+    const touched = (next.agents?.profiles ?? []).filter((profile) => before.get(profile.id) !== JSON.stringify(profile));
+    const problems: string[] = [];
+    for (const profile of touched) {
+      const manifest = await resolveAdapter(profile.adapter, entry.repo_path).catch(() => null);
+      for (const issue of validateProfile(profile, manifest, next.agents?.provider_connections ?? [])) {
+        if (issue.severity === "error") problems.push(`${profile.title}: ${issue.message}`);
+      }
+    }
+    if (problems.length > 0) {
+      throw new ApiError("A profile cannot be saved as configured.", {
+        status: 400,
+        code: "PROFILE_INVALID",
+        hint: "Fix the fields listed below, then save again.",
+        details: problems,
+      });
+    }
+
     await writeConfig(entry.repo_path, next);
     for (const [providerId, key] of Object.entries(body.provider_keys ?? {})) {
       if (next.agents?.provider_connections?.some((provider) => provider.id === providerId)) {
@@ -401,3 +441,27 @@ export function registerProjectRoutes(router: Router): void {
 
 export { requireProject, resolveRepoDoc };
 export type { StatusSnapshot };
+
+/**
+ * Which user permissions a member lacks for this workspace change. Each part of the
+ * agents block maps to its own permission; profiles carry permission modes,
+ * environments, and transports, so they count as policy.
+ */
+export function workspacePermissionsMissing(
+  principal: AuthPrincipal | null,
+  projectId: string,
+  before: KonductorConfig["agents"] | undefined,
+  after: NonNullable<KonductorConfig["agents"]>,
+  providerKeys: Record<string, string> | undefined,
+): UserPermission[] {
+  if (!principal || principal.user.role === "admin") return [];
+  const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  const needed: UserPermission[] = [];
+  if (!same(before?.prompt_packs, after.prompt_packs)) needed.push("agents.remote.prompt_packs.edit");
+  if (!same(before?.skill_profiles, after.skill_profiles)) needed.push("agents.remote.skill_packs.edit");
+  if (!same(before?.provider_connections, after.provider_connections) || Object.keys(providerKeys ?? {}).length > 0) {
+    needed.push("agents.remote.providers.edit");
+  }
+  if (!same(before?.profiles, after.profiles) || before?.default_profile !== after.default_profile) needed.push("agents.remote.policy.edit");
+  return needed.filter((permission) => !principalHas(principal, projectId, permission));
+}

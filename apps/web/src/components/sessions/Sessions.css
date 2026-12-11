@@ -63,6 +63,7 @@
 .ses__line { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 14px; }
 .ses__line--meta { font-size: 12.5px; color: var(--text-tertiary); }
 .ses__line--danger { color: var(--danger); }
+.ses__line--warning { color: var(--warning); }
 .ses__pill--warning { color: var(--warning); }
 
 .ses__fold > summary {
@@ -130,29 +131,62 @@
 
 .ses__composer { flex: none; display: flex; gap: 8px; align-items: flex-end; padding: 10px 16px; border-top: 1px solid var(--border-subtle); background: var(--bg-panel); }
 .k-textarea.ses__input { flex: 1; min-height: 36px; height: 36px; max-height: 160px; resize: vertical; }
-.ses__usage { align-self: center; flex: none; font-size: 12px; color: var(--text-tertiary); font-family: var(--font-mono); }
+.ses__usage { align-self: center; flex: none; display: inline-flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-tertiary); font-family: var(--font-mono); }
+
+.ses__model { color: var(--text-primary); }
+.ses__model, .ses__model-warning { max-width: 280px; overflow-wrap: anywhere; }
+.ses__model-warning { color: var(--warning); }
 
 .k-dialog.ses__fork-dialog { width: min(520px, 100%); }
 .ses__fork-body { display: grid; gap: 12px; }
 
 /* Session lists on the Agents tab. */
-.sesl__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 16px; min-height: var(--row-h); width: 100%; border: none; border-bottom: 1px solid var(--border-subtle); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.k-section__header.sesl__header--closed { border-bottom: none; }
+.sesl__collapse { display: inline-flex; align-items: center; gap: 12px; align-self: stretch; padding: 0; border: none; background: none; color: inherit; font: inherit; cursor: pointer; }
+.sesl__chevron { flex: none; color: var(--text-tertiary); transition: transform 120ms ease; }
+.sesl__chevron--open { transform: rotate(90deg); }
+.sesl__row { position: relative; display: flex; gap: 12px; align-items: center; padding: 14px 24px; border-bottom: 1px solid var(--rule-soft); }
 .sesl__row:last-child { border-bottom: none; }
-.sesl__row:hover { background: var(--bg-hover); }
-.sesl__main { display: grid; gap: 2px; min-width: 0; }
+.sesl__row:hover { background: var(--bg-panel); }
+.sesl__row:last-child:hover { border-radius: 0 0 var(--radius-sheet) var(--radius-sheet); }
+.sesl__glyph { flex: none; align-self: flex-start; margin-top: 3px; }
+.sesl__main { display: grid; gap: 3px; min-width: 0; flex: 1 1 auto; }
 .sesl__headline { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .sesl__headline strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sesl__open { min-width: 0; padding: 0; border: none; background: none; color: var(--ink); font: inherit; font-size: 15px; line-height: 20px; font-weight: 600; text-align: left; cursor: pointer; }
+.sesl__open::after { content: ""; position: absolute; inset: 0; }
+.sesl__open:focus-visible { outline: none; }
+.sesl__open:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius); }
+.sesl__state { flex: none; font-size: 13px; font-weight: 600; }
+.sesl__task { font-size: 14px; color: var(--ink); }
+.sesl__error { font-size: 13px; color: var(--danger); }
 .sesl__meta { font-size: 13px; color: var(--text-secondary); }
-.sesl__side { display: grid; justify-items: end; gap: 2px; font-size: 12px; color: var(--text-tertiary); white-space: nowrap; }
+.sesl__side { flex: none; display: grid; justify-items: end; gap: 3px; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
+.sesl__archive { position: relative; z-index: 1; flex: none; gap: 6px; }
+.sesl__more { display: block; width: 100%; min-height: 44px; border: none; border-radius: 0 0 var(--radius-sheet) var(--radius-sheet); background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+.sesl__more:hover { background: var(--bg-panel); }
+@media (max-width: 640px) {
+  .sesl__row { flex-wrap: wrap; padding: 14px 16px; }
+  .sesl__main { flex-basis: calc(100% - 26px); }
+  .sesl__side { display: flex; gap: 10px; margin-left: 26px; margin-right: auto; }
+}
+@media (prefers-reduced-motion: reduce) { .sesl__chevron { transition: none; } }
 .sesl__tokens { font-family: var(--font-mono); }
 .sesl__filters { display: inline-flex; gap: 8px; align-items: center; font-weight: 400; }
 
 /* Environments list. */
-.envl__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 8px 16px; min-height: var(--row-h); border-bottom: 1px solid var(--border-subtle); }
+.envl__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; padding: 10px 24px; min-height: var(--row-h); border-bottom: 1px solid var(--border-subtle); }
 .envl__row:last-child { border-bottom: none; }
 .envl__actions { display: inline-flex; gap: 6px; }
-.sesl__empty { padding: 10px 16px; }
+.k-empty.sesl__empty { padding: 12px 24px; }
 
 /* Model usage panel: exact session totals above estimated terminal-run telemetry. */
 .usage__group { padding: 10px 20px 0; font-size: 12px; font-weight: 600; color: var(--text-tertiary); }
 .k-metrics + .usage__group { border-top: 1px solid var(--border-subtle); }
+.sesl__approval { background: var(--warning-bg); color: var(--warning); }
+
+/* Run record: what a session without an event log shows instead. */
+.ses__record { display: grid; gap: 12px; padding: 8px 24px 20px; }
+.ses__record + .ses__record { border-top: 1px solid var(--rule-soft); padding-top: 20px; }
+.ses__record-task { margin: 0; font-size: 15px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ses__record .ses__pre { max-height: none; }

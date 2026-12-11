@@ -3,6 +3,7 @@ import { attachCommand } from "@konductor/agents";
 import { readConfig } from "@konductor/store";
 import { fmt, header, table } from "../ui/format.js";
 import { ensureHostRunning, formatHostRequestError, hostFetch, parseFlag } from "./host-client.js";
+import { exitWithError } from "./errors.js";
 
 type AgentRow = {
   slug: string;
@@ -32,6 +33,7 @@ function usage(): never {
   console.error("                        (--task <text> | --task-file <path>)");
   console.error("                        [--packs <a,b>] [--feature <id>] [--worktree]");
   console.error("                        [--orchestrate [--max-subagents <n>] [--subagent-model <id>]]");
+  console.error("                        [--effort <level>] [--max-budget <usd>] [--max-turns <n>]");
   console.error("  konductor agent list");
   console.error("  konductor agent send <slug> <message>");
   console.error("  konductor agent read <slug> [--scrollback] [--lines <n>]");
@@ -59,12 +61,7 @@ async function hostJson<T>(res: Response, action: string): Promise<T> {
   const text = await res.text();
   const body = text.trim() ? (JSON.parse(text) as unknown) : null;
   if (!res.ok) {
-    const err = (body ?? {}) as HostError;
-    console.error(`${fmt.red("✗")} ${action}: ${err.error ?? `HTTP ${res.status}`}`);
-    if (err.code) console.error(`  ${fmt.dim("code:")} ${err.code}`);
-    if (err.hint) console.error(`  ${fmt.dim("hint:")} ${err.hint}`);
-    for (const detail of err.details ?? []) console.error(`  ${fmt.dim("detail:")} ${detail}`);
-    process.exit(1);
+    exitWithError(`${action}: `, body, res.status, "The host refused the request");
   }
   return body as T;
 }
@@ -106,6 +103,9 @@ async function start(cwd: string, args: string[]): Promise<void> {
   }
   const packs = parseFlag(args, "--packs");
   const maxSubagents = parseFlag(args, "--max-subagents");
+  const effort = parseFlag(args, "--effort");
+  const maxBudget = parseFlag(args, "--max-budget");
+  const maxTurns = parseFlag(args, "--max-turns");
   const body = {
     profile_id: parseFlag(args, "--profile"),
     prompt,
@@ -115,6 +115,10 @@ async function start(cwd: string, args: string[]): Promise<void> {
     provider: parseFlag(args, "--provider"),
     model: parseFlag(args, "--model"),
     worktree: args.includes("--worktree") ? true : undefined,
+    // Run overrides of the profile's effort and limits; the host validates them.
+    ...(effort !== undefined ? { effort } : {}),
+    ...(maxBudget !== undefined ? { max_budget_usd: Number(maxBudget) } : {}),
+    ...(maxTurns !== undefined ? { max_turns: Number(maxTurns) } : {}),
     ...(args.includes("--orchestrate")
       ? {
         mode: "orchestrator" as const,

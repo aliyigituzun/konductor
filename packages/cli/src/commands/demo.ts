@@ -10,12 +10,13 @@ import {
   defaultPromptPack,
   reconcileInternalProfileTokens,
 } from "@konductor/store";
-import { AssetLibrarySchema, MemorySettingsSchema, StatusSnapshotSchema, type KonductorConfig } from "@konductor/schema";
+import { AgentPolicySettingsSchema, ProjectGitHubSettingsSchema, AssetLibrarySchema, MemorySettingsSchema, StatusSnapshotSchema, type KonductorConfig } from "@konductor/schema";
 
 /** Where the default learning project lands, created once by `konductor setup`. */
 export const LEARNING_PROJECT_DIR = join(homedir(), "konductor-learning-project");
 
 const PROJECT_ID = "konductor-learning-project";
+const SAMPLE_LOGO_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="12" fill="#1c1b22"/><path d="M20 16v32M20 32l18-16M26 27l14 21" stroke="#f1f2ee" stroke-width="5" stroke-linecap="round" fill="none"/></svg>\n';
 const PROJECT_NAME = "Konductor Learning Project";
 const PROFILE_ID = "learning-demo";
 
@@ -44,7 +45,7 @@ function buildStatusSeed(now: string) {
             type: "task",
             status: "in_progress",
             priority: "medium",
-            summary: "Check the Assets, Reviews, and Project Details tabs.",
+            summary: "Check the Assets and Reviews tabs, and Project details in the project menu.",
           },
         ],
       },
@@ -142,10 +143,11 @@ function buildAssetSeed(now: string) {
             id: "asset-logo-v1",
             name: "Version 1",
             file_name: "logo-v1.svg",
-            storage_path: "logo-v1.svg",
+            // Relative to the project root, inside managed storage (written below).
+            storage_path: ".konductor/assets/files/logo-v1.svg",
             media_type: "image/svg+xml",
             content_hash: "sample",
-            size_bytes: 0,
+            size_bytes: 268,
             used: true,
             approval: "approved",
             created_at: now,
@@ -217,12 +219,15 @@ export async function createLearningProject(): Promise<{ created: boolean; dir: 
     // (or a different Project Space) can turn any of them off independently.
     features: { wiki_enabled: true, assets_enabled: true, reviews_enabled: true },
     memory: MemorySettingsSchema.parse({}),
+    agent_policy: AgentPolicySettingsSchema.parse({}),
+    github: ProjectGitHubSettingsSchema.parse({}),
   };
   await writeConfig(cwd, config);
 
   const now = new Date().toISOString();
   await writeFile(paths.currentStatus, JSON.stringify(buildStatusSeed(now), null, 2), "utf-8");
   await writeFile(paths.assetsIndex, JSON.stringify(buildAssetSeed(now), null, 2), "utf-8");
+  await writeFile(join(paths.assetsFilesDir, "logo-v1.svg"), SAMPLE_LOGO_SVG, "utf-8");
   await writeFile(
     join(cwd, ".konductor", "wiki", "README.md"),
     "# Wiki\n\nThis is a placeholder. Konductor's dedicated wiki content type is still being built; " +

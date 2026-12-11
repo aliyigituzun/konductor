@@ -99,16 +99,15 @@ Implemented; see "Instances: server setup and remotes" in
 
 Structured transports, sessions and the event log, environments, and project
 memory are built and described in `IMPLEMENTATION.md` ("Agent Runs", "Project
-Memory"), `STORAGE.md`, and `CLI_IMPLEMENTATION.md`. Not yet built:
+Memory"), `STORAGE.md`, and `CLI_IMPLEMENTATION.md`. Pushing a session's branch
+(`syncBack`) and owner-based steering came with agent ownership ("Agent Ownership
+and Approvals"). Pushing as the requester, with a token the host passes to
+`syncBack` for that push only, came with the GitHub integration ("GitHub
+Integration"). Not yet built:
 
 - **Transcript catch-up after takeover.** During a tmux takeover only status and
   the terminal are recorded; reading the harness's own session file on hand-back to
   backfill messages and tool calls is not done.
-- **Environment `syncBack`.** Providers implement it, but nothing calls it yet:
-  there is no "push this session's branch" action in the API, CLI, or dashboard.
-- **Resume-time sharing rules.** Project-visible sessions are listable and readable
-  by project members; resuming and messaging are gated only by the `runs:manage`
-  permission, not by owner or permission sets.
 - **Event stream for agents.** The agent API and MCP expose session reads
   (`session_list`, `session_events`, and a message route); there is no streaming
   equivalent for agents.

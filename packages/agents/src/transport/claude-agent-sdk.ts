@@ -4,6 +4,9 @@ import type { Readable, Writable } from "node:stream";
 import {
   query as sdkQuery,
   type CanUseTool,
+  type HookCallbackMatcher,
+  type HookInput,
+  type HookJSONOutput,
   type McpServerConfig,
   type Options,
   type PermissionMode as SdkPermissionMode,
@@ -153,6 +156,10 @@ export class ClaudeAgentSdkDriver implements AgentTransportDriver {
   }
 }
 
+/** Claude Code's subagent tool; `Task` is its older name. */
+export const CLAUDE_SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
+const CLAUDE_EFFORT_LEVELS = new Set(["low", "medium", "high", "xhigh", "max"]);
+
 type Totals = { input: number; output: number; cacheRead: number; cacheWrite: number; cost: number };
 const ZERO: Totals = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
 
@@ -169,6 +176,12 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
   private stderrTail = "";
   private stopping = false;
   private exitCode: number | null = null;
+  /** Subagent tool calls allowed but not started yet, by tool_use_id. */
+  private readonly subagentsPending = new Set<string>();
+  /** Running subagents by agent_id. */
+  private readonly subagentsRunning = new Set<string>();
+  /** Context occupancy at the latest top-level model call. */
+  private contextUsed: number | null = null;
 
   constructor(
     private readonly spec: TransportStartSpec,
@@ -198,6 +211,13 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
       spawnClaudeCodeProcess: (options: SpawnOptions) => this.spawn(options),
     };
     if (spec.model) options.model = spec.model;
+    if (spec.effort && CLAUDE_EFFORT_LEVELS.has(spec.effort)) options.effort = spec.effort as NonNullable<Options["effort"]>;
+    // Native ceilings: the SDK stops the query itself (error_max_budget_usd /
+    // error_max_turns). maxBudgetUsd counts spend since this query() started,
+    // which is exactly one Konductor run; maxTurns counts agentic turns per message.
+    if (spec.limits?.max_budget_usd) options.maxBudgetUsd = spec.limits.max_budget_usd;
+    if (spec.limits?.max_turns) options.maxTurns = spec.limits.max_turns;
+    options.hooks = this.hooks();
     if (resume) {
       options.resume = resume;
       if (spec.fork) {
@@ -239,6 +259,61 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
     if (spec.initial_prompt) this.pushUser(spec.initial_prompt, spec.initial_prompt_author ?? "konductor");
   }
 
+  /**
+   * Subagent accounting through SDK hooks, which run in every permission mode
+   * (bypass included). With a cap, a top-level subagent call past it is denied
+   * before it starts, so the cap holds even when the model asks for more.
+   */
+  private hooks(): Partial<Record<"PreToolUse" | "PostToolUseFailure" | "SubagentStart" | "SubagentStop", HookCallbackMatcher[]>> {
+    const cap = this.spec.max_subagents ?? null;
+    const matcher = [...CLAUDE_SUBAGENT_TOOLS].join("|");
+    const ok: HookJSONOutput = { continue: true };
+    return {
+      PreToolUse: [{
+        matcher,
+        hooks: [async (input: HookInput) => {
+          if (input.hook_event_name !== "PreToolUse" || input.agent_id) return ok;
+          const active = this.subagentsPending.size + this.subagentsRunning.size;
+          if (cap !== null && active >= cap) {
+            const message = `Subagent cap reached: ${active} of ${cap} running. Wait for one to finish, or do this part yourself.`;
+            this.emit({ type: "limit.reached", limit: "subagents", enforcement: "konductor", limit_value: cap, observed: active, message });
+            return {
+              hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: message },
+            };
+          }
+          this.subagentsPending.add(input.tool_use_id);
+          return ok;
+        }],
+      }],
+      PostToolUseFailure: [{
+        matcher,
+        hooks: [async (input: HookInput) => {
+          if (input.hook_event_name === "PostToolUseFailure") this.subagentsPending.delete(input.tool_use_id);
+          return ok;
+        }],
+      }],
+      SubagentStart: [{
+        hooks: [async (input: HookInput) => {
+          if (input.hook_event_name !== "SubagentStart") return ok;
+          const oldest = this.subagentsPending.values().next();
+          if (!oldest.done) this.subagentsPending.delete(oldest.value);
+          this.subagentsRunning.add(input.agent_id);
+          this.emit({ type: "subagent.changed", agent_id: input.agent_id, agent_type: input.agent_type ?? null, state: "started", active: this.subagentsRunning.size });
+          return ok;
+        }],
+      }],
+      SubagentStop: [{
+        hooks: [async (input: HookInput) => {
+          if (input.hook_event_name !== "SubagentStop") return ok;
+          if (this.subagentsRunning.delete(input.agent_id)) {
+            this.emit({ type: "subagent.changed", agent_id: input.agent_id, agent_type: input.agent_type ?? null, state: "stopped", active: this.subagentsRunning.size });
+          }
+          return ok;
+        }],
+      }],
+    };
+  }
+
   private spawn(options: SpawnOptions): SpawnedProcess {
     const env: Record<string, string> = {};
     for (const [key, value] of Object.entries(options.env)) if (value !== undefined) env[key] = value;
@@ -272,8 +347,8 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
     await this.q.interrupt();
   }
 
-  async respondPermission(requestId: string, decision: "allow" | "deny", optionId: string | null = null): Promise<void> {
-    this.permissions.resolve(requestId, decision, optionId);
+  async respondPermission(requestId: string, decision: "allow" | "deny", optionId: string | null = null, message: string | null = null): Promise<void> {
+    this.permissions.resolve(requestId, decision, optionId, message);
     this.emit({ type: "permission.resolved", request_id: requestId, decision, option_id: optionId, by: null });
   }
 
@@ -329,7 +404,7 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
     } else {
       result = {
         behavior: "deny",
-        message: answer.decision === "cancelled" ? "Permission request cancelled." : "Denied by the operator.",
+        message: answer.message ?? (answer.decision === "cancelled" ? "Permission request cancelled." : "Denied by the operator."),
         toolUseID: opts.toolUseID,
       };
     }
@@ -362,6 +437,16 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
         if (message.subtype === "init") {
           this.harnessId = message.session_id || this.harnessId;
           this.model = message.model || this.model;
+          this.reportModel(message.model);
+        } else if (message.subtype === "compact_boundary") {
+          const meta = (message as { compact_metadata?: { trigger?: string; pre_tokens?: number; post_tokens?: number } }).compact_metadata ?? {};
+          this.emit({
+            type: "context.compacted",
+            trigger: meta.trigger === "manual" ? "manual" : "auto",
+            pre_tokens: typeof meta.pre_tokens === "number" ? meta.pre_tokens : null,
+            post_tokens: typeof meta.post_tokens === "number" ? meta.post_tokens : null,
+          });
+          if (typeof meta.post_tokens === "number") this.contextUsed = meta.post_tokens;
         }
         return;
       }
@@ -409,6 +494,15 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
           }
         }
         if (message.error && topLevel) this.emitError(`Claude reported: ${message.error}`);
+        if (topLevel) {
+          // Per-call usage: what this request sent plus what it produced is what the
+          // model holds going into the next call.
+          const usage = (message.message as { usage?: { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; output_tokens?: number } }).usage;
+          const held = usage
+            ? (usage.input_tokens ?? 0) + (usage.cache_read_input_tokens ?? 0) + (usage.cache_creation_input_tokens ?? 0) + (usage.output_tokens ?? 0)
+            : 0;
+          if (held > 0) this.contextUsed = held;
+        }
         return;
       }
       case "user": {
@@ -430,6 +524,24 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
       }
       case "result": {
         this.emitUsage(message.modelUsage, message.total_cost_usd);
+        this.emitContext(message.modelUsage);
+        if (message.subtype === "error_max_budget_usd") {
+          const limit = this.spec.limits?.max_budget_usd ?? 0;
+          const spent = roundUsd(this.totals.cost);
+          const text = `Spend limit reached: $${spent.toFixed(2)} of $${limit.toFixed(2)}. Claude Code stopped the run.`;
+          this.emit({ type: "limit.reached", limit: "budget", enforcement: "native", limit_value: limit, observed: spent, message: text });
+          this.emit({ type: "turn.completed", stop_reason: message.subtype });
+          // The budget covers the whole query, so any further message would fail too.
+          void this.stop().catch(() => {});
+          return;
+        }
+        if (message.subtype === "error_max_turns") {
+          const limit = this.spec.limits?.max_turns ?? 0;
+          const text = `Turn limit reached: ${limit} agentic turns for this message. Send another message to continue.`;
+          this.emit({ type: "limit.reached", limit: "turns", enforcement: "native", limit_value: limit, observed: message.num_turns ?? null, message: text });
+          this.emit({ type: "turn.completed", stop_reason: message.subtype });
+          return;
+        }
         if (message.subtype !== "success") {
           const errors = "errors" in message && Array.isArray(message.errors) ? message.errors.join("; ") : "";
           this.emitError(errors || `Turn ended with ${message.subtype}.`);
@@ -443,6 +555,18 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
   }
 
   private streamMessageId: string | null = null;
+
+  private emitContext(modelUsage: Record<string, { contextWindow?: number }> | undefined): void {
+    if (this.contextUsed === null) return;
+    const windows = Object.entries(modelUsage ?? {});
+    const current = windows.find(([model]) => model === this.model) ?? windows[0];
+    const window = current?.[1].contextWindow;
+    this.emit({
+      type: "context.updated",
+      used_tokens: this.contextUsed,
+      window_tokens: typeof window === "number" && window > 0 ? window : null,
+    });
+  }
 
   private emitUsage(
     modelUsage: Record<string, { inputTokens: number; outputTokens: number; cacheReadInputTokens: number; cacheCreationInputTokens: number; costUSD: number }>,

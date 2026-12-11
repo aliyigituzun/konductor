@@ -1,4 +1,5 @@
 import type { EnvironmentKind, FeatureFlags, InstanceInfo, InstanceTls } from "@konductor/schema";
+import { apiErrorFromResponse, apiFetch } from "./errors.js";
 
 export type InstanceSetupRequest = {
   public_url: string | null;
@@ -23,12 +24,12 @@ export async function fetchInstanceInfo(): Promise<InstanceInfo | null> {
 }
 
 export async function submitInstanceSetup(body: InstanceSetupRequest): Promise<{ instance: InstanceInfo }> {
-  const res = await fetch("/api/instance/setup", {
+  const res = await apiFetch("/api/instance/setup", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
   const payload = await res.json().catch(() => null) as { error?: string; instance?: InstanceInfo } | null;
-  if (!res.ok || !payload?.instance) throw new Error(payload?.error ?? "Setup failed.");
+  if (!res.ok || !payload?.instance) throw apiErrorFromResponse(res.status, payload, "Setup failed.");
   return { instance: payload.instance };
 }

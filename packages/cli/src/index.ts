@@ -22,6 +22,8 @@ import { runAdapters } from "./commands/adapters.js";
 import { runTokens } from "./commands/tokens.js";
 import { runPorts } from "./commands/ports.js";
 import { runPreview } from "./commands/preview.js";
+import { runApprovals } from "./commands/approvals.js";
+import { runGitHub } from "./commands/github.js";
 import { fmt } from "./ui/format.js";
 
 const args = process.argv.slice(2);
@@ -65,6 +67,10 @@ ${fmt.bold("Commands:")}
   adapters list     Show supported agents and whether they are installed
   adapters show     Show one adapter's invocation details
   adapters setup    Prepare isolated MCP config for an agent harness
+  approvals list    Agent requests waiting for a person (show, approve, deny;
+                    --remote <name>)
+  github status     GitHub App, connected repos, webhook deliveries (resync,
+                    link <owner/name>, unlink, app)
   tokens list       List internal and external access identities
   tokens create     Create a project-scoped external MCP token
   tokens revoke     Revoke an access token
@@ -113,7 +119,8 @@ ${fmt.bold("Options:")}
   --token-file   (mcp serve, connect) Read an access token from a protected file
   --public-url, --bind, --admin-email, --admin-name, --admin-password-file,
   --default-environment, --e2b-key-file, --daytona-key-file, --modal-token-file,
-  --anthropic-key-file, --tls, --service systemd|launchd|none, --yes
+  --anthropic-key-file, --tls, --service systemd|launchd|none,
+  --github-owner <org>, --no-github, --yes
                  (setup --server) Answer every prompt from flags
   --name, --token (connect) Remote name; paste a token instead of signing in
   --help         Show this help message
@@ -197,6 +204,13 @@ async function main() {
     case "token":
     case "tokens":
       await runTokens(rest);
+      break;
+    case "approval":
+    case "approvals":
+      await runApprovals(rest);
+      break;
+    case "github":
+      await runGitHub(rest);
       break;
     case "preview":
     case "previews":

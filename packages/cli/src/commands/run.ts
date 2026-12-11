@@ -1,6 +1,7 @@
 import { readConfig, listProjectRuns } from "@konductor/store";
 import { fmt, header, sectionHeader } from "../ui/format.js";
 import { ensureHostRunning, formatHostRequestError, hostFetch, parseFlag } from "./host-client.js";
+import { exitWithError } from "./errors.js";
 
 type RunApiError = {
   error?: string;
@@ -40,20 +41,8 @@ async function readJsonBody<T>(res: Response): Promise<T | null> {
 }
 
 function printRunApiError(prefix: string, body: RunApiError | null, fallback: string): never {
-  console.error(`${fmt.red("✗")} ${prefix}${body?.error ?? fallback}`);
-  if (body?.code) {
-    console.error(`  ${fmt.dim("code:")}   ${body.code}`);
-  }
-  if (body?.hint) {
-    console.error(`  ${fmt.dim("hint:")}   ${body.hint}`);
-  }
-  if (body?.run_id) {
-    console.error(`  ${fmt.dim("run id:")} ${body.run_id}`);
-  }
-  for (const detail of body?.details ?? []) {
-    console.error(`  ${fmt.dim("detail:")} ${detail}`);
-  }
-  process.exit(1);
+  const message = body?.error ?? fallback;
+  exitWithError(prefix, { ...body, error: message }, 0, fallback);
 }
 
 async function start(cwd: string, args: string[]): Promise<void> {

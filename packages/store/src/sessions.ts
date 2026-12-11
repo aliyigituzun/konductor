@@ -68,6 +68,13 @@ export async function listSessions(projectId: string, filters: ListSessionsFilte
       && (filters.visibility === undefined || session.visibility === filters.visibility)));
 }
 
+/** Every session a member owns, across projects (registered or not); for offboarding. */
+export async function listSessionsOwnedBy(userId: string): Promise<Session[]> {
+  return withDatabase(GLOBAL_DATABASE, (db) => db.query<{ body: string }, [string]>(
+    "SELECT body FROM sessions WHERE json_extract(body, '$.owner_user_id') = ? ORDER BY updated_at DESC, id",
+  ).all(userId).map((row) => SessionSchema.parse(JSON.parse(row.body))));
+}
+
 /** Shallow patch; bumps `updated_at`. Returns null when the session does not exist. */
 export async function updateSession(id: string, patch: SessionPatch): Promise<Session | null> {
   const guarded = patch as Partial<Session>;

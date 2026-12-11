@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import type { Decision, KonductorConfig, StatusSnapshot } from "../../lib/types.js";
 import { DecisionDialog, impactColor } from "./DecisionDialog.js";
 import "./Decisions.css";
+import { severityLabel } from "../../lib/labels.js";
 import { CheckCircleFillIcon, ChevronRightIcon } from "../icons.js";
 
 interface DecisionsPanelProps {
@@ -15,7 +16,7 @@ interface DecisionsPanelProps {
 function chosenTitle(decision: Decision): string {
   if (decision.outcome?.answer) return decision.outcome.answer.split("\n")[0]!;
   const option = decision.options.find((candidate) => candidate.id === decision.outcome?.option_id);
-  return option?.title ?? decision.outcome?.option_id ?? "—";
+  return option?.title ?? "";
 }
 
 function shortDate(iso: string): string {
@@ -33,7 +34,7 @@ export function DecisionsPanel({ projectId, decisions, snap, config, onChanged }
   const active = dialog?.decisionId ? decisions.find((decision) => decision.id === dialog.decisionId) ?? null : null;
 
   return (
-    <details id="sec-decisions" className="k-section st__anchor" open>
+    <details id="sec-decisions" className="k-section">
       <summary className="k-section__header k-section__summary">
         <ChevronRightIcon className="k-chevron" />
         Decisions
@@ -55,8 +56,8 @@ export function DecisionsPanel({ projectId, decisions, snap, config, onChanged }
             <tbody>
               {open.map((decision) => (
                 <tr key={decision.id} className="dc__row" onClick={() => setDialog({ open: true, decisionId: decision.id })}>
-                  <td style={{ color: impactColor(decision.impact), fontWeight: 600 }}>{decision.impact}</td>
-                  <td className="k-muted">{decision.owner ?? "—"}</td>
+                  <td style={{ color: impactColor(decision.impact), fontWeight: 600 }}>{severityLabel(decision.impact)}</td>
+                  <td className="k-muted">{decision.owner ?? ""}</td>
                   <td>
                     <button type="button" className="dc__row-btn">{decision.title}</button>
                     <div className="k-faint k-truncate dc__row-sub">{decision.question}</div>
@@ -81,11 +82,11 @@ export function DecisionsPanel({ projectId, decisions, snap, config, onChanged }
               <tbody>
                 {resolved.map((decision) => (
                   <tr key={decision.id} className="dc__row" onClick={() => setDialog({ open: true, decisionId: decision.id })}>
-                    <td className="k-muted">{decision.outcome ? shortDate(decision.outcome.resolved_at) : "—"}</td>
+                    <td className="k-muted">{decision.outcome ? shortDate(decision.outcome.resolved_at) : ""}</td>
                     <td><button type="button" className="dc__row-btn">{decision.title}</button></td>
                     <td className="k-truncate" style={{ maxWidth: 320 }}><span className="k-glyph" style={{ color: "var(--success)" }}><CheckCircleFillIcon /></span> {chosenTitle(decision)}</td>
                     <td className="k-num">{decision.feature_item_ids.length}</td>
-                    <td className="k-muted">{decision.outcome?.handoff_run_id ? <span className="k-mono">{decision.outcome.handoff_run_id.slice(0, 8)}</span> : "—"}</td>
+                    <td className="k-muted">{decision.outcome?.handoff_run_id ? <span className="k-mono">{decision.outcome.handoff_run_id.slice(0, 8)}</span> : ""}</td>
                   </tr>
                 ))}
               </tbody>

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { AgentProfile, KonductorConfig, PromptPack, RunSummary, SkillProfile } from "../../lib/types.js";
+import type { AdapterInfo } from "../../lib/registry.js";
 import {
   buildNextProfile,
   buildPromptPack,
@@ -11,10 +12,14 @@ import {
   parseArgs,
   parseFileRefs,
   parseSkillLink,
+  profileCapabilities,
+  profileIssues,
+  profileToDraft,
   runToText,
   slugify,
   splitRuns,
   uniqueId,
+  upsertProfile,
 } from "./helpers.js";
 
 const run = (id: string, status: RunSummary["status"]): RunSummary =>
@@ -219,5 +224,82 @@ describe("filterPromptPacks", () => {
     expect(filterPromptPacks(packs, "FRONT").map((p) => p.id)).toEqual(["frontend"]);
     expect(filterPromptPacks(packs, "mcp").map((p) => p.id)).toEqual(["default"]);
     expect(filterPromptPacks(packs, "nope")).toEqual([]);
+  });
+});
+
+const savedProfile: AgentProfile = {
+  id: "claude",
+  title: "Claude",
+  adapter: "claude_code",
+  model: "claude-opus-5",
+  args: ["--name", "two words"],
+  worktree: true,
+  default_mcp: true,
+  default_working_dir: "project_root",
+  default_env: { FOO: "bar" },
+  telemetry: { provider: "otel", mode: "local" },
+  orchestration: { max_subagents: 3 },
+  effort: "high",
+  limits: { max_budget_usd: 4 },
+};
+
+const adapter: AdapterInfo = {
+  id: "claude_code",
+  title: "Claude Code",
+  binary: "claude",
+  homepage: null,
+  verified: true,
+  source: "builtin",
+  manifest_path: null,
+  launch: "claude --model {{model}}",
+  providers: [{ id: "anthropic", title: "Anthropic", models: [] }],
+  model_format: "id",
+  subagents: { model_env: "CLAUDE_CODE_SUBAGENT_MODEL" },
+  mcp: "mcp_json",
+  telemetry: "otel_env",
+  transports: [{ kind: "claude_agent_sdk" }],
+  setup: { supported: false, configured: false, directory: null, runtime_package: null, mcp_package: null },
+  installed: true,
+  path: "/usr/bin/claude",
+  version: null,
+} as unknown as AdapterInfo;
+
+describe("profile editing", () => {
+  test("editing keeps the id and fields the form does not show", () => {
+    const draft = { ...profileToDraft(savedProfile), model: "claude-sonnet-5", max_turns: "30" };
+    const next = buildNextProfile(draft, [savedProfile]);
+    expect(next).toMatchObject({
+      id: "claude",
+      model: "claude-sonnet-5",
+      args: ["--name", "two words"],
+      default_env: { FOO: "bar" },
+      telemetry: { provider: "otel", mode: "local" },
+      effort: "high",
+      limits: { max_budget_usd: 4, max_turns: 30 },
+    });
+    expect(upsertProfile([savedProfile], next)).toHaveLength(1);
+  });
+
+  test("duplicating makes a new profile", () => {
+    const copy = buildNextProfile(profileToDraft(savedProfile, true), [savedProfile]);
+    expect(copy.id).not.toBe("claude");
+    expect(copy.title).toBe("Claude copy");
+    expect(upsertProfile([savedProfile], copy)).toHaveLength(2);
+  });
+
+  test("clearing a limit removes it", () => {
+    const next = buildNextProfile({ ...profileToDraft(savedProfile), max_budget_usd: "" }, [savedProfile]);
+    expect(next.limits).toBeUndefined();
+  });
+
+  test("extra args honour quotes and reject an open quote", () => {
+    expect(parseArgs(`--msg "hello world" -v`)).toEqual(["--msg", "hello world", "-v"]);
+    expect(() => parseArgs(`--msg "open`)).toThrow();
+  });
+
+  test("capabilities and preflight run against the catalog entry", () => {
+    expect(profileCapabilities(adapter, {}).transport).toBe("claude_agent_sdk");
+    expect(profileIssues(savedProfile, adapter, [])).toEqual([]);
+    expect(profileIssues({ ...savedProfile, effort: "minimal" }, adapter, [])[0]).toMatchObject({ field: "effort", severity: "error" });
   });
 });

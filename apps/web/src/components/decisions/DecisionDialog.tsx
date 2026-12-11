@@ -19,6 +19,7 @@ import { PromptPackField } from "../agents/PromptPackField.js";
 import "./Decisions.css";
 import { ModalBackdrop } from "../ModalBackdrop.js";
 import { CheckCircleFillIcon, ItemStatusIcon, XIcon } from "../icons.js";
+import { ErrorNotice } from "../ErrorNotice.js";
 
 interface DecisionDialogProps {
   projectId: string;
@@ -514,7 +515,7 @@ export function DecisionDialog({ projectId, decision, snap, config, onClose, onC
                     {openEnded ? null : (
                       <>
                         <dt>Rejected</dt>
-                        <dd>{decision.options.filter((option) => option.id !== decision.outcome?.option_id).map((option) => option.title).join(", ") || "—"}</dd>
+                        <dd>{decision.options.filter((option) => option.id !== decision.outcome?.option_id).map((option) => option.title).join(", ")}</dd>
                       </>
                     )}
                     <dt>Agent run</dt>
@@ -649,7 +650,7 @@ export function DecisionDialog({ projectId, decision, snap, config, onClose, onC
             </>
           ) : null}
 
-          {error ? <p className="k-error">{error}</p> : null}
+          <ErrorNotice error={error} />
           {notice ? <p className="k-note">{notice}</p> : null}
 
           <div className="k-actions dc__actions">

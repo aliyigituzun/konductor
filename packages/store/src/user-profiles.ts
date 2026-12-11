@@ -5,11 +5,14 @@ import {
   AuthUserProfileSchema,
   AuthUserSchema,
   UserGitHubAccountSchema,
+  userHasAccountPermission,
+  type AccountPermission,
   type AuthUser,
   type AuthUserProfile,
   type AvatarContentType,
   type ConfigurationScopeType,
   type UserGitHubAccount,
+  type ErrorCode,
 } from "@konductor/schema";
 import { withDatabase } from "./database.js";
 import { activeMediaStorage, mediaStorageFor } from "./media-storage.js";
@@ -17,7 +20,7 @@ import { GLOBAL_DATABASE } from "./paths.js";
 
 /** Thrown for caller mistakes; `code` maps straight onto an API error code. */
 export class UserProfileError extends Error {
-  constructor(message: string, readonly code: string, readonly status = 400) {
+  constructor(message: string, readonly code: ErrorCode, readonly status = 400) {
     super(message);
     this.name = "UserProfileError";
   }
@@ -53,6 +56,27 @@ export async function readAuthUser(userId: string): Promise<AuthUser | null> {
   return withDatabase(GLOBAL_DATABASE, (db) => readUserRow(db, userId));
 }
 
+const NAME_FIELDS: readonly string[] = ["full_name", "username"];
+
+/** Account permissions needed for what actually changed; an unchanged field needs none. */
+function changedAccountPermissions(before: AuthUser, after: AuthUser): AccountPermission[] {
+  const needed = new Set<AccountPermission>();
+  if (before.display_name !== after.display_name) needed.add("account.name.edit");
+  for (const key of Object.keys(AuthUserProfileSchema.shape) as Array<keyof AuthUserProfile>) {
+    if (before.profile[key] !== after.profile[key]) {
+      needed.add(NAME_FIELDS.includes(key) ? "account.name.edit" : "account.details.edit");
+    }
+  }
+  return [...needed];
+}
+
+/** Throws unless the user may make this change to their own account. */
+function requireAccountPermission(user: AuthUser, permission: AccountPermission): void {
+  if (userHasAccountPermission(user, permission)) return;
+  const what = { "account.name.edit": "name", "account.details.edit": "profile details", "account.avatar.edit": "profile picture" }[permission];
+  throw new UserProfileError(`You do not have permission to change your ${what}.`, "ACCOUNT_PERMISSION_DENIED", 403);
+}
+
 export type AuthUserProfilePatch = {
   display_name?: string;
   /** Omitted keys keep their value; `null` or a blank string clears one. */
@@ -61,7 +85,8 @@ export type AuthUserProfilePatch = {
 
 /**
  * Updates names and profile details. Pass `scope` when an administrator edits a
- * user of their space, so a user id from another space cannot be reached.
+ * user of their space, so a user id from another space cannot be reached. Without
+ * it the user is editing themselves, which their account permissions govern.
  */
 export async function updateAuthUserProfile(
   userId: string,
@@ -99,7 +124,9 @@ export async function updateAuthUserProfile(
         .some((row) => AuthUserSchema.parse(JSON.parse(row.body)).profile.username === username);
       if (taken) throw new UserProfileError(`The username ${username} is already taken in this space.`, "USERNAME_TAKEN", 409);
     }
-    return { ...user, ...(displayName ? { display_name: displayName } : {}), profile: parsed.data };
+    const next = { ...user, ...(displayName ? { display_name: displayName } : {}), profile: parsed.data };
+    if (!scope) for (const permission of changedAccountPermissions(user, next)) requireAccountPermission(user, permission);
+    return next;
   });
 }
 
@@ -122,7 +149,7 @@ const EXTENSIONS: Record<AvatarContentType, string> = {
   "image/webp": "webp",
 };
 
-/** Stores a new profile picture and removes the one it replaces. */
+/** Stores the user's own new profile picture and removes the one it replaces. */
 export async function setAuthUserAvatar(userId: string, bytes: Uint8Array): Promise<AuthUser> {
   if (bytes.byteLength === 0) throw new UserProfileError("The image is empty.", "AVATAR_INVALID");
   if (bytes.byteLength > AVATAR_MAX_BYTES) {
@@ -130,7 +157,9 @@ export async function setAuthUserAvatar(userId: string, bytes: Uint8Array): Prom
   }
   const contentType = detectAvatarContentType(bytes);
   if (!contentType) throw new UserProfileError("Use a PNG, JPEG, WebP, or GIF image.", "AVATAR_TYPE_UNSUPPORTED", 415);
-  if (!(await readAuthUser(userId))) throw new UserProfileError("User not found.", "AUTH_USER_NOT_FOUND", 404);
+  const owner = await readAuthUser(userId);
+  if (!owner) throw new UserProfileError("User not found.", "AUTH_USER_NOT_FOUND", 404);
+  requireAccountPermission(owner, "account.avatar.edit");
 
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const storage = activeMediaStorage();
@@ -160,6 +189,7 @@ export async function setAuthUserAvatar(userId: string, bytes: Uint8Array): Prom
 export async function removeAuthUserAvatar(userId: string): Promise<AuthUser> {
   let previous: AuthUser["avatar"] = null;
   const user = mutateUser(userId, undefined, (current) => {
+    requireAccountPermission(current, "account.avatar.edit");
     previous = current.avatar;
     return { ...current, avatar: null };
   });

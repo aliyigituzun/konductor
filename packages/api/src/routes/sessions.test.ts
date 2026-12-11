@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AuthPrincipal, Session } from "@konductor/schema";
-import { canSeeSession } from "../sessions-shared.js";
+import { canSeeSession, canSteerSession } from "../sessions-shared.js";
 
 /**
  * Session, memory, and environment routes of the dashboard API. Reads come from
@@ -124,6 +124,23 @@ test("session reads: list with filters, detail with runs and open permissions, e
   `);
 });
 
+test("session logs: each run returns its redacted host log", async () => {
+  await worker(`
+    const old = await store.createSession({ project_id: "demo", profile_id: "p", adapter_id: "claude_code", title: "Old", transport: "tmux", status: "done" });
+    await store.writeRunSummary(repo, {
+      schema_version: "0.3.0", id: "run-old", project_id: "demo", repo_path: repo, profile_id: "p", profile_title: "P",
+      adapter_id: "claude_code", slug: "old", feature_item_id: null, prompt_excerpt: "x", prompt_packs: [], source: "dashboard",
+      command: "claude", env_summary: {}, status: "succeeded", started_at: new Date().toISOString(), ended_at: new Date().toISOString(), exit_code: 0,
+      log_path: "old.log", repo_log_path: null, session_id: old.id, run_kind: "launch", transport: "tmux",
+    });
+    await store.writeRunLog(repo, "run-old", "finished with API_TOKEN=hunter2");
+    const logs = await call("GET", "/api/sessions/" + old.id + "/logs");
+    expect(logs.status).toBe(200);
+    expect(logs.json).toEqual([{ run_id: "run-old", log: "finished with API_TOKEN=[redacted]" }]);
+    expect((await call("GET", "/api/sessions/ses_missing/logs")).status).toBe(404);
+  `);
+});
+
 test("memory routes: create, list with status=all, search, pin, archive, digest", async () => {
   await worker(`
     const created = await call("POST", "/api/projects/demo/memory", { kind: "gotcha", title: "Port", body: "Dev server is on 5173." });
@@ -172,13 +189,21 @@ test("environment routes: list, providers, and host environment settings", async
   `);
 });
 
-test("private sessions are visible to their owner and admins once authentication is on", () => {
-  const session = { visibility: "private", owner_user_id: "u1" } as Session;
-  const principal = (id: string, role: "admin" | "member") => ({ user: { id, role } } as unknown as AuthPrincipal);
+test("private sessions are visible to their steerers once authentication is on", () => {
+  const session = { visibility: "private", owner_user_id: "u1", project_id: "demo" } as Session;
+  const principal = (id: string, role: "admin" | "member", permissions: string[] = []) => ({
+    user: { id, role, status: "active", permission_sets: permissions.length ? [{ permissions, project_ids: ["demo"] }] : [] },
+  } as unknown as AuthPrincipal);
   expect(canSeeSession(session, null, false)).toBe(true);
   expect(canSeeSession(session, null, true)).toBe(false);
   expect(canSeeSession(session, principal("u2", "member"), true)).toBe(false);
   expect(canSeeSession(session, principal("u1", "member"), true)).toBe(true);
   expect(canSeeSession(session, principal("u9", "admin"), true)).toBe(true);
   expect(canSeeSession({ ...session, visibility: "project" }, principal("u2", "member"), true)).toBe(true);
+  // Steering (R4): requester, admins, and agents.remote.steer holders on the project.
+  expect(canSteerSession({ ...session, visibility: "project" }, principal("u2", "member"), true)).toBe(false);
+  expect(canSteerSession(session, principal("u2", "member", ["agents.remote.steer"]), true)).toBe(true);
+  expect(canSeeSession(session, principal("u2", "member", ["agents.remote.steer"]), true)).toBe(true);
+  expect(canSteerSession(session, principal("u1", "member"), true)).toBe(true);
+  expect(canSteerSession(session, null, false)).toBe(true);
 });

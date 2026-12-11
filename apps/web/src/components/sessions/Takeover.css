@@ -1,0 +1,10 @@
+/* Takeover: a short confirmation, then one command to copy. Stays a compact card on phones too. */
+.k-dialog.tko { width: min(540px, calc(100% - 24px)); height: auto; max-height: calc(100vh - 24px); border-radius: var(--radius-sheet); }
+.tko__body { display: grid; align-content: start; gap: 16px; line-height: 1.5; }
+.tko__note { color: var(--text-secondary); font-size: 13px; }
+.tko__warning { padding: 12px 14px; border-left: 3px solid var(--warning); border-radius: var(--radius); background: var(--warning-bg); color: var(--warning); font-size: 14px; }
+.tko__warning p { margin-top: 4px; }
+.tko__command { display: grid; gap: 6px; min-width: 0; }
+.tko__command code { padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--code-bg); font-family: var(--font-mono); font-size: 13px; overflow-wrap: anywhere; user-select: all; }
+.tko__copy { display: flex; align-items: center; gap: 10px; }
+.tko__copy .k-btn { flex: none; }

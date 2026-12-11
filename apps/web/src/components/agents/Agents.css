@@ -1,12 +1,13 @@
-.cfg { display: grid; gap: 16px; }
+.cfg { display: grid; gap: 16px; align-content: start; }
 .cfg__tabs { display: flex; gap: 2px; padding: 0 8px; height: 44px; align-items: stretch; border-bottom: 1px solid var(--border-subtle); background: var(--bg-panel); }
 .cfg__tab { border: none; border-bottom: 2px solid transparent; background: none; color: var(--text-secondary); font-size: 14px; font-weight: 500; padding: 0 12px; cursor: pointer; }
 .cfg__tab:hover { color: var(--text-primary); }
 .cfg__tab--active { color: var(--text-primary); border-bottom-color: var(--accent); }
 
-.ag { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(440px, 600px) minmax(0, 1fr); }
-.ag__launch { min-height: 0; overflow: auto; border-right: 1px solid var(--border-subtle); background: var(--bg-canvas); padding: 20px; display: grid; gap: 20px; align-content: start; }
-.ag__right { min-height: 0; overflow: auto; padding: 20px; display: grid; gap: 20px; align-content: start; }
+/* Agents: the composer, then the session list, then model usage, in one column. */
+.ag { display: grid; gap: 24px; }
+.ag__launch { display: grid; gap: 20px; align-content: start; }
+.ag__right { display: grid; gap: 24px; align-content: start; }
 .ag__runs { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 20px; align-items: start; }
 /* Launch header: title and status left, the mode tabs centered, profiles right. */
 .k-section__header.launch__header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 8px; }
@@ -19,7 +20,7 @@
 .launch__profile strong { flex: none; max-width: 70%; }
 .launch__profile .k-row__meta { flex: 1; min-width: 0; }
 .ag__msg { font-size: 14px; color: var(--text-secondary); padding: 0 20px; height: 36px; display: flex; align-items: center; border-bottom: 1px solid var(--border-subtle); background: var(--bg-panel); }
-.ag__msg--error { color: var(--danger); white-space: pre-wrap; height: auto; padding: 4px 12px; }
+.ag__notice { margin: 12px 20px 0; }
 .fleet__row { align-items: flex-start; padding: 12px 16px; gap: 12px; }
 .fleet__body { flex: 1; min-width: 0; display: grid; gap: 8px; }
 .fleet__send { display: flex; gap: 6px; }
@@ -56,10 +57,19 @@
 .term__input { display: flex; gap: 8px; align-items: center; padding: 10px 16px; border-top: 1px solid var(--border-subtle); background: var(--bg-panel); }
 .term__input .k-input { flex: 1; }
 
-@media (max-width: 839px) {
-  .ag { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .ag__launch { border-right: none; border-bottom: 1px solid var(--border-subtle); overflow: visible; }
-}
+/* The composer: one large field first, attachments as chips, the rest under Options. */
+.composer { padding: 20px 24px; display: grid; gap: 16px; }
+.composer__head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.composer__prompt.k-textarea { min-height: 120px; font-size: 16px; line-height: 24px; padding: 12px 14px; }
+.composer__attach { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-items: start; }
+.composer__options { border-top: 1px solid var(--rule-soft); padding-top: 12px; }
+.composer__options > summary { cursor: pointer; font-weight: 600; color: var(--ink); list-style: none; display: inline-flex; align-items: center; gap: 6px; min-height: 32px; }
+.composer__options > summary::-webkit-details-marker { display: none; }
+.composer__options > summary .k-chevron { transform: rotate(0deg); }
+.composer__options[open] > summary .k-chevron { transform: rotate(90deg); }
+.composer__options-body { display: grid; gap: 12px; padding-top: 12px; }
+.composer__summary { color: var(--graphite); font-weight: 400; }
+.composer__foot { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 
 /* Run history: collapsible rows, overflow-safe error text, full-screen dialog. */
 .runs__row { align-items: flex-start; padding: 6px 10px; flex-direction: column; gap: 0; }
@@ -160,3 +170,46 @@
 /* Session launch options: environment, transport, and (with sign-in) visibility on one row. */
 .launch__session { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .launch__session--3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* ---- profile creator: policy, limits, capabilities ---------------------- */
+/* Own root class: `.cfg` also carries ConfigurationDialog sizing (fixed height, two rows). */
+.prof { display: grid; gap: 16px; }
+.prof__form { display: grid; gap: 12px; }
+.prof__flush { margin: 0; }
+.prof__empty { padding: 10px; }
+.prof__meta { margin-left: 8px; }
+.prof__row--editing { background: var(--accent-bg); }
+.prof__fixed { display: flex; align-items: center; gap: 6px; background: var(--bg-panel); }
+.prof__form .k-field > .k-tag { justify-self: start; margin-top: 4px; }
+.k-section__subhead { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-tertiary); margin-top: 4px; }
+.prof__advanced > summary,
+.prof__caps > summary { cursor: pointer; font-size: 13px; color: var(--text-secondary); }
+.prof__advanced[open] > .k-field-grid { margin: 10px 0; }
+.prof__caps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 6px 14px; margin: 10px 0 0; }
+.prof__cap { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; }
+.prof__cap dt { color: var(--text-secondary); }
+.prof__cap dd { margin: 0; font-weight: 600; }
+.prof__cap--supported { color: var(--success); }
+.prof__cap--unsupported { color: var(--text-tertiary); }
+.prof__cap--unverified { color: var(--warning); }
+
+.launch__limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.launch__limits .k-field > .k-tag,
+.launch__orchestration ~ .k-tag { justify-self: start; margin-top: 4px; }
+
+/* Model choice: the field, its picker rows, and the Models reference list. */
+.model__value { display: flex; align-items: center; gap: 8px; min-width: 0; text-align: left; cursor: pointer; }
+.model__value > svg { flex: none; margin-left: auto; transform: rotate(90deg); color: var(--text-tertiary); }
+.model__value:disabled { cursor: not-allowed; }
+.model__id { min-width: 0; color: var(--text-tertiary); font-size: 12px; }
+.k-note.model__warning { color: var(--warning); }
+.model__source { margin: 8px 0 0; }
+button.model__row { width: 100%; border-top: none; border-left: none; border-right: none; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+button.model__row:hover { background: var(--bg-hover); }
+button.model__row.k-row--active { background: var(--accent-bg); }
+.model__name { flex: none; max-width: 60%; overflow-wrap: anywhere; }
+.model__detail { margin-left: auto; flex: none; white-space: nowrap; }
+.model__empty { padding: 10px 16px; }
+.model__group + .model__group { border-top: 1px solid var(--rule-soft); }
+.model__group > summary { display: flex; align-items: center; gap: 8px; padding: 10px 16px; cursor: pointer; }
+.composer__agent { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); align-items: start; }

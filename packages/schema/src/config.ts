@@ -1,8 +1,11 @@
+import { ProjectGitHubSettingsSchema } from "./github.js";
 import { z } from "zod";
 import { AssetManagerConfigSchema } from "./assets.js";
 import { EnvironmentKindSchema } from "./environment.js";
 import { MemorySettingsSchema } from "./memory.js";
+import { AgentPolicySettingsSchema } from "./approvals.js";
 import { TransportKindSchema } from "./session.js";
+import { ProfileContextSchema, ProfileLimitsSchema, ReasoningEffortSchema } from "./profile-policy.js";
 
 export const PromptPackSchema = z.object({
   id: z.string(),
@@ -77,6 +80,12 @@ export const AgentProfileSchema = z.object({
   provider_connection_id: z.string().optional(),
   /** Model id as the harness accepts it; blank means the harness's own default. */
   model: z.string().optional(),
+  /** Reasoning effort, where the harness exposes it; absent keeps the harness default. */
+  effort: ReasoningEffortSchema.optional(),
+  /** Run ceilings; each is enforced only as far as the harness allows (see profile-policy.ts). */
+  limits: ProfileLimitsSchema.optional(),
+  /** Kickoff-brief budget for embedded references; absent uses the defaults. */
+  context: ProfileContextSchema.optional(),
   /** Extra argv appended after the adapter's own arguments. */
   args: z.array(z.string()).default([]),
   /** Run this agent in its own git worktree so parallel agents never collide. */
@@ -156,6 +165,11 @@ export const KonductorConfigSchema = z.object({
     prompt_packs: z.array(PromptPackSchema),
     skill_profiles: z.array(SkillProfileSchema).default([]).optional(),
     provider_connections: z.array(ProviderConnectionSchema).default([]).optional(),
+    /**
+     * Project-wide cap on sessions with a live run. Launches beyond it are refused
+     * by the host, whatever an agent or operator asks for. Absent means no cap.
+     */
+    max_concurrent_sessions: z.number().int().min(1).max(256).optional(),
     tasks: z.array(
       z.object({
         id: z.string(),
@@ -178,6 +192,9 @@ export const KonductorConfigSchema = z.object({
   features: ProjectFeatureFlagsSchema.optional(),
   /** Project memory: consolidation cadence, consolidation profile, digest size. */
   memory: MemorySettingsSchema.default({}),
+  /** Server mode: action-class tiers, approval timing, and budgets for instance agents. */
+  agent_policy: AgentPolicySettingsSchema.default({}),
+  github: ProjectGitHubSettingsSchema.default({}),
 });
 
 export type KonductorConfig = z.infer<typeof KonductorConfigSchema>;

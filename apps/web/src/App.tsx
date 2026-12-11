@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from "react";
-import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { AppErrorBoundary, NotFoundState } from "./components/ErrorNotice.js";
 import { AppContext } from "./AppContext.js";
 import type { ProjectFeatureFlags } from "./lib/types.js";
 import { AuthProvider, useAuth } from "./AuthContext.js";
 import { FeatureFlagsProvider } from "./FeatureFlagsContext.js";
 import { LoginPage } from "./pages/LoginPage.js";
 import { Header } from "./components/Header.js";
+import { Toaster } from "./components/Toaster.js";
 import { Portfolio } from "./pages/Portfolio.js";
 import { FeatureCategoryPage } from "./pages/FeatureCategoryPage.js";
 import { ProjectDetail } from "./pages/ProjectDetail.js";
@@ -13,6 +15,7 @@ import { CustomerReview } from "./pages/CustomerReview.js";
 import { RootPage } from "./pages/RootPage.js";
 import { OnboardingPage, isOnboardingComplete, markOnboardingComplete } from "./pages/OnboardingPage.js";
 import { fetchInstanceInfo } from "./lib/instance.js";
+import { fetchApproval } from "./lib/approvals.js";
 import "./styles/tokens.css";
 import "./styles/ui.css";
 
@@ -21,6 +24,7 @@ export function App() {
   const [projectFeatures, setProjectFeatures] = useState<ProjectFeatureFlags | null>(null);
   const [projectProfileName, setProjectProfileName] = useState("Personal");
   const [projectProfileId, setProjectProfileId] = useState("personal");
+  const [needYouCount, setNeedYouCount] = useState(0);
 
   useEffect(() => {
     const theme = localStorage.getItem("konductor-theme");
@@ -29,7 +33,7 @@ export function App() {
   }, []);
 
   return (
-    <AppContext.Provider value={{ projectName, setProjectName, projectFeatures, setProjectFeatures, projectProfileName, setProjectProfileName, projectProfileId, setProjectProfileId }}>
+    <AppContext.Provider value={{ projectName, setProjectName, projectFeatures, setProjectFeatures, projectProfileName, setProjectProfileName, projectProfileId, setProjectProfileId, needYouCount, setNeedYouCount }}>
       <AuthProvider>
         <FeatureFlagsProvider>
           <BrowserRouter>
@@ -77,14 +81,39 @@ function Shell() {
   return (
     <div className="k-shell">
       <Header />
+      <ApprovalLink />
       <main className="k-main">
-        <Routes>
-          <Route path="/" element={<Portfolio />} />
-          <Route path="/project/:id/features/:categoryId" element={<FeatureCategoryPage />} />
-          <Route path="/project/:id" element={<ProjectDetail />} />
-          <Route path="/review/:token" element={<CustomerReview />} />
-        </Routes>
+        <AppErrorBoundary resetKey={location.pathname}>
+          <Routes>
+            <Route path="/" element={<Portfolio />} />
+            <Route path="/project/:id/features/:categoryId" element={<FeatureCategoryPage />} />
+            <Route path="/project/:id" element={<ProjectDetail />} />
+            <Route path="/review/:token" element={<CustomerReview />} />
+            <Route path="*" element={<NotFoundState />} />
+          </Routes>
+        </AppErrorBoundary>
       </main>
+      <Toaster />
     </div>
   );
+}
+
+/**
+ * `/?approval=<id>` (printed by `konductor approvals approve`) opens the request in
+ * its project's Approvals tab, after sign-in.
+ */
+function ApprovalLink() {
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const approvalId = searchParams.get("approval");
+  useEffect(() => {
+    if (!approvalId || location.pathname !== "/") return;
+    let live = true;
+    void fetchApproval(approvalId).then(({ approval }) => {
+      if (live) navigate(`/project/${encodeURIComponent(approval.project_id)}?tab=agents&view=approvals&approval=${encodeURIComponent(approval.id)}`, { replace: true });
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [approvalId, location.pathname, navigate]);
+  return null;
 }

@@ -18,6 +18,8 @@ function identity(
     agent_profile_id: profileId,
     project_id: "project",
     permissions: ["project.read", "assets.read"],
+    session_id: null,
+    on_behalf_of_user_id: null,
   };
 }
 

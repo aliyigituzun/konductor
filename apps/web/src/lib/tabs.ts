@@ -1,13 +1,36 @@
 import type { FeatureFlags, ProjectFeatureFlags } from "./types.js";
 
-export type DashboardTabId = "status" | "features" | "todos" | "agents" | "memory" | "assets" | "reviews" | "docs" | "files";
+/** The six project tabs (DASHBOARD_REDESIGN_IMPLEMENTATION.md, section 3). */
+export type DashboardTabId = "now" | "plan" | "agents" | "assets" | "reviews" | "docs";
+
+export const DASHBOARD_TABS: Array<{ id: DashboardTabId; label: string }> = [
+  { id: "now", label: "Now" },
+  { id: "plan", label: "Plan" },
+  { id: "agents", label: "Agents" },
+  { id: "assets", label: "Assets" },
+  { id: "reviews", label: "Reviews" },
+  { id: "docs", label: "Docs" },
+];
+
+/** Views inside a tab, carried as `?view=`. The first entry is the default. */
+export const PLAN_VIEWS = ["features", "todos"] as const;
+export const AGENT_VIEWS = ["sessions", "approvals", "memory"] as const;
+export type PlanView = typeof PLAN_VIEWS[number];
+export type AgentView = typeof AGENT_VIEWS[number];
+
+export function planView(value: string | null): PlanView {
+  return (PLAN_VIEWS as readonly string[]).includes(value ?? "") ? value as PlanView : "features";
+}
+
+export function agentView(value: string | null): AgentView {
+  return (AGENT_VIEWS as readonly string[]).includes(value ?? "") ? value as AgentView : "sessions";
+}
 
 /** Tabs backed by an optional host-wide feature; a tab with no entry here is always shown. */
 export const TAB_FEATURE_REQUIREMENT: Partial<Record<DashboardTabId, keyof FeatureFlags>> = {
   assets: "asset_manager_enabled",
   reviews: "customer_endpoint_enabled",
   docs: "docs_manager_enabled",
-  files: "docs_manager_enabled",
 };
 
 /** Tabs backed by an optional per-project feature; a tab with no entry here is always shown. */
@@ -34,4 +57,29 @@ export function isTabEnabled(
   const projectKey = TAB_PROJECT_FEATURE_REQUIREMENT[tab];
   const projectEnabled = !projectKey || (projectFeatures?.[projectKey] ?? true);
   return hostEnabled && projectEnabled;
+}
+
+export function isDashboardTab(value: string | null): value is DashboardTabId {
+  return DASHBOARD_TABS.some((tab) => tab.id === value);
+}
+
+/**
+ * Rewrites a link from the nine-tab dashboard to the six-tab one, or returns null
+ * when the params are already current. Old links keep working: `status` becomes
+ * `now`, `features`/`todos` become Plan views, `memory`/`approvals` become Agents
+ * views, and `files` (Project Details) opens with `info=1`.
+ */
+export function migrateTabParams(params: URLSearchParams): URLSearchParams | null {
+  const tab = params.get("tab");
+  const next = new URLSearchParams(params);
+  switch (tab) {
+    case "status": next.set("tab", "now"); break;
+    case "features": next.set("tab", "plan"); next.set("view", "features"); break;
+    case "todos": next.set("tab", "plan"); next.set("view", "todos"); break;
+    case "memory": next.set("tab", "agents"); next.set("view", "memory"); break;
+    case "approvals": next.set("tab", "agents"); next.set("view", "approvals"); break;
+    case "files": next.delete("tab"); next.set("info", "1"); break;
+    default: return null;
+  }
+  return next;
 }

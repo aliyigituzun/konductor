@@ -3,7 +3,10 @@ import { Link } from "react-router-dom";
 import { fetchRegistry, fetchProject, deleteProject, type ProjectData } from "../lib/registry.js";
 import type { Registry } from "../lib/types.js";
 import { AppContext } from "../AppContext.js";
-import { itemStatusColor, relativeTime } from "../styles/ui.js";
+import { listApprovals } from "../lib/approvals.js";
+import { currentPhaseTitle, plural, stateLabel, syncTimeLabel } from "../lib/labels.js";
+import { phaseSegments } from "../components/now/score.js";
+import { StatusGlyph } from "../components/StatusGlyph.js";
 import {
   ProjectProfileSwitcher,
   type ProjectProfilePreview,
@@ -11,11 +14,6 @@ import {
 import "./Portfolio.css";
 import { ConfigurationDialog } from "../components/ConfigurationDialog.js";
 import { InfoIcon, TrashIcon } from "../components/icons.js";
-
-function stateColor(state: string): string {
-  if (state === "paused") return "var(--warning)";
-  return itemStatusColor(state);
-}
 
 export function Portfolio() {
   const { setProjectProfileName, setProjectProfileId } = useContext(AppContext);
@@ -28,6 +26,18 @@ export function Portfolio() {
     { id: "personal", name: "Personal", color: "#2563eb", projectIds: [] },
   ]);
   const [configurationOpen, setConfigurationOpen] = useState(false);
+  /** Pending approvals per project, for the need-you count. */
+  const [pendingByProject, setPendingByProject] = useState<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    listApprovals({ status: "pending" })
+      .then((approvals) => {
+        const counts = new Map<string, number>();
+        for (const approval of approvals) counts.set(approval.project_id, (counts.get(approval.project_id) ?? 0) + 1);
+        setPendingByProject(counts);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     fetchRegistry()
@@ -93,80 +103,73 @@ export function Portfolio() {
 
   return (
     <>
-      <div className="k-toolbar">
-        <span className="k-toolbar__title">Projects</span>
-        <span className="k-faint k-num">{loading ? "" : profileEntries.length}</span>
-      </div>
+      <div className="k-sheetpage">
+        <div className="k-pagehead">
+          <div className="k-pagehead__text">
+            <h1 className="k-display-sm">Projects</h1>
+            {!loading ? <p className="k-lede">{plural(profileEntries.length, "project")} in {activeProfile.name}.</p> : null}
+          </div>
+        </div>
 
-      <div className="k-page">
         {loading && <p className="k-loading">Loading…</p>}
 
         {!loading && profileEntries.length === 0 && (
-          <div className="pf__empty">
-            <span>No projects in {activeProfile.name}.</span>
-            <code>konductor init</code>
-          </div>
+          <p className="k-section-empty">No projects in {activeProfile.name} yet. Run <code>konductor init</code> in a repository to add one.</p>
         )}
 
         {!loading && profileEntries.length > 0 && (
-          <div className="k-table-scroll">
-            <table className="k-table">
-              <thead>
-                <tr>
-                  <th>Project</th>
-                  <th>State</th>
-                  <th>Phase</th>
-                  <th className="k-num">Blockers</th>
-                  <th className="k-num k-hide-sm">Deps</th>
-                  <th className="k-num">Agents</th>
-                  <th>Sync</th>
-                  <th className="k-num k-hide-sm">Input tokens</th>
-                  <th style={{ width: 64 }} />
-                </tr>
-              </thead>
-              <tbody>
-                {profileEntries.map((entry) => {
-                  const pd = projects.get(entry.id);
-                  const snap = pd?.status ?? null;
-                  const tel = pd?.telemetry ?? null;
-                  const activeRuns = pd?.runs.filter((run) => run.status === "running" || run.status === "queued").length ?? 0;
-                  const moved = entry.reachable === false;
-                  const blockers = snap?.issues.blockers.length ?? 0;
-                  return (
-                    <tr key={entry.id} style={moved ? { opacity: 0.6 } : undefined}>
-                      <td>
-                        <Link to={`/project/${entry.id}`} className="pf__name">{entry.name}</Link>
-                        {moved && <span className="pf__moved" title={`Not found at ${entry.repo_path}`}>moved</span>}
-                      </td>
-                      <td style={{ color: stateColor(snap?.status.state ?? "todo") }}>{snap?.status.state ?? "—"}</td>
-                      <td className="k-muted">{snap?.status.current_phase_id ?? "—"}</td>
-                      <td className="k-num" style={{ color: blockers > 0 ? "var(--danger)" : "var(--text-secondary)", fontWeight: blockers > 0 ? 600 : 400 }}>
-                        {snap ? blockers : "—"}
-                      </td>
-                      <td className="k-num k-muted k-hide-sm">{snap?.issues.external_dependencies.length ?? "—"}</td>
-                      <td className="k-num" style={{ color: activeRuns > 0 ? "var(--accent)" : "var(--text-secondary)" }}>{activeRuns}</td>
-                      <td className="k-muted">{relativeTime(entry.last_sync)}</td>
-                      <td className="k-num k-hide-sm">{tel?.input_tokens?.toLocaleString() ?? "—"}</td>
-                      <td>
-                        <div className="pf__actions">
-                          <Link to={`/project/${entry.id}?info=1`} className="k-btn k-btn--ghost k-btn--icon k-btn--sm" title="Paths" aria-label="Paths"><InfoIcon /></Link>
-                          <button
-                            type="button"
-                            className="k-btn k-btn--ghost k-btn--icon k-btn--sm pf__delete"
-                            disabled={deleting === entry.id}
-                            title={`Delete ${entry.name}`}
-                            onClick={() => handleDelete(entry.id, entry.name)}
-                          >
-                            {deleting === entry.id ? "…" : <TrashIcon />}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <ul className="pf__list">
+            {profileEntries.map((entry) => {
+              const pd = projects.get(entry.id);
+              const snap = pd?.status ?? null;
+              const activeRuns = pd?.runs.filter((run) => run.status === "running" || run.status === "queued").length ?? entry.active_run_count;
+              const moved = entry.reachable === false;
+              const openDecisions = pd?.decisions.filter((decision) => decision.status === "open").length ?? 0;
+              const needYou = (snap?.issues.blockers.length ?? 0) + openDecisions + (pendingByProject.get(entry.id) ?? 0);
+              const phase = currentPhaseTitle(snap);
+              const state = snap ? stateLabel(snap.status.state) : "";
+              const segments = phaseSegments(snap);
+              return (
+                <li key={entry.id} className={`pf__row${moved ? " pf__row--moved" : ""}`}>
+                  <div className="pf__main">
+                    <Link to={`/project/${entry.id}`} className="pf__name">{entry.name}</Link>
+                    <span className="k-small">
+                      {[phase, state].filter(Boolean).join(", ") || "Nothing reported yet"}
+                      {moved ? <span className="pf__moved" title={entry.repo_path}>Folder moved</span> : null}
+                    </span>
+                  </div>
+                  <div className="pf__phases" role="img" aria-label={segments.length ? `Phases: ${segments.map((segment) => `${segment.title} ${segment.caption.toLowerCase()}`).join(", ")}` : "No phases"}>
+                    {segments.map((segment) => (
+                      <span key={segment.id} className={`pf__seg pf__seg--${segment.tone}`} style={{ flex: segment.weight }}>
+                        <span style={{ width: `${Math.round(segment.fill * 100)}%` }} />
+                      </span>
+                    ))}
+                  </div>
+                  <div className="pf__need">
+                    {needYou > 0 ? <Link to={`/project/${entry.id}?tab=now#needs`} className="pf__need-link"><StatusGlyph kind="approval" size={12} />{needYou} need you</Link> : null}
+                  </div>
+                  <div className="pf__agents" aria-label={activeRuns > 0 ? `${plural(activeRuns, "agent")} running` : "No agents running"} title={activeRuns > 0 ? `${plural(activeRuns, "agent")} running` : undefined}>
+                    {Array.from({ length: Math.min(activeRuns, 6) }, (_, index) => <StatusGlyph key={index} kind="working" size={10} />)}
+                    {activeRuns > 6 ? <span className="k-small">+{activeRuns - 6}</span> : null}
+                  </div>
+                  <span className="k-small pf__sync">{syncTimeLabel(entry.last_sync)}</span>
+                  <div className="pf__actions">
+                    <Link to={`/project/${entry.id}?info=1`} className="k-btn k-btn--ghost k-btn--icon k-btn--sm" title="Project details" aria-label={`${entry.name} details`}><InfoIcon /></Link>
+                    <button
+                      type="button"
+                      className="k-btn k-btn--ghost k-btn--icon k-btn--sm pf__delete"
+                      disabled={deleting === entry.id}
+                      title={`Remove ${entry.name}`}
+                      aria-label={`Remove ${entry.name}`}
+                      onClick={() => handleDelete(entry.id, entry.name)}
+                    >
+                      <TrashIcon />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
 
