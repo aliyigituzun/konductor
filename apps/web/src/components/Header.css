@@ -34,7 +34,6 @@
 }
 .hdr__project-btn:hover { background: var(--bg-hover); }
 .hdr__project-btn svg { flex: none; color: var(--graphite); }
-.hdr__menu {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
@@ -49,7 +48,6 @@
   background: var(--sheet);
   box-shadow: var(--shadow-pop);
 }
-.hdr__menu-item {
   min-height: 36px;
   padding: 0 10px;
   border: 0;
@@ -62,8 +60,6 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hdr__menu-item:hover { background: var(--bg-hover); }
-.hdr__menu-sep { height: 1px; margin: 6px 4px; background: var(--rule-soft); }
 
 .hdr__tabs { display: flex; flex-wrap: wrap; gap: 2px; }
 .hdr__tab {
@@ -90,8 +86,6 @@
   white-space: nowrap;
 }
 .hdr__need:hover { background: color-mix(in srgb, var(--amber-tint) 80%, var(--amber)); }
-.hdr__me { padding: 2px; border: none; background: none; border-radius: 50%; cursor: pointer; display: inline-flex; }
-.hdr__me:hover { background: var(--bg-hover); }
 
 @media (max-width: 839px) {
   .hdr { padding: 0 16px; gap: 0 16px; }

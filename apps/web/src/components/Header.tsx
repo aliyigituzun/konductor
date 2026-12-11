@@ -1,22 +1,17 @@
 import React, { useContext, useEffect, useRef, useState } from "react";
 import { Link, useLocation, useMatch, useNavigate, useSearchParams } from "react-router-dom";
 import { AppContext } from "../AppContext.js";
-import { useAuth } from "../AuthContext.js";
 import { useFeatureFlags } from "../FeatureFlagsContext.js";
 import { fetchRegistry } from "../lib/registry.js";
 import { DASHBOARD_TABS, isTabEnabled, migrateTabParams, type DashboardTabId } from "../lib/tabs.js";
 import type { RegistryEntry } from "../lib/types.js";
-import { ProfileDialog } from "./ProfileDialog.js";
+import { AccountMenu } from "./AccountMenu.js";
 import { StatusGlyph } from "./StatusGlyph.js";
-import { UserAvatar } from "./UserAvatar.js";
 import { ChevronDownIcon } from "./icons.js";
 import "./Header.css";
 
 export function Header() {
-  const { projectName, projectFeatures, projectProfileName, needYouCount } = useContext(AppContext);
-  const { status } = useAuth();
-  // Connect GitHub returns here with ?github=<result>; reopen the profile to show it.
-  const [profileOpen, setProfileOpen] = useState(() => new URLSearchParams(window.location.search).has("github"));
+  const { projectName, projectFeatures, activeProfile, needYouCount } = useContext(AppContext);
   const location = useLocation();
   const navigate = useNavigate();
   const match = useMatch("/project/:id");
@@ -54,7 +49,7 @@ export function Header() {
   return (
     <header className="hdr">
       <div className="hdr__crumbs">
-        <Link to="/" className="hdr__brand" title={projectProfileName}>Konductor</Link>
+        <Link to="/" className="hdr__brand" title={activeProfile.name}>Konductor</Link>
         {isProjectPage ? (
           <>
             <span className="hdr__sep" aria-hidden="true">/</span>
@@ -86,19 +81,8 @@ export function Header() {
             {needYouCount} need you
           </Link>
         ) : null}
-        {status?.principal ? (
-          <button
-            type="button"
-            className="hdr__me"
-            onClick={() => setProfileOpen(true)}
-            aria-label="Your profile"
-            title={`Signed in as ${status.principal.user.email}`}
-          >
-            <UserAvatar user={status.principal.user} size={32} />
-          </button>
-        ) : null}
+        <AccountMenu />
       </div>
-      {profileOpen ? <ProfileDialog onClose={() => setProfileOpen(false)} /> : null}
     </header>
   );
 }
