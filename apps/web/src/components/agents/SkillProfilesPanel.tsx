@@ -1,5 +1,6 @@
 import type { SkillInstallResult, SkillLink } from "../../lib/registry.js";
 import type { SkillProfile } from "../../lib/types.js";
+import { FormGroup } from "./ConfigLayout.js";
 
 interface SkillProfilesPanelProps {
   skillProfiles: SkillProfile[];
@@ -32,10 +33,37 @@ export function SkillProfilesPanel({
   const exists = link ? skillProfiles.some((skill) => skill.registry_url === link.url) : false;
 
   return (
-    <div className="cfg">
+    <div className="acfg">
       <section className="k-section">
-        <div className="k-section__header">Add skill</div>
-        <div className="k-section__body" style={{ display: "grid", gap: 10, paddingTop: 12 }}>
+        <div className="k-section__header">Skills<span className="k-section__count">{skillProfiles.length}</span></div>
+        {skillProfiles.length === 0 ? <p className="k-empty acfg__empty">No skills yet.</p> : (
+          <div className="acfg__scroll">
+            <table className="k-table k-table--static acfg__table acfg__table--skills">
+              <thead><tr><th>Name</th><th>Source</th><th>Package</th><th aria-label="Actions" /></tr></thead>
+              <tbody>{skillProfiles.map((skill) => (
+                <tr key={skill.id}>
+                  <td><span className="acfg__name">{skill.title}</span></td>
+                  <td>{skill.source === "github" ? "GitHub" : skill.source === "npm" ? "npm" : "Manual"}</td>
+                  <td>
+                    <code className="acfg__code k-truncate" title={skill.package_name}>{skill.package_name}{skill.latest_version ? ` ${skill.latest_version}` : ""}</code>
+                    {skill.install_command ? <span className="acfg__sub k-truncate" title={skill.install_command}>{skill.install_command}</span> : null}
+                  </td>
+                  <td>
+                    <div className="acfg__actions">
+                      <button type="button" className="k-btn k-btn--ghost k-btn--sm k-btn--danger" disabled={busy} onClick={() => onDelete(skill.id)}>Remove</button>
+                    </div>
+                  </td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="k-section">
+        <div className="k-section__header">Add a skill</div>
+        <div className="k-section__body acfg__form">
+          <FormGroup title="Link" layout="stack">
           <div className="k-field">
             <label className="k-label" htmlFor="skill-query">npm or GitHub link</label>
             <input
@@ -46,12 +74,13 @@ export function SkillProfilesPanel({
               placeholder="https://www.npmjs.com/package/… or https://github.com/…"
             />
           </div>
+          </FormGroup>
           {linkMessage ? <p className="k-note">{linkMessage}</p> : null}
           {link ? (
-            <div className="k-row" style={{ border: "1px solid var(--border-subtle)", borderRadius: "var(--radius)" }}>
+            <div className="k-row acfg__found">
               <span className="k-row__main">
                 <strong>{link.name}</strong>
-                <span className="k-row__meta" style={{ marginLeft: 8 }}>{link.source}</span>
+                <span className="acfg__sub">{link.source}</span>
               </span>
               <button type="button" className="k-btn k-btn--sm" disabled={exists || busy} onClick={() => onAdd(link)}>
                 {exists ? "Added" : "Add"}
@@ -69,28 +98,6 @@ export function SkillProfilesPanel({
               {installResult.stderr ? `\n\n${installResult.stderr}` : ""}
             </div>
           ) : null}
-        </div>
-      </section>
-
-      <section className="k-section">
-        <div className="k-section__header">Skills<span className="k-section__count">{skillProfiles.length}</span></div>
-        <div className="k-section__body k-section__body--flush">
-          {skillProfiles.length === 0 ? (
-            <p className="k-empty" style={{ padding: 10 }}>None</p>
-          ) : (
-            skillProfiles.map((skill) => (
-              <div key={skill.id} className="k-row" style={{ minHeight: 34 }}>
-                <span className="k-row__main">
-                  <strong>{skill.title}</strong>
-                  <span className="k-row__meta" style={{ marginLeft: 8 }}>
-                    {skill.package_name}{skill.latest_version ? ` · v${skill.latest_version}` : ""}
-                  </span>
-                  {skill.install_command ? <div className="k-row__meta k-mono">{skill.install_command}</div> : null}
-                </span>
-                <button type="button" className="k-btn k-btn--ghost k-btn--sm k-btn--danger" disabled={busy} onClick={() => onDelete(skill.id)}>Remove</button>
-              </div>
-            ))
-          )}
         </div>
       </section>
     </div>

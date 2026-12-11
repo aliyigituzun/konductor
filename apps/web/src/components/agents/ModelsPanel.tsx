@@ -16,8 +16,8 @@ export function ModelsPanel({ adapters, loading }: { adapters: AdapterInfo[]; lo
     .filter((group) => !searching || group.models.length > 0)
     .sort((a, b) => Number(b.provider.models.length > 0) - Number(a.provider.models.length > 0));
   return (
-    <div className="cfg">
-      <div className="k-field-grid">
+    <div className="acfg">
+      <div className="acfg__filters">
         <div className="k-field">
           <label className="k-label" htmlFor="models-adapter">Harness</label>
           <select id="models-adapter" className="k-select" value={adapter.id} onChange={(event) => setAdapterId(event.target.value)}>
