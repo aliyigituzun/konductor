@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { BrowserRouter, Routes, Route, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { AppErrorBoundary, NotFoundState } from "./components/ErrorNotice.js";
 import { AppContext } from "./AppContext.js";
+import { useProjectProfiles } from "./useProjectProfiles.js";
 import type { ProjectFeatureFlags } from "./lib/types.js";
 import { AuthProvider, useAuth } from "./AuthContext.js";
 import { FeatureFlagsProvider } from "./FeatureFlagsContext.js";
@@ -22,8 +23,7 @@ import "./styles/ui.css";
 export function App() {
   const [projectName, setProjectName] = useState<string | null>(null);
   const [projectFeatures, setProjectFeatures] = useState<ProjectFeatureFlags | null>(null);
-  const [projectProfileName, setProjectProfileName] = useState("Personal");
-  const [projectProfileId, setProjectProfileId] = useState("personal");
+  const projectProfiles = useProjectProfiles();
   const [needYouCount, setNeedYouCount] = useState(0);
 
   useEffect(() => {
@@ -33,7 +33,7 @@ export function App() {
   }, []);
 
   return (
-    <AppContext.Provider value={{ projectName, setProjectName, projectFeatures, setProjectFeatures, projectProfileName, setProjectProfileName, projectProfileId, setProjectProfileId, needYouCount, setNeedYouCount }}>
+    <AppContext.Provider value={{ projectName, setProjectName, projectFeatures, setProjectFeatures, ...projectProfiles, needYouCount, setNeedYouCount }}>
       <AuthProvider>
         <FeatureFlagsProvider>
           <BrowserRouter>

@@ -21,6 +21,7 @@ export {
   ArchiveIcon,
   ArrowLeftIcon,
   CheckCircleFillIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
@@ -37,6 +38,7 @@ export {
   QuestionIcon,
   ScreenFullIcon,
   SearchIcon,
+  SignOutIcon,
   TrashIcon,
   XIcon,
 } from "@primer/octicons-react";

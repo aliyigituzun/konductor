@@ -42,7 +42,7 @@ function timeZones(): string[] {
 }
 
 export function ProfileDialog({ onClose }: { onClose: () => void }) {
-  const { status, refresh, signOut } = useAuth();
+  const { status, refresh } = useAuth();
   const user = status?.principal?.user ?? null;
   const [form, setForm] = useState<ProfileForm | null>(() => user ? formFromUser(user) : null);
   const [githubToken, setGithubToken] = useState("");
@@ -121,9 +121,9 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
 
   return (
     <ModalBackdrop onClose={onClose} locked={busy}>
-      <form className="k-dialog prf" role="dialog" aria-modal="true" aria-label="Your profile" onSubmit={(event) => { void save(event); }}>
+      <form className="k-dialog prf" role="dialog" aria-modal="true" aria-label="Settings" onSubmit={(event) => { void save(event); }}>
         <div className="k-dialog__header">
-          <span>Your profile</span>
+          <span>Settings</span>
           <span className="k-spacer" />
           <button type="button" className="k-dialog__close" aria-label="Close" disabled={busy} onClick={onClose}><XIcon /></button>
         </div>
@@ -201,9 +201,7 @@ export function ProfileDialog({ onClose }: { onClose: () => void }) {
           <ErrorNotice error={error} />
           {notice && !error ? <p className="k-note">{notice}</p> : null}
           <div className="k-actions">
-            <button type="submit" className="k-btn k-btn--primary" disabled={busy || !dirty || !form.display_name.trim()}>Save profile</button>
-            <span className="k-spacer" />
-            <button type="button" className="k-btn k-btn--ghost" disabled={busy} onClick={() => { void signOut().then(onClose); }}>Sign out</button>
+            <button type="submit" className="k-btn k-btn--primary" disabled={busy || !dirty || !form.display_name.trim()}>Save</button>
           </div>
         </div>
       </form>

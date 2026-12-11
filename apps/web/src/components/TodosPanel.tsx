@@ -57,10 +57,10 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
   const [userId, setUserId] = useState("");
   const [savingPins, setSavingPins] = useState(false);
   const { status: authStatus, refresh: refreshAuth } = useAuth();
-  const { projectProfileId } = useContext(AppContext);
+  const { activeProfile } = useContext(AppContext);
   const userScope = useMemo(
-    () => ({ type: "project_space" as const, id: projectProfileId, label: "project space", projectIds: [projectId] }),
-    [projectId, projectProfileId],
+    () => ({ type: "project_space" as const, id: activeProfile.id, label: "project space", projectIds: [projectId] }),
+    [projectId, activeProfile.id],
   );
   const sessionUser = authStatus?.principal?.user ?? null;
   const activeUser = sessionUser ?? users.find((user) => user.id === userId) ?? null;
