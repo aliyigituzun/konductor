@@ -260,6 +260,8 @@ export const ERROR_CODES = {
   REF_REQUIRED: "invalid",
   REMOTE_AUTH_REQUIRED: "conflict",
   REMOTE_SETTINGS_INVALID: "invalid",
+  REPOSITORY_INVALID: "invalid",
+  REPOSITORY_NOT_FOUND: "not_found",
   REQUEST_INVALID: "invalid",
   REVIEW_INVALID: "invalid",
   REVIEW_LINK_INVALID: "not_found",

@@ -40,6 +40,8 @@ export const EnvironmentSpecSchema = z.object({
   /** Branch to check out; created from `base_ref` when it does not exist. */
   branch: z.string().nullable().default(null),
   base_ref: z.string().nullable().default(null),
+  /** Project repository to check out (`repositories`); null is the project's own. */
+  repository_id: z.string().nullable().default(null),
   /** Container image (docker) or template id (sandbox providers). */
   image: z.string().nullable().default(null),
   env: z.record(z.string(), z.string()).default({}),

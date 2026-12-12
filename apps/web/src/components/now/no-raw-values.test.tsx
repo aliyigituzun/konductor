@@ -55,7 +55,7 @@ const session = (overrides: Partial<Session>): Session => ({
   schema_version: "1.0.0", id: "ses_1", project_id: "hollowmere", profile_id: "default_profile", adapter_id: "claude_code",
   title: "Tune stamina drain", transport: "claude_agent_sdk" as Session["transport"], environment_id: "env_1", harness_session_id: null,
   owner_user_id: "user_1", visibility: "project", waiting_approval: false, forked_from: null, status: "working", active_run_id: null,
-  provider: null, model: null, reported_model: null, feature_item_ids: [], todo_ids: [], decision_id: null, branch: "kd/12-stamina-drain", last_seq: 0,
+  provider: null, model: null, reported_model: null, feature_item_ids: [], todo_ids: [], repository_id: null, decision_id: null, branch: "kd/12-stamina-drain", last_seq: 0,
   usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: null }, context: null,
   created_at: at(90), updated_at: at(1), last_activity_at: at(1),
   ...overrides,

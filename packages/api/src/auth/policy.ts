@@ -42,6 +42,7 @@ const RULES: Rule[] = [
   // Switching modules is project configuration; each module's own routes need the
   // permissions of the area it covers.
   { test: /^\/api\/projects\/[^/]+\/modules(\/|$)/, read: "config:read", write: "config:write" },
+  { test: /^\/api\/projects\/[^/]+\/repositories(\/|$)/, read: "projects:read", write: "config:write" },
   { test: /^\/api\/projects\/[^/]+\/m\/assets(\/|$)/, read: "assets:read", write: "assets:write" },
   { test: /^\/api\/projects\/[^/]+\/m\/wiki(\/|$)/, read: "files:read", write: "files:write" },
   { test: /^\/api\/projects\/[^/]+\/m\/previews(\/|$)/, read: "reviews:read", write: "reviews:manage" },

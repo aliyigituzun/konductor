@@ -31,7 +31,7 @@ function usage(): never {
   console.error("Usage:");
   console.error("  konductor agent start [--profile <id>] [--slug <name>] [--model <id>] [--provider <id>]");
   console.error("                        (--task <text> | --task-file <path>)");
-  console.error("                        [--packs <a,b>] [--feature <id>] [--worktree]");
+  console.error("                        [--packs <a,b>] [--feature <id>] [--worktree] [--repo <id>]");
   console.error("                        [--orchestrate [--max-subagents <n>] [--subagent-model <id>]]");
   console.error("                        [--effort <level>] [--max-budget <usd>] [--max-turns <n>]");
   console.error("  konductor agent list");
@@ -115,6 +115,8 @@ async function start(cwd: string, args: string[]): Promise<void> {
     provider: parseFlag(args, "--provider"),
     model: parseFlag(args, "--model"),
     worktree: args.includes("--worktree") ? true : undefined,
+    // Another project repository to work in (`konductor repos list`).
+    repository_id: parseFlag(args, "--repo") ?? null,
     // Run overrides of the profile's effort and limits; the host validates them.
     ...(effort !== undefined ? { effort } : {}),
     ...(maxBudget !== undefined ? { max_budget_usd: Number(maxBudget) } : {}),

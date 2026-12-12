@@ -50,6 +50,7 @@ const session = (id: string, patch: Partial<Session> = {}): Session => ({
   model: null, reported_model: null,
   feature_item_ids: [],
   todo_ids: [],
+  repository_id: null,
   decision_id: null,
   branch: null,
   last_seq: 0,

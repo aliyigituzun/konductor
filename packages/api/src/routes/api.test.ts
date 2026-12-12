@@ -1089,3 +1089,25 @@ test("modules are listed, switched, and their routes answer only while on", asyn
     expect((await store.readConfig(repo)).modules.wiki.enabled).toBe(false);
   `);
 });
+
+test("repositories are listed, added and removed", async () => {
+  await worker(`
+    const sibling = join(repo, "backend");
+    await mkdir(sibling, { recursive: true });
+
+    const initial = await call("GET", "/api/projects/demo/repositories");
+    expect(initial.json.repositories.map((r) => r.id)).toEqual(["primary"]);
+
+    const added = await call("PUT", "/api/projects/demo/repositories/api", { path: "backend", description: "Backend" });
+    expect(added.status).toBe(200);
+    expect(added.json.repositories[1]).toMatchObject({ id: "api", path: "backend", resolved_path: sibling, exists: true, primary: false });
+
+    expect((await call("PUT", "/api/projects/demo/repositories/gone", { path: "nowhere" })).json.code).toBe("REPOSITORY_INVALID");
+    expect((await call("PUT", "/api/projects/demo/repositories/Bad", { path: "backend" })).json.code).toBe("REPOSITORY_INVALID");
+    expect((await call("PUT", "/api/projects/demo/repositories/self", { path: "." })).json.code).toBe("REPOSITORY_INVALID");
+
+    const removed = await call("DELETE", "/api/projects/demo/repositories/api");
+    expect(removed.json.repositories.map((r) => r.id)).toEqual(["primary"]);
+    expect((await call("DELETE", "/api/projects/demo/repositories/api")).status).toBe(404);
+  `);
+});

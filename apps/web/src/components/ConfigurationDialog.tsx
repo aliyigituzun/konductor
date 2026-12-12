@@ -47,8 +47,9 @@ import { EnvironmentsSettings, ServerConnectInfo } from "./EnvironmentsSettings.
 import { fetchInstanceInfo } from "../lib/instance.js";
 import { authUserRemovalBlock, type AuthUser, type InstanceInfo, type ModuleId } from "@konductor/schema";
 import { AppContext } from "../AppContext.js";
+import { RepositoriesSettings } from "./RepositoriesSettings.js";
 
-export type ConfigurationTab = "general" | "integrations" | "remote" | "ports" | "environments" | "features" | "modules" | "tokens" | "auth";
+export type ConfigurationTab = "general" | "integrations" | "remote" | "ports" | "environments" | "features" | "modules" | "repositories" | "tokens" | "auth";
 
 /** Remote access, ports, features, and authentication are Project Space concerns; a project only sees its own settings. */
 const TABS: Array<{ id: ConfigurationTab; label: string; note: string; scopes: ConfigurationScopeType[] }> = [
@@ -59,6 +60,7 @@ const TABS: Array<{ id: ConfigurationTab; label: string; note: string; scopes: C
   { id: "environments", label: "Environments", note: "Host machine", scopes: ["project_space", "host"] },
   { id: "features", label: "Features", note: "Dashboard tabs", scopes: ["host"] },
   { id: "modules", label: "Modules", note: "Optional areas", scopes: ["project"] },
+  { id: "repositories", label: "Repositories", note: "Code this project spans", scopes: ["project"] },
   { id: "tokens", label: "Access tokens", note: "Agent credentials", scopes: ["project", "project_space", "host"] },
   { id: "auth", label: "Authentication", note: "Users and access", scopes: ["project_space", "host"] },
 ];
@@ -626,6 +628,10 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
                   </label>
                 ))}
               </div>
+            ) : null}
+
+            {state && tab === "repositories" && scope.type === "project" ? (
+              <RepositoriesSettings projectId={scope.id} disabled={busy} />
             ) : null}
 
             {state && tab === "tokens" ? (

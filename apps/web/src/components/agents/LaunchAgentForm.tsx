@@ -31,6 +31,8 @@ export interface LaunchDraft {
   featureItemIds: string[];
   /** "" keeps the host's default environment. */
   environmentKind: EnvironmentKind | "";
+  /** Project repository to work in; "" is the project's own. */
+  repositoryId: string;
   transport: TransportKind | "auto";
   visibility: SessionVisibility;
   /** Run overrides; blank keeps the profile's own setting. */
@@ -107,6 +109,8 @@ interface LaunchAgentFormProps {
     defaultEnvironment: EnvironmentKind | null;
     /** Visibility only matters once people sign in. */
     showVisibility: boolean;
+    /** The project's other repositories; the picker shows only when there are any. */
+    repositories?: Array<{ id: string; description: string }>;
   };
 }
 
@@ -453,8 +457,25 @@ function SessionLaunchFields({ draft, adapter, options, onChange }: {
   const defaultKind = options.defaultEnvironment;
   const transports: TransportKind[] = [...(adapter?.transports ?? []).map((item) => item.kind), "tmux"];
   const selected = draft.environmentKind ? providers.get(draft.environmentKind) : undefined;
+  const repositories = options.repositories ?? [];
   return (
     <div className={`launch__session${options.showVisibility ? " launch__session--3" : ""}`}>
+      {repositories.length > 0 ? (
+        <div className="k-field">
+          <label className="k-label" htmlFor="launch-repository">Repository</label>
+          <select
+            id="launch-repository"
+            className="k-select"
+            value={draft.repositoryId}
+            onChange={(event) => onChange({ repositoryId: event.target.value })}
+          >
+            <option value="">This project&apos;s repository</option>
+            {repositories.map((repo) => (
+              <option key={repo.id} value={repo.id} title={repo.description || undefined}>{repo.id}</option>
+            ))}
+          </select>
+        </div>
+      ) : null}
       <div className="k-field">
         <label className="k-label" htmlFor="launch-environment">Environment</label>
         <select

@@ -77,6 +77,7 @@ const RULES: Rule[] = [
   // Project-level feature toggles change what everyone sees.
   { method: "PUT", test: new RegExp(`${P}/config/features$`), require: "admin" },
   { method: "PUT", test: new RegExp(`${P}/modules/[^/]+$`), require: "admin" },
+  { method: ["PUT", "DELETE"], test: new RegExp(`${P}/repositories/[^/]+$`), require: "admin" },
   // Docs and memory are shared writing.
   { method: ["PUT", "POST", "PATCH", "DELETE"], test: new RegExp(`${P}/(docs|doc|memory)(/.*)?$`), require: "participant" },
   // Project-scoped token management (Configuration › Access tokens on a project).

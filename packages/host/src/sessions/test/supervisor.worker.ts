@@ -3,7 +3,7 @@
  * environment. Runs in a child process with an isolated KONDUCTOR_HOME (the store
  * binds it at import) and prints one JSON object of observations.
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import * as store from "@konductor/store";
 import { hostname } from "node:os";
@@ -282,6 +282,32 @@ try {
   out.remote = "launched";
 } catch (error) {
   out.remote = (error as { code?: string }).code;
+}
+
+// ---- more than one repository ----
+{
+  const api = join(repo, "..", "api");
+  await mkdir(api, { recursive: true });
+  const withRepos = store.normalizeConfig({ ...(await store.readConfig(repo)), repositories: [{ id: "api", path: "../api", description: "Backend" }] });
+  await store.writeConfig(repo, withRepos);
+  const launched = await supervisor.launch("demo", { prompt: "backend work", repository_id: "api" });
+  const environment = await store.getEnvironment(launched.session.environment_id!);
+  let missing: string | undefined;
+  try {
+    await supervisor.launch("demo", { prompt: "nowhere", repository_id: "nope" });
+  } catch (error) {
+    missing = (error as { code?: string }).code;
+  }
+  const brief = sdk.started.at(-1)!.spec.initial_prompt ?? "";
+  out.repos = {
+    session: launched.session.repository_id,
+    spec: environment?.spec.repository_id,
+    workdir_is_api: environment?.workdir ? (await realpath(environment.workdir)) === (await realpath(api)) : false,
+    brief: brief.includes("- api (you are working here)"),
+    missing,
+  };
+  await supervisor.stop(launched.session.id);
+  await store.writeConfig(repo, store.normalizeConfig({ ...(await store.readConfig(repo)), repositories: [] }));
 }
 
 // ---- archive ----

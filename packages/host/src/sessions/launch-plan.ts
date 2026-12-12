@@ -13,7 +13,8 @@ import type {
   SessionVisibility,
   TransportKind,
 } from "@konductor/schema";
-import { EnvironmentKindSchema, ReasoningEffortSchema, TransportKindSchema, validateProfile } from "@konductor/schema";
+import { EnvironmentKindSchema, PRIMARY_REPOSITORY_ID, ReasoningEffortSchema, TransportKindSchema, repositoryPath, validateProfile } from "@konductor/schema";
+import { existsSync } from "node:fs";
 import { getProject, readConfig, readProviderSecret, readStatus } from "@konductor/store";
 import { resolveAdapter, resolveAdapterBinary, resolveModel } from "@konductor/agents";
 import { HostApiError } from "../errors.js";
@@ -39,6 +40,8 @@ export type LaunchRunRequest = {
   worktree?: boolean;
   /** Absent means a single agent. */
   mode?: LaunchMode;
+  /** Project repository to work in (`repositories`); absent or "primary" is the project's own. */
+  repository_id?: string | null;
   /** Orchestrator limits; each falls back to the profile's `orchestration` defaults. */
   max_subagents?: number;
   subagent_model?: string;
@@ -77,6 +80,8 @@ export type LaunchPlan = {
   packs: PromptPack[];
   featureItemIds: string[];
   todoIds: string[];
+  /** The chosen repository: null for the project's own, else its id and checkout path. */
+  repository: { id: string; path: string } | null;
   source: "dashboard" | "cli";
   prompt: string;
   /** Effort and limits after run overrides; the supervisor decides how each is held. */
@@ -159,6 +164,21 @@ export async function resolveLaunchPlan(projectId: string, body: LaunchRunReques
       code: "AGENT_CONFIG_MISSING",
       hint: "Add an `agents` section to `konductor.config.json` or re-run `konductor init`.",
     });
+  }
+  let repository: LaunchPlan["repository"] = null;
+  if (body.repository_id !== undefined && body.repository_id !== null && body.repository_id !== PRIMARY_REPOSITORY_ID) {
+    const path = typeof body.repository_id === "string" ? repositoryPath(repoPath, config.repositories, body.repository_id) : null;
+    if (!path) {
+      throw new HostApiError(`No repository called ${String(body.repository_id)} in this project.`, {
+        status: 400,
+        code: "REPOSITORY_NOT_FOUND",
+        hint: "List them with `konductor repos list`, or add one in project configuration.",
+      });
+    }
+    if (!existsSync(path)) {
+      throw new HostApiError(`Repository ${body.repository_id} is not at ${path}.`, { status: 400, code: "REPOSITORY_NOT_FOUND" });
+    }
+    repository = { id: body.repository_id, path };
   }
   if (!body.prompt?.trim()) {
     throw new HostApiError("Prompt is required before a run can start.", {
@@ -331,6 +351,7 @@ export async function resolveLaunchPlan(projectId: string, body: LaunchRunReques
     packs,
     featureItemIds,
     todoIds,
+    repository,
     source: body.source ?? "dashboard",
     prompt: body.prompt,
     effort,
