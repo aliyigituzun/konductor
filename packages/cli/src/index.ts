@@ -25,6 +25,7 @@ import { runPreview } from "./commands/preview.js";
 import { runApprovals } from "./commands/approvals.js";
 import { runGitHub } from "./commands/github.js";
 import { runModules } from "./commands/modules.js";
+import { runRepos } from "./commands/repos.js";
 import { fmt } from "./ui/format.js";
 
 const args = process.argv.slice(2);
@@ -81,6 +82,7 @@ ${fmt.bold("Commands:")}
   preview list      Show preview instances for this project
   preview stop      Stop a preview instance
   modules list      Optional areas in this project (enable, disable, usage)
+  repos list        Repositories this project spans (add, remove)
   ports list        Show the preview port range and reserved ports
   ports reserve     Mark a port or range as taken on this machine
   ports release     Remove a port reservation
@@ -220,6 +222,10 @@ async function main() {
       break;
     case "ports":
       await runPorts(rest);
+      break;
+    case "repo":
+    case "repos":
+      await runRepos(rest);
       break;
     case "module":
     case "modules":

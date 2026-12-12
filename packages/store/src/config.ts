@@ -7,6 +7,7 @@ import {
   AgentPolicySettingsSchema,
   ProjectGitHubSettingsSchema,
   ProjectModulesSchema,
+  ProjectRepositoriesSchema,
   completeModules,
   migrateLegacySwitches,
   type KonductorConfig,
@@ -148,6 +149,7 @@ export function normalizeConfig(raw: unknown): KonductorConfig {
     // that `modules` is the only source, and `features` is derived from it so older
     // readers keep seeing the same tabs.
     modules,
+    repositories: ProjectRepositoriesSchema.parse(data["repositories"] ?? []),
     features: {
       wiki_enabled: modules.wiki.enabled,
       assets_enabled: modules.assets.enabled,

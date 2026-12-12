@@ -107,6 +107,8 @@ export const SessionSchema = z.object({
   reported_model: z.string().nullable().default(null),
   feature_item_ids: z.array(z.string()).default([]),
   todo_ids: z.array(z.string()).default([]),
+  /** Project repository the session works in; null is the project's own. */
+  repository_id: z.string().nullable().default(null),
   decision_id: z.string().nullable().default(null),
   branch: z.string().nullable().default(null),
   last_seq: z.number().int().nonnegative().default(0),

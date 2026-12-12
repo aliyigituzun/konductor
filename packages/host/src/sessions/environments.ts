@@ -1,9 +1,10 @@
 import type { EnvironmentKind, EnvironmentRecord, EnvironmentSpec } from "@konductor/schema";
-import { EnvironmentSpecSchema } from "@konductor/schema";
+import { EnvironmentSpecSchema, repositoryPath } from "@konductor/schema";
 import {
   createEnvironment,
   getEnvironment,
   markEnvironmentDestroyed,
+  readConfig,
   readEnvironmentProviderSettings,
   readSecret,
   updateEnvironment,
@@ -36,7 +37,14 @@ export class EnvironmentManager {
 
   constructor(readonly registry: EnvironmentRegistry) {}
 
-  private async context(record: Pick<EnvironmentRecord, "id" | "spec">, repoPath: string): Promise<ProvisionContext> {
+  /**
+   * `repoPath` is always the project's own repository; an environment for another
+   * project repository (`spec.repository_id`) checks that one out instead.
+   */
+  private async context(record: Pick<EnvironmentRecord, "id" | "spec">, projectRepoPath: string): Promise<ProvisionContext> {
+    const repoPath = record.spec.repository_id
+      ? repositoryPath(projectRepoPath, (await readConfig(projectRepoPath))?.repositories, record.spec.repository_id) ?? projectRepoPath
+      : projectRepoPath;
     return {
       id: record.id,
       spec: record.spec,

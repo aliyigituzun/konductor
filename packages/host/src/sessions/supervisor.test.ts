@@ -138,6 +138,10 @@ describe("session supervisor", () => {
     expect(out["remote"]).toBe("PUBLIC_URL_REQUIRED");
   });
 
+  test("a launch can work in another project repository, and the brief says which", () => {
+    expect(out["repos"]).toEqual({ session: "api", spec: "api", workdir_is_api: true, brief: true, missing: "REPOSITORY_NOT_FOUND" });
+  });
+
   test("archive destroys the environment", () => {
     expect(out["archive"]).toEqual({ status: "archived", environment: "destroyed" });
   });

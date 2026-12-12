@@ -4,6 +4,9 @@ import { isAbsolute, normalize, relative, resolve } from "node:path";
 import {
   DEFAULT_BRIEF_TOKENS,
   DEFAULT_FILE_REF_TOKENS,
+  PRIMARY_REPOSITORY_ID,
+  listRepositories,
+  type KonductorConfig,
   type AgentProfile,
   type KickoffOmission,
   type KickoffReport,
@@ -38,6 +41,8 @@ export async function composePrompt(
   memory: string | null = null,
   /** Kickoff budget; absent fields use the profile's `context`, then the defaults. */
   budget: Partial<ContextBudget> = {},
+  /** The "Repositories" block (see `repositoriesBlock`); null leaves it out. */
+  repositories: string | null = null,
 ): Promise<{ text: string; feature_item_title: string | null; kickoff: KickoffReport }> {
   const limits: ContextBudget = {
     max_brief_tokens: budget.max_brief_tokens ?? profile.context?.max_brief_tokens ?? DEFAULT_BRIEF_TOKENS,
@@ -80,6 +85,7 @@ export async function composePrompt(
     featureBlock,
     decisionBlock || null,
     memory || null,
+    repositories,
     ...packBlocks,
     orchestrationBlock,
     "## Required Workflow",
@@ -414,4 +420,24 @@ export async function projectMemoryBlock(projectId: string, settings: MemorySett
   } catch {
     return "";
   }
+}
+
+/**
+ * The brief's "Repositories" block, for projects with more than one. Names the one
+ * this session works in and where the others are, so cross-repository work is
+ * possible without guessing paths. Null for a single-repository project.
+ */
+export function repositoriesBlock(projectRepoPath: string, config: Pick<KonductorConfig, "default_branch" | "repositories">, workingId: string | null): string | null {
+  if (!config.repositories?.length) return null;
+  const working = workingId ?? PRIMARY_REPOSITORY_ID;
+  const lines = listRepositories(projectRepoPath, config.default_branch, config.repositories).map((repo) => {
+    const marker = repo.id === working ? " (you are working here)" : "";
+    const about = repo.description ? `: ${repo.description}` : "";
+    return `- ${repo.id}${marker}, branch ${repo.default_branch}, at ${repo.resolved_path}${about}`;
+  });
+  return [
+    "## Repositories",
+    "This project spans more than one repository. Konductor state (status, to-dos, memory) belongs to the project as a whole, whichever repository you change.",
+    ...lines,
+  ].join("\n");
 }

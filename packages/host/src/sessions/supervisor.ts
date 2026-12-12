@@ -85,7 +85,7 @@ import {
 } from "@konductor/agents";
 import { attachUnsupported, type EnvironmentHandle } from "@konductor/environments";
 import { HostApiError } from "../errors.js";
-import { composePrompt, projectMemoryBlock } from "../prompt.js";
+import { composePrompt, projectMemoryBlock, repositoriesBlock } from "../prompt.js";
 import type { EnvironmentManager } from "./environments.js";
 import { requireProjectEntry, resolveLaunchPlan, type LaunchPlan, type LaunchRunRequest } from "./launch-plan.js";
 import { primedPrompt, recentText, transcriptSummary } from "./transcript.js";
@@ -432,13 +432,15 @@ export class SessionSupervisor {
     const sessionId = `ses_${randomUUID()}`;
     const slug = uniqueSlug(body.slug ?? profile.id, this.liveRuns().map((live) => live.slug));
     // A session on exactly one to-do works on that to-do's branch (GitHub projects).
-    const todoGit = plan.todoIds.length === 1 && config.github?.repo && envKind !== "local" && envKind !== "managed"
+    const todoGit = plan.todoIds.length === 1 && config.github?.repo && !plan.repository && envKind !== "local" && envKind !== "managed"
       ? await ensureTodoBranch(projectId, plan.todoIds[0]!, { requester_user_id: body.owner_user_id ?? null, session_id: sessionId }).catch(() => null)
       : null;
     const environment = await this.options.environments.provision(projectId, repoPath, {
       kind: envKind,
+      // To-do branches live in the project's own GitHub repository.
       branch: todoGit?.branch ?? null,
       ...(todoGit ? { base_ref: todoGit.base } : {}),
+      repository_id: plan.repository?.id ?? null,
       env: {},
     });
 
@@ -482,7 +484,8 @@ export class SessionSupervisor {
     const memory = await projectMemoryBlock(projectId, config.memory);
     const composed = extras.brief ? null : await composePrompt(
       repoPath, body.prompt, plan.packs, plan.featureItemIds, plan.todoIds, body.decision_id, runId, projectId,
-      profile, plan.label, plan.source, mcpEnabled, plan.orchestration, memory,
+      profile, plan.label, plan.source, mcpEnabled, plan.orchestration, memory, {},
+      repositoriesBlock(repoPath, config, plan.repository?.id ?? null),
     );
     const brief = extras.brief ?? composed!.text;
     const kickoff: KickoffReport | null = composed?.kickoff ?? null;
@@ -529,6 +532,7 @@ export class SessionSupervisor {
       model: plan.selection.model,
       feature_item_ids: plan.featureItemIds,
       todo_ids: plan.todoIds,
+      repository_id: plan.repository?.id ?? null,
       decision_id: body.decision_id ?? null,
       branch: environment.record.spec.branch ?? branchOf(environment.handle),
     });
@@ -1263,7 +1267,7 @@ export class SessionSupervisor {
     if (session.environment_id) return this.options.environments.attach(session.environment_id, repoPath);
     const kind = this.environmentKind({ prompt: "" }, profile);
     this.assertReachable(kind);
-    const environment = await this.options.environments.provision(session.project_id, repoPath, { kind });
+    const environment = await this.options.environments.provision(session.project_id, repoPath, { kind, repository_id: session.repository_id });
     await this.patchSession(session.id, { environment_id: environment.record.id });
     return environment;
   }

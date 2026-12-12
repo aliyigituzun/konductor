@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createAssetBucket, createAssetRequest, createDecision, createManagedAsset, createTodo, resolveDecision, writeStatus } from "@konductor/store";
 import type { AgentProfile } from "@konductor/schema";
-import { composePrompt, memoryBlock, resolveDecisionContext, resolveFeatureContext, resolveTodoContext } from "./prompt.js";
+import { composePrompt, memoryBlock, repositoriesBlock, resolveDecisionContext, resolveFeatureContext, resolveTodoContext } from "./prompt.js";
 import type { MemoryDigest, MemoryEntry } from "@konductor/schema";
 
 let repo: string;
@@ -202,4 +202,15 @@ test("file references are deduplicated, capped per file, budgeted, and every omi
 test("the profile's context budget applies when the launch gives none", async () => {
   const { kickoff } = await composePrompt(repo, "Do it", [], [], [], null, "run-c", "demo", { ...profile, context: { max_brief_tokens: 9000 } }, "Claude Code", "dashboard", true);
   expect(kickoff).toMatchObject({ budget_tokens: 9000, file_ref_budget_tokens: 8000, omitted: [] });
+});
+
+test("the brief lists every repository and marks the one the session works in", () => {
+  expect(repositoriesBlock("/work/game", { default_branch: "main", repositories: [] }, null)).toBeNull();
+  const block = repositoriesBlock("/work/game", {
+    default_branch: "main",
+    repositories: [{ id: "api", path: "../api", default_branch: "dev", description: "Game backend" }],
+  }, "api")!;
+  expect(block).toContain("## Repositories");
+  expect(block).toContain("- primary, branch main, at /work/game");
+  expect(block).toContain("- api (you are working here), branch dev, at /work/api: Game backend");
 });
