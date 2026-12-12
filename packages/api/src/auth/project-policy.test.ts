@@ -18,6 +18,7 @@ describe("projectRequirement", () => {
     expect(projectRequirement("POST", "/api/projects/p1/sessions")).toEqual({ projectId: "p1", require: ["agents.remote.use"] });
     expect(projectRequirement("PUT", "/api/projects/p1/agent-policy")?.require).toEqual(["agents.remote.policy.edit", "agents.remote.budgets.edit"]);
     expect(projectRequirement("PUT", "/api/project/p1/config/features")?.require).toBe("admin");
+    expect(projectRequirement("PUT", "/api/projects/p1/modules/assets")?.require).toBe("admin");
     expect(projectRequirement("POST", "/api/project/p1/something-new")).toEqual({ projectId: "p1", require: "participant" });
   });
 

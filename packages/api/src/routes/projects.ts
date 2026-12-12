@@ -22,6 +22,7 @@ import {
   removeProject,
   repoLocal,
   writeConfig,
+  setModuleEnabled,
 } from "@konductor/store";
 import type { AuthPrincipal, KonductorConfig, RegistryEntry, StatusSnapshot, UserPermission } from "@konductor/schema";
 import { KonductorConfigSchema, ProjectFeatureFlagsSchema, validateProfile } from "@konductor/schema";
@@ -383,9 +384,11 @@ export function registerProjectRoutes(router: Router): void {
         details: parsed.error.errors.map((issue) => `${issue.path.join(".")}: ${issue.message}`),
       });
     }
-    const next = KonductorConfigSchema.parse({ ...current, features: parsed.data });
-    await writeConfig(entry.repo_path, next);
-    return json({ features: next.features });
+    // The old toggles now switch the matching modules; `features` is derived from them.
+    await setModuleEnabled(entry.repo_path, "wiki", parsed.data.wiki_enabled);
+    await setModuleEnabled(entry.repo_path, "assets", parsed.data.assets_enabled);
+    await setModuleEnabled(entry.repo_path, "previews", parsed.data.reviews_enabled);
+    return json({ features: (await readConfig(entry.repo_path))?.features });
   });
 
   router.post("/api/project/:id/telemetry/reset", async ({ params }) => {

@@ -1082,5 +1082,10 @@ test("modules are listed, switched, and their routes answer only while on", asyn
 
     expect((await call("PUT", "/api/projects/demo/modules/nope", { enabled: true })).json.code).toBe("MODULE_NOT_FOUND");
     expect((await call("PUT", "/api/projects/demo/modules/usage", { enabled: "yes" })).status).toBe(400);
+
+    // The old per-project toggles still work: they switch the matching modules.
+    const legacy = await call("PUT", "/api/project/demo/config/features", { wiki_enabled: false, assets_enabled: true, reviews_enabled: true });
+    expect(legacy.json.features).toEqual({ wiki_enabled: false, assets_enabled: true, reviews_enabled: true });
+    expect((await store.readConfig(repo)).modules.wiki.enabled).toBe(false);
   `);
 });
