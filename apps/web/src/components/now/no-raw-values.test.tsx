@@ -115,6 +115,7 @@ describe("no raw enums, ids or placeholders on screen", () => {
         environments={new Map([["env_1", "docker"]])}
         currentUser={{ id: "user_1", display_name: "Mira Holt" }}
         assetsEnabled={false}
+        usageEnabled={false}
         onOpenSession={() => {}}
         onReviewApproval={() => {}}
         onStartAgent={() => {}}

@@ -45,6 +45,8 @@ import {
   listEvents,
   listSessions,
   readGlobalRunSummary,
+  usagePeriod,
+  usageReport,
   type AssetUploadInput,
   type AuthenticatedToken,
 } from "@konductor/store";
@@ -329,6 +331,11 @@ export class LocalBackend implements Backend {
 
   async getConfig(_ctx?: CallContext): Promise<KonductorConfig | null> {
     return readConfig(this.cwd);
+  }
+
+  async usageReport(period: string | null, _ctx?: CallContext): Promise<unknown> {
+    const config = await readConfig(this.cwd);
+    return usageReport(this.projectId(), config?.agent_policy.budgets.project_monthly_usd ?? null, period ?? usagePeriod());
   }
 
   async getStatus(_ctx?: CallContext): Promise<CurrentStatus | null> {

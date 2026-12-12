@@ -1,5 +1,5 @@
 import { createContext } from "react";
-import type { ProjectFeatureFlags } from "./lib/types.js";
+import type { ProjectModules } from "@konductor/schema";
 
 export interface ProjectProfile {
   id: string;
@@ -15,8 +15,9 @@ export interface AppContextValue {
   projectName: string | null;
   setProjectName: (name: string | null) => void;
   /** The open project's own wiki/assets/reviews toggles; null until its config has loaded. */
-  projectFeatures: ProjectFeatureFlags | null;
-  setProjectFeatures: (features: ProjectFeatureFlags | null) => void;
+  /** The open project's modules; null until its configuration has loaded. */
+  projectModules: ProjectModules | null;
+  setProjectModules: (modules: ProjectModules | null) => void;
   /** Project profiles (portfolio groupings) and the open one. Held for this visit only. */
   profiles: ProjectProfile[];
   activeProfile: ProjectProfile;
@@ -31,8 +32,8 @@ export interface AppContextValue {
 export const AppContext = createContext<AppContextValue>({
   projectName: null,
   setProjectName: () => {},
-  projectFeatures: null,
-  setProjectFeatures: () => {},
+  projectModules: null,
+  setProjectModules: () => {},
   profiles: [PERSONAL_PROFILE],
   activeProfile: PERSONAL_PROFILE,
   selectProfile: () => {},

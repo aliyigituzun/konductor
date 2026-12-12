@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import {
   createConfigurationToken,
   createConfigurationUser,
@@ -7,12 +7,13 @@ import {
   fetchConfiguration,
   fetchConfigurationTokens,
   fetchHostPortSettings,
-  fetchProjectFeatureFlags,
+  fetchProjectModules,
   fetchRegistry,
   formatApiError,
   saveHostFeatureFlags,
   saveHostPortSettings,
-  saveProjectFeatureFlags,
+  setProjectModuleEnabled,
+  type ProjectModuleEntry,
   revokeConfigurationToken,
   saveAuthenticationEnabled,
   saveConfigurationUserPermissionSets,
@@ -28,7 +29,6 @@ import type {
   ConfigurationState,
   FeatureFlags,
   PortSettings,
-  ProjectFeatureFlags,
   Registry,
   RemoteAccessSettings,
   ThemePreference,
@@ -45,9 +45,10 @@ import { XIcon } from "./icons.js";
 import { SshAccessSettings } from "./SshAccessSettings.js";
 import { EnvironmentsSettings, ServerConnectInfo } from "./EnvironmentsSettings.js";
 import { fetchInstanceInfo } from "../lib/instance.js";
-import { authUserRemovalBlock, type AuthUser, type InstanceInfo } from "@konductor/schema";
+import { authUserRemovalBlock, type AuthUser, type InstanceInfo, type ModuleId } from "@konductor/schema";
+import { AppContext } from "../AppContext.js";
 
-export type ConfigurationTab = "general" | "integrations" | "remote" | "ports" | "environments" | "features" | "project_features" | "tokens" | "auth";
+export type ConfigurationTab = "general" | "integrations" | "remote" | "ports" | "environments" | "features" | "modules" | "tokens" | "auth";
 
 /** Remote access, ports, features, and authentication are Project Space concerns; a project only sees its own settings. */
 const TABS: Array<{ id: ConfigurationTab; label: string; note: string; scopes: ConfigurationScopeType[] }> = [
@@ -57,7 +58,7 @@ const TABS: Array<{ id: ConfigurationTab; label: string; note: string; scopes: C
   { id: "ports", label: "Ports", note: "Host machine", scopes: ["project_space", "host"] },
   { id: "environments", label: "Environments", note: "Host machine", scopes: ["project_space", "host"] },
   { id: "features", label: "Features", note: "Dashboard tabs", scopes: ["host"] },
-  { id: "project_features", label: "Features", note: "Wiki, assets, reviews", scopes: ["project"] },
+  { id: "modules", label: "Modules", note: "Optional areas", scopes: ["project"] },
   { id: "tokens", label: "Access tokens", note: "Agent credentials", scopes: ["project", "project_space", "host"] },
   { id: "auth", label: "Authentication", note: "Users and access", scopes: ["project_space", "host"] },
 ];
@@ -68,12 +69,6 @@ const FEATURE_TOGGLES: Array<{ key: keyof FeatureFlags; title: string; help: str
   { key: "customer_endpoint_enabled", title: "Customer endpoint", help: "Shows the Reviews tab and enables customer review links." },
 ];
 
-/** This project's own wiki/assets/reviews toggles, narrower than the host-wide flags above. */
-const PROJECT_FEATURE_TOGGLES: Array<{ key: keyof ProjectFeatureFlags; title: string; help: string }> = [
-  { key: "wiki_enabled", title: "Wiki", help: "Shows the Project Details tab for this project." },
-  { key: "assets_enabled", title: "Asset manager", help: "Shows the Assets tab for this project." },
-  { key: "reviews_enabled", title: "Reviews", help: "Shows the Reviews tab and allows customer review links for this project." },
-];
 
 const TOKEN_ROLE_HELP: Record<Exclude<TokenRole, "custom">, string> = {
   observer: "Read project state, runs, assets, and files.",
@@ -150,8 +145,9 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
   const [githubToken, setGithubToken] = useState("");
   // Port reservations belong to the machine, not the scope, so they load and save separately.
   const [ports, setPorts] = useState<PortSettings | null>(null);
-  // Project features live in that project's konductor.config.json, not the scope's ConfigurationState.
-  const [projectFeatures, setProjectFeatures] = useState<ProjectFeatureFlags | null>(null);
+  // Modules live in that project's konductor.config.json, not the scope's ConfigurationState.
+  const [projectModules, setProjectModuleList] = useState<ProjectModuleEntry[] | null>(null);
+  const { setProjectModules } = useContext(AppContext);
   const [instance, setInstance] = useState<InstanceInfo | null>(null);
 
   useEffect(() => {
@@ -163,7 +159,7 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
     setTokenProjects(scope.projectIds);
     setEditingUserId(null);
     setRemovalNotice(null);
-    setProjectFeatures(null);
+    setProjectModuleList(null);
     let cancelled = false;
     void Promise.all([
       fetchConfiguration(scope),
@@ -182,8 +178,8 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
     });
     void fetchInstanceInfo().then((next) => { if (!cancelled) setInstance(next); });
     if (scope.type === "project") {
-      void fetchProjectFeatureFlags(scope.id).then((next) => {
-        if (!cancelled) setProjectFeatures(next);
+      void fetchProjectModules(scope.id).then((next) => {
+        if (!cancelled) setProjectModuleList(next);
       }).catch((nextError: unknown) => {
         if (!cancelled) setError(formatApiError(nextError));
       });
@@ -253,15 +249,18 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
     }
   }
 
-  async function saveProjectFeatureFlag(key: keyof ProjectFeatureFlags, checked: boolean) {
-    if (!projectFeatures || scope.type !== "project") return;
+  async function switchModule(id: ModuleId, enabled: boolean) {
+    if (!projectModules || scope.type !== "project") return;
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      const saved = await saveProjectFeatureFlags(scope.id, { ...projectFeatures, [key]: checked });
-      setProjectFeatures(saved);
-      setMessage("Feature settings saved.");
+      const saved = await setProjectModuleEnabled(scope.id, id, enabled);
+      const next = projectModules.map((entry) => (entry.id === id ? saved : entry));
+      setProjectModuleList(next);
+      // The header's tabs and the Now page follow at once.
+      setProjectModules(Object.fromEntries(next.map((entry) => [entry.id, { enabled: entry.enabled, settings: entry.settings }])));
+      setMessage(`${saved.name} is ${enabled ? "on" : "off"}.`);
     } catch (nextError) {
       setError(formatApiError(nextError));
     } finally {
@@ -602,22 +601,27 @@ export function ConfigurationDialog({ open, scope, initialTab = "general", onClo
               </div>
             ) : null}
 
-            {state && tab === "project_features" ? (
+            {state && tab === "modules" ? (
               <div className="cfg__stack">
                 <div>
-                  <h2 className="cfg__heading">Features</h2>
+                  <h2 className="cfg__heading">Modules</h2>
                   <p className="cfg__intro">
-                    Applies to this project only. Host-wide switches live in host configuration.
+                    Optional areas for this project. Switching one off hides its tabs and its agent tools; its data is kept.
                   </p>
                 </div>
-                {!projectFeatures ? <p className="k-loading">Loading feature settings…</p> : PROJECT_FEATURE_TOGGLES.map((toggle) => (
-                  <label className="cfg__toggle-row" key={toggle.key}>
-                    <span><strong>{toggle.title}</strong><small>{toggle.help}</small></span>
+                {!projectModules ? <p className="k-loading">Loading modules…</p> : projectModules.map((entry) => (
+                  <label className="cfg__toggle-row" key={entry.id}>
+                    <span>
+                      <strong>{entry.name}</strong>
+                      <small>{entry.description}</small>
+                      {!entry.compatible ? <small className="cfg__warn">Needs a different Konductor version.</small> : null}
+                    </span>
                     <input
                       type="checkbox"
-                      checked={projectFeatures[toggle.key]}
-                      disabled={busy}
-                      onChange={(event) => void saveProjectFeatureFlag(toggle.key, event.target.checked)}
+                      checked={entry.enabled}
+                      disabled={busy || (!entry.compatible && !entry.enabled)}
+                      aria-label={`${entry.name} module`}
+                      onChange={(event) => void switchModule(entry.id, event.target.checked)}
                     />
                   </label>
                 ))}

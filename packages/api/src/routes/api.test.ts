@@ -1056,3 +1056,36 @@ test("port reservations are host-scoped and refuse ports a live preview holds", 
     expect((await call("GET", "/api/config/host/local")).json.settings.ports.preview_range).toEqual({ start: 4300, end: 4310 });
   `);
 });
+
+test("modules are listed, switched, and their routes answer only while on", async () => {
+  await worker(`
+    const listed = await call("GET", "/api/projects/demo/modules");
+    expect(listed.status).toBe(200);
+    expect(listed.json.modules.map((m) => m.id)).toEqual(["assets", "wiki", "previews", "memory", "github", "usage"]);
+    expect(listed.json.modules.find((m) => m.id === "usage").enabled).toBe(true);
+
+    const report = await call("GET", "/api/projects/demo/m/usage/report?period=2026-12");
+    expect(report.status).toBe(200);
+    expect(report.json).toMatchObject({ project_id: "demo", period: "2026-12", budget: { state: "none" } });
+    expect((await call("GET", "/api/projects/demo/m/usage/report?period=dec")).status).toBe(400);
+
+    const off = await call("PUT", "/api/projects/demo/modules/usage", { enabled: false });
+    expect(off.status).toBe(200);
+    expect(off.json.enabled).toBe(false);
+    const hidden = await call("GET", "/api/projects/demo/m/usage/report");
+    expect(hidden.status).toBe(404);
+    expect(hidden.json.code).toBe("MODULE_DISABLED");
+
+    const on = await call("PUT", "/api/projects/demo/modules/usage", { enabled: true, settings: { note: "x" } });
+    expect(on.json).toMatchObject({ enabled: true, settings: { note: "x" }, schema_version: 1 });
+    expect((await store.readConfig(repo)).modules.usage).toEqual({ enabled: true, settings: { note: "x" } });
+
+    expect((await call("PUT", "/api/projects/demo/modules/nope", { enabled: true })).json.code).toBe("MODULE_NOT_FOUND");
+    expect((await call("PUT", "/api/projects/demo/modules/usage", { enabled: "yes" })).status).toBe(400);
+
+    // The old per-project toggles still work: they switch the matching modules.
+    const legacy = await call("PUT", "/api/project/demo/config/features", { wiki_enabled: false, assets_enabled: true, reviews_enabled: true });
+    expect(legacy.json.features).toEqual({ wiki_enabled: false, assets_enabled: true, reviews_enabled: true });
+    expect((await store.readConfig(repo)).modules.wiki.enabled).toBe(false);
+  `);
+});

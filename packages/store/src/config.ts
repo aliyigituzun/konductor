@@ -6,6 +6,9 @@ import {
   MemorySettingsSchema,
   AgentPolicySettingsSchema,
   ProjectGitHubSettingsSchema,
+  ProjectModulesSchema,
+  completeModules,
+  migrateLegacySwitches,
   type KonductorConfig,
   type AgentProfile,
   type PromptPack,
@@ -72,6 +75,12 @@ export function migrateProfile(raw: unknown): AgentProfile | null {
 
 export function normalizeConfig(raw: unknown): KonductorConfig {
   const data = (raw ?? {}) as Record<string, unknown>;
+  const modules = data["modules"] === undefined
+    ? migrateLegacySwitches({
+        features: data["features"] as Parameters<typeof migrateLegacySwitches>[0]["features"],
+        github: data["github"] as Parameters<typeof migrateLegacySwitches>[0]["github"],
+      })
+    : completeModules(ProjectModulesSchema.parse(data["modules"]));
   const existingAgents = (data["agents"] ?? null) as
     | {
         default_profile?: string;
@@ -135,11 +144,14 @@ export function normalizeConfig(raw: unknown): KonductorConfig {
     agent: data["agent"] as KonductorConfig["agent"],
     assets: data["assets"] as KonductorConfig["assets"],
     preview: data["preview"] as KonductorConfig["preview"],
+    // A file written before modules existed migrates from its old switches; after
+    // that `modules` is the only source, and `features` is derived from it so older
+    // readers keep seeing the same tabs.
+    modules,
     features: {
-      wiki_enabled: true,
-      assets_enabled: true,
-      reviews_enabled: true,
-      ...((data["features"] ?? {}) as Partial<NonNullable<KonductorConfig["features"]>>),
+      wiki_enabled: modules.wiki.enabled,
+      assets_enabled: modules.assets.enabled,
+      reviews_enabled: modules.previews.enabled,
     },
     // Rebuilt field by field like everything above, so new keys survive normalization.
     memory: MemorySettingsSchema.parse(data["memory"] ?? {}),

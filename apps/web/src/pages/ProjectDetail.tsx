@@ -18,7 +18,7 @@ import {
 } from "../lib/registry.js";
 import { AppContext } from "../AppContext.js";
 import { useFeatureFlags } from "../FeatureFlagsContext.js";
-import { agentView, isDashboardTab, isTabEnabled, migrateTabParams, planView, type AgentView, type DashboardTabId, type PlanView } from "../lib/tabs.js";
+import { agentView, agentViews, isDashboardTab, isModuleOn, isTabEnabled, migrateTabParams, planView, type AgentView, type DashboardTabId, type PlanView } from "../lib/tabs.js";
 import { useAuth } from "../AuthContext.js";
 import { NowPage } from "../components/now/NowPage.js";
 import { PlanHeader } from "../components/PlanHeader.js";
@@ -52,7 +52,7 @@ const DocsPanel = React.lazy(() => import("../components/docs/DocsPanel.js").the
 export function ProjectDetail() {
   const { id } = useParams<{ id: string }>();
   const [searchParams, setSearchParams] = useSearchParams();
-  const { setProjectName, setProjectFeatures, projectFeatures, setNeedYouCount } = useContext(AppContext);
+  const { setProjectName, setProjectModules, projectModules, setNeedYouCount } = useContext(AppContext);
   const { status: authStatus } = useAuth();
 
   const [data, setData] = useState<ProjectData | null>(null);
@@ -74,9 +74,11 @@ export function ProjectDetail() {
   const requestedTab: DashboardTabId = isDashboardTab(rawTab) ? rawTab : "now";
   // A disabled feature's tab has no nav button, but its URL still works unless we
   // fall back here too — otherwise a stale/typed-in link renders a "removed" panel.
-  const activeTab = isTabEnabled(requestedTab, features, projectFeatures) ? requestedTab : "now";
+  const activeTab = isTabEnabled(requestedTab, features, projectModules) ? requestedTab : "now";
   const currentPlanView = planView(searchParams.get("view"));
-  const currentAgentView = agentView(searchParams.get("view"));
+  const requestedAgentView = agentView(searchParams.get("view"));
+  // A switched-off module's view falls back to Sessions, as a tab falls back to Now.
+  const currentAgentView = agentViews(projectModules).includes(requestedAgentView) ? requestedAgentView : "sessions";
   const showDetails = searchParams.get("info") === "1" && (features?.docs_manager_enabled ?? true);
   const configurationOpen = searchParams.has("config");
 
@@ -110,7 +112,7 @@ export function ProjectDetail() {
     const project = await fetchProject(projectId);
     setData(project);
     setProjectName(project.entry.name);
-    setProjectFeatures(project.config?.features ?? null);
+    setProjectModules(project.config?.modules ?? null);
   }
 
   useEffect(() => {
@@ -120,7 +122,7 @@ export function ProjectDetail() {
       .finally(() => setLoading(false));
     return () => {
       setProjectName(null);
-      setProjectFeatures(null);
+      setProjectModules(null);
     };
   }, [id]);
 
@@ -316,6 +318,7 @@ export function ProjectDetail() {
     const agentViewSwitch = (
       <AgentsViewSwitch
         view={currentAgentView}
+        views={agentViews(projectModules)}
         waiting={approvals?.length ?? 0}
         onView={(view: AgentView) => setParams({ view: view === "sessions" ? null : view, approval: null })}
       />
@@ -368,7 +371,8 @@ export function ProjectDetail() {
         approvals={approvals}
         environments={environments}
         currentUser={authStatus?.principal?.user ?? null}
-        assetsEnabled={isTabEnabled("assets", features, projectFeatures)}
+        assetsEnabled={isTabEnabled("assets", features, projectModules)}
+        usageEnabled={isModuleOn(projectModules, "usage")}
         onOpenSession={(sessionId) => setSessionParam(sessionId)}
         onReviewApproval={(approvalId) => {
           if (approvals?.find((approval) => approval.id === approvalId)?.origin === "launch") showLaunchApproval(approvalId);
@@ -459,14 +463,14 @@ const AGENT_VIEW_LABELS: Array<{ id: AgentView; label: string }> = [
 ];
 
 /** Agents holds sessions, approvals and memory; the switch sits under its heading. */
-function AgentsViewSwitch({ view, waiting, onView }: { view: AgentView; waiting: number; onView: (view: AgentView) => void }) {
+function AgentsViewSwitch({ view, views, waiting, onView }: { view: AgentView; views: AgentView[]; waiting: number; onView: (view: AgentView) => void }) {
   return (
     <div className="k-pagehead">
       <div className="k-pagehead__text">
         <h1 className="k-display-sm">Agents</h1>
         <div className="plan__switch">
           <div className="k-seg" role="group" aria-label="Agents view">
-            {AGENT_VIEW_LABELS.map((item) => (
+            {AGENT_VIEW_LABELS.filter((item) => views.includes(item.id)).map((item) => (
               <button key={item.id} type="button" className={`k-seg__btn${view === item.id ? " k-seg__btn--active" : ""}`} aria-pressed={view === item.id} onClick={() => onView(item.id)}>
                 {item.label}{item.id === "approvals" && waiting > 0 ? ` ${waiting}` : ""}
               </button>

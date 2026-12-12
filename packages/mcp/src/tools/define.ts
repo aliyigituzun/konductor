@@ -1,4 +1,4 @@
-import type { TokenPermission } from "@konductor/schema";
+import type { ModuleId, TokenPermission } from "@konductor/schema";
 import type { Backend, CallContext } from "../types.js";
 
 export type ToolResult = {
@@ -21,6 +21,8 @@ export interface ToolDefinition {
   description: string;
   inputSchema: ToolInputSchema;
   permission: TokenPermission;
+  /** The module that adds this tool: listed and callable only where it is on. */
+  module?: ModuleId;
   /** Also gated by the project's asset policy for this identity. */
   assets?: boolean;
   /** Answers without a backend data call; a remote backend asks the host to authorize it. */

@@ -4,7 +4,7 @@ import {
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { ToolError, type Backend } from "./types.js";
-import { availableTools, compactError, findTool, textResult, toolAuthorization } from "./tools/index.js";
+import { compactError, findTool, moduleConfig, projectTools, textResult, toolAuthorization, toolModuleOff } from "./tools/index.js";
 import { gateToolCall } from "./approvals.js";
 
 export const MCP_SERVER_INFO = { name: "konductor", version: "0.2.0" } as const;
@@ -20,7 +20,7 @@ export function createMcpServer(backend: Backend): Server {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: availableTools(backend).map((tool) => ({
+    tools: (await projectTools(backend)).map((tool) => ({
       name: tool.name,
       description: tool.description,
       inputSchema: tool.inputSchema,
@@ -32,6 +32,9 @@ export function createMcpServer(backend: Backend): Server {
     const tool = findTool(name);
     if (!tool || (tool.available && !tool.available(backend))) {
       return compactError({ error: `Unknown tool: ${name}` });
+    }
+    if (toolModuleOff(tool, await moduleConfig(backend))) {
+      return compactError({ error: `${name} belongs to the ${tool.module} module, which is switched off in this project.`, code: "MODULE_DISABLED" });
     }
     try {
       const ctx = await backend.authorize(toolAuthorization(tool));

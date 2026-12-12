@@ -10,7 +10,7 @@ import {
   defaultPromptPack,
   reconcileInternalProfileTokens,
 } from "@konductor/store";
-import { AgentPolicySettingsSchema, ProjectGitHubSettingsSchema, AssetLibrarySchema, MemorySettingsSchema, StatusSnapshotSchema, type KonductorConfig } from "@konductor/schema";
+import { AgentPolicySettingsSchema, MODULE_IDS, ProjectGitHubSettingsSchema, AssetLibrarySchema, MemorySettingsSchema, StatusSnapshotSchema, type KonductorConfig } from "@konductor/schema";
 
 /** Where the default learning project lands, created once by `konductor setup`. */
 export const LEARNING_PROJECT_DIR = join(homedir(), "konductor-learning-project");
@@ -218,6 +218,8 @@ export async function createLearningProject(): Promise<{ created: boolean; dir: 
     // Wiki, assets, and reviews are all on for this project; a different project
     // (or a different Project Space) can turn any of them off independently.
     features: { wiki_enabled: true, assets_enabled: true, reviews_enabled: true },
+    // The demo shows every area.
+    modules: Object.fromEntries(MODULE_IDS.map((id) => [id, { enabled: true, settings: {} }])),
     memory: MemorySettingsSchema.parse({}),
     agent_policy: AgentPolicySettingsSchema.parse({}),
     github: ProjectGitHubSettingsSchema.parse({}),

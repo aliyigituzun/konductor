@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { ApprovalRequest, EnvironmentKind, Session } from "@konductor/schema";
 import type { Decision, KonductorConfig, StatusSnapshot, UpdateEntry } from "../../lib/types.js";
-import { fetchAssetWorkspace, formatApiError, type AssetWorkspaceData } from "../../lib/registry.js";
+import { fetchAssetWorkspace, fetchUsageReport, formatApiError, type AssetWorkspaceData, type UsageReport } from "../../lib/registry.js";
 import { resolveApproval } from "../../lib/approvals.js";
 import { adapterLabel, clockLabel, currentPhaseTitle, firstName, listWords, plural, sinceLabel, timeAgo } from "../../lib/labels.js";
 import { toast } from "../../lib/toast.js";
@@ -43,6 +43,8 @@ export interface NowPageProps {
   environments: Map<string, EnvironmentKind>;
   currentUser: { id: string; display_name: string } | null;
   assetsEnabled: boolean;
+  /** The Usage module is on: show this month's spend. */
+  usageEnabled: boolean;
   onOpenSession: (sessionId: string) => void;
   onReviewApproval: (approvalId: string) => void;
   onStartAgent: () => void;
@@ -75,6 +77,7 @@ export function NowPage(props: NowPageProps) {
           <NeedsYou {...props} />
           <Latest updates={props.updates} dependencies={snap.issues.external_dependencies} />
           {props.assetsEnabled ? <NewAssets projectId={props.projectId} /> : null}
+          {props.usageEnabled ? <UsageCard projectId={props.projectId} /> : null}
         </div>
       </div>
       <History {...props} />
@@ -428,4 +431,48 @@ function NewAssets({ projectId }: { projectId: string }) {
       )}
     </section>
   );
+}
+
+/** The Usage module's Now card: this month's spend, and the budget when one is set. */
+function UsageCard({ projectId }: { projectId: string }) {
+  const [report, setReport] = useState<UsageReport | null>(null);
+  useEffect(() => {
+    let live = true;
+    void fetchUsageReport(projectId).then((next) => { if (live) setReport(next); }).catch(() => {});
+    return () => { live = false; };
+  }, [projectId]);
+  if (!report) return null;
+  const { totals, budget } = report;
+  const month = new Date(`${report.period}-01T00:00:00Z`).toLocaleDateString(undefined, { month: "long", timeZone: "UTC" });
+  const spent = formatUsd(totals.cost_usd);
+  const share = budget.monthly_usd ? Math.min(1, totals.cost_usd / budget.monthly_usd) : null;
+  return (
+    <section className="now__usage" aria-labelledby="now-usage">
+      <div className="now__assets-head">
+        <h2 id="now-usage" className="k-title">Usage in {month}</h2>
+        <Link to={`/project/${encodeURIComponent(projectId)}?tab=agents`} className="now__link">Sessions</Link>
+      </div>
+      <p className="now__usage-figure">
+        <span className="now__usage-spent">{spent}</span>
+        {budget.monthly_usd !== null ? <span className="k-small"> of {formatUsd(budget.monthly_usd)}</span> : null}
+      </p>
+      {share !== null ? (
+        <div className={`now__usage-bar now__usage-bar--${budget.state}`} role="meter" aria-valuemin={0} aria-valuemax={1} aria-valuenow={share} aria-label="Budget used">
+          <span style={{ width: `${Math.round(share * 100)}%` }} />
+        </div>
+      ) : null}
+      <p className="k-small now__assets-line">
+        {totals.sessions === 1 ? "1 session" : `${totals.sessions} sessions`}, {formatTokens(totals.input_tokens + totals.output_tokens)} tokens
+        {totals.sessions_without_cost > 0 ? `. ${totals.sessions_without_cost} reported no cost.` : "."}
+      </p>
+    </section>
+  );
+}
+
+function formatUsd(value: number): string {
+  return value.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: value < 100 ? 2 : 0 });
+}
+
+function formatTokens(value: number): string {
+  return value >= 1_000_000 ? `${(value / 1_000_000).toFixed(1)}M` : value >= 1_000 ? `${Math.round(value / 1_000)}k` : String(value);
 }

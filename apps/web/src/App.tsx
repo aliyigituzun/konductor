@@ -3,7 +3,7 @@ import { BrowserRouter, Routes, Route, useLocation, useNavigate, useSearchParams
 import { AppErrorBoundary, NotFoundState } from "./components/ErrorNotice.js";
 import { AppContext } from "./AppContext.js";
 import { useProjectProfiles } from "./useProjectProfiles.js";
-import type { ProjectFeatureFlags } from "./lib/types.js";
+import type { ProjectModules } from "@konductor/schema";
 import { AuthProvider, useAuth } from "./AuthContext.js";
 import { FeatureFlagsProvider } from "./FeatureFlagsContext.js";
 import { LoginPage } from "./pages/LoginPage.js";
@@ -22,7 +22,7 @@ import "./styles/ui.css";
 
 export function App() {
   const [projectName, setProjectName] = useState<string | null>(null);
-  const [projectFeatures, setProjectFeatures] = useState<ProjectFeatureFlags | null>(null);
+  const [projectModules, setProjectModules] = useState<ProjectModules | null>(null);
   const projectProfiles = useProjectProfiles();
   const [needYouCount, setNeedYouCount] = useState(0);
 
@@ -33,7 +33,7 @@ export function App() {
   }, []);
 
   return (
-    <AppContext.Provider value={{ projectName, setProjectName, projectFeatures, setProjectFeatures, ...projectProfiles, needYouCount, setNeedYouCount }}>
+    <AppContext.Provider value={{ projectName, setProjectName, projectModules, setProjectModules, ...projectProfiles, needYouCount, setNeedYouCount }}>
       <AuthProvider>
         <FeatureFlagsProvider>
           <BrowserRouter>

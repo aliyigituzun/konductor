@@ -1,4 +1,5 @@
-import type { FeatureFlags, ProjectFeatureFlags } from "./types.js";
+import { isModuleEnabled, type ModuleId, type ProjectModules } from "@konductor/schema";
+import type { FeatureFlags } from "./types.js";
 
 /** The six project tabs (DASHBOARD_REDESIGN_IMPLEMENTATION.md, section 3). */
 export type DashboardTabId = "now" | "plan" | "agents" | "assets" | "reviews" | "docs";
@@ -33,30 +34,42 @@ export const TAB_FEATURE_REQUIREMENT: Partial<Record<DashboardTabId, keyof Featu
   docs: "docs_manager_enabled",
 };
 
-/** Tabs backed by an optional per-project feature; a tab with no entry here is always shown. */
-export const TAB_PROJECT_FEATURE_REQUIREMENT: Partial<Record<DashboardTabId, keyof ProjectFeatureFlags>> = {
-  assets: "assets_enabled",
-  reviews: "reviews_enabled",
-  docs: "wiki_enabled",
+/** Tabs a module adds; a tab with no entry here is core and always shown. */
+export const TAB_MODULE: Partial<Record<DashboardTabId, ModuleId>> = {
+  assets: "assets",
+  reviews: "previews",
+  docs: "wiki",
 };
 
 /**
- * A tab shows only when both the host-wide onboarding flag and this project's own
- * toggle allow it, so different projects (and Project Spaces) can carry different
- * feature sets. `features` is null while the host flags are still loading, and
- * `projectFeatures` is null/omitted before a project's config has loaded — both
- * default to "assume enabled" so a tab does not flash away during that gap.
+ * Whether a module is on in this project. `modules` is null before the project's
+ * configuration has loaded; that counts as on so nothing flashes away meanwhile.
+ */
+export function isModuleOn(modules: ProjectModules | null | undefined, id: ModuleId): boolean {
+  return !modules || isModuleEnabled(modules, id);
+}
+
+/**
+ * A tab shows only when both the host-wide onboarding flag and this project's
+ * module allow it, so different projects (and Project Spaces) can carry different
+ * sets. `features` is null while the host flags are still loading, and `modules`
+ * is null/omitted before a project's config has loaded: both count as enabled so
+ * a tab does not flash away during that gap.
  */
 export function isTabEnabled(
   tab: DashboardTabId,
   features: FeatureFlags | null,
-  projectFeatures?: ProjectFeatureFlags | null,
+  modules?: ProjectModules | null,
 ): boolean {
   const hostKey = TAB_FEATURE_REQUIREMENT[tab];
   const hostEnabled = !hostKey || (features?.[hostKey] ?? true);
-  const projectKey = TAB_PROJECT_FEATURE_REQUIREMENT[tab];
-  const projectEnabled = !projectKey || (projectFeatures?.[projectKey] ?? true);
-  return hostEnabled && projectEnabled;
+  const moduleId = TAB_MODULE[tab];
+  return hostEnabled && (!moduleId || isModuleOn(modules, moduleId));
+}
+
+/** Agents views shown in this project: Memory only while the Memory module is on. */
+export function agentViews(modules: ProjectModules | null | undefined): AgentView[] {
+  return AGENT_VIEWS.filter((view) => view !== "memory" || isModuleOn(modules, "memory"));
 }
 
 export function isDashboardTab(value: string | null): value is DashboardTabId {
