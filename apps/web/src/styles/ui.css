@@ -203,7 +203,17 @@ details:not([open]) > .k-section__summary .k-chevron { transform: rotate(0deg); 
 .k-select:focus,
 .k-textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-bg); }
 .k-textarea { min-height: 110px; resize: vertical; line-height: 1.5; }
-.k-select { appearance: auto; }
+/* Native select chrome indents its text further than an input's, so the
+   chevron is drawn here and the text starts at the same 12px as inputs. */
+.k-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 10px 6px;
+}
 .k-check { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; }
 .k-check input { margin: 0; }
 .k-checks { display: grid; gap: 8px; }
