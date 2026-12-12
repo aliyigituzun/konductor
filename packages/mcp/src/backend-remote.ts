@@ -168,6 +168,10 @@ export class RemoteBackend implements Backend {
     return (await this.call<{ config: KonductorConfig | null }>("GET", "/config")).config;
   }
 
+  async usageReport(period: string | null, _ctx?: CallContext): Promise<unknown> {
+    return this.call("GET", `/usage/report${period ? `?period=${encodeURIComponent(period)}` : ""}`);
+  }
+
   async getStatus(_ctx?: CallContext): Promise<CurrentStatus | null> {
     return (await this.call<{ current: CurrentStatus | null }>("GET", "/status")).current;
   }

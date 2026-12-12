@@ -39,6 +39,13 @@ const RULES: Rule[] = [
   { test: /^\/api\/project\/[^/]+\/(files|file|docs|doc)(\/|$)/, read: "files:read", write: "files:write" },
   { test: /^\/api\/project\/[^/]+\/assets(\/|$)/, read: "assets:read", write: "assets:write" },
   { test: /^\/api\/project\/[^/]+\/(reviews|previews|branches)(\/|$)/, read: "reviews:read", write: "reviews:manage" },
+  // Switching modules is project configuration; each module's own routes need the
+  // permissions of the area it covers.
+  { test: /^\/api\/projects\/[^/]+\/modules(\/|$)/, read: "config:read", write: "config:write" },
+  { test: /^\/api\/projects\/[^/]+\/m\/assets(\/|$)/, read: "assets:read", write: "assets:write" },
+  { test: /^\/api\/projects\/[^/]+\/m\/wiki(\/|$)/, read: "files:read", write: "files:write" },
+  { test: /^\/api\/projects\/[^/]+\/m\/previews(\/|$)/, read: "reviews:read", write: "reviews:manage" },
+  { test: /^\/api\/projects\/[^/]+\/m\/usage(\/|$)/, read: "runs:read", write: "config:write" },
   { test: /^\/api\/project\/[^/]+$/, read: "projects:read", write: "projects:write", methods: { DELETE: "projects:delete" } },
 ];
 

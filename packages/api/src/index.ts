@@ -14,11 +14,13 @@ import { registerAuthRoutes } from "./routes/auth.js";
 import { registerRootRoutes } from "./routes/root.js";
 import { registerInstanceRoutes } from "./routes/instance.js";
 import { registerApprovalRoutes } from "./routes/approvals.js";
+import { registerModuleRoutes } from "./routes/modules.js";
 import { authorizeRequest } from "./auth/guard.js";
 
 export * from "./router.js";
 export * from "./host-client.js";
 export * from "./sessions-shared.js";
+export { MODULE_ROUTES, type ModuleRoute } from "./routes/modules.js";
 export { SESSION_COOKIE, readCookie } from "./auth/cookies.js";
 export { isPublicRoute, requiredPermission } from "./auth/policy.js";
 export { PEER_ADDRESS_HEADER, instanceInfo, isLoopbackRequest } from "./routes/instance.js";
@@ -46,6 +48,7 @@ export function createApiRouter(): Router {
   registerFileRoutes(router);
   registerConfigurationRoutes(router);
   registerReviewRoutes(router);
+  registerModuleRoutes(router);
   registerProjectRoutes(router);
   return router;
 }

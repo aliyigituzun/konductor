@@ -14,7 +14,7 @@ import {
 import { LocalBackend } from "./backend-local.js";
 import { bearerToken } from "./run-context.js";
 import type { RateLimiter } from "./rate-limit.js";
-import { CONSOLIDATION_PROFILE_ID, findTool, toolAuthorization } from "./tools/index.js";
+import { CONSOLIDATION_PROFILE_ID, findTool, toolAuthorization, toolModuleOff } from "./tools/index.js";
 import { ToolError, type CallContext, type ToolAuthorization } from "./types.js";
 import { DESTRUCTIVE_TOOLS, approvalStatus, approvalView, gateToolCall, parseActionRequest, requestAction } from "./approvals.js";
 
@@ -158,6 +158,14 @@ export const AGENT_ROUTES: AgentRoute[] = [
   { method: "DELETE", path: "/assets/:assetId/variations/:variationId", tool: "delete_asset_variation", toolArgs: (p) => ({ asset_id: p["assetId"], variation_id: p["variationId"] }), handler: (b, ctx, p) => b.assets.deleteVariation(p["assetId"]!, p["variationId"]!, ctx).then(() => ({ success: true, deleted: p["variationId"] })) },
   { method: "DELETE", path: "/assets/:assetId", tool: "delete_asset", toolArgs: (p) => ({ asset_id: p["assetId"] }), handler: (b, ctx, p) => b.assets.delete(p["assetId"]!, ctx).then(() => ({ success: true, deleted: p["assetId"] })) },
   // Project memory.
+  {
+    method: "GET", path: "/usage/report", tool: "usage_report",
+    handler: (b, ctx, _p, _body, url) => {
+      const period = url.searchParams.get("period");
+      if (period !== null && !/^\d{4}-\d{2}$/.test(period)) throw new ToolError({ error: "period must look like 2026-12.", code: "REQUEST_INVALID" }, { status: 400 });
+      return b.usageReport(period, ctx);
+    },
+  },
   { method: "POST", path: "/memory/search", tool: "memory_search", handler: (b, ctx, _p, body) => memory(b).search(MemorySearchSchema.parse(body ?? {}), ctx).then((entries) => ({ entries })) },
   { method: "POST", path: "/memory", tool: "memory_write", status: 201, handler: (b, ctx, _p, body) => memory(b).write(MemoryWriteSchema.parse(body ?? {}), ctx).then((entry) => ({ entry })) },
   { method: "GET", path: "/memory/:entryId", tool: "memory_get", handler: (b, ctx, p) => memory(b).get(p["entryId"]!, ctx).then((entry) => ({ entry })) },
@@ -330,6 +338,10 @@ export async function handleAgentApiRequest(request: Request, options: AgentApiO
     const backend = await openHostBackend(token, projectId, { ...options, transport: "agent_api" });
     const authorization = authorizationFor(route.tool);
     const ctx = await backend.authorize(authorization);
+    const definition = findTool(authorization.name);
+    if (definition && toolModuleOff(definition, await backend.getConfig(ctx))) {
+      return json({ error: `The ${definition.module} module is switched off in this project.`, code: "MODULE_DISABLED" }, 404);
+    }
     if (DESTRUCTIVE_TOOLS.has(authorization.name)) {
       await gateToolCall(authorization.name, route.toolArgs?.(params, body) ?? {}, ctx, backend.cwd);
     }

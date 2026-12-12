@@ -223,7 +223,7 @@ export interface Backend {
    * revocation, asset policy, rate limit, and audit. Throws `ToolAccessError`.
    */
   authorize(tool: ToolAuthorization): Promise<CallContext>;
-  getConfig(ctx: CallContext): Promise<KonductorConfig | null>;
+  getConfig(ctx?: CallContext): Promise<KonductorConfig | null>;
   getStatus(ctx: CallContext): Promise<CurrentStatus | null>;
   getProjectContext(ctx: CallContext): Promise<Record<string, unknown>>;
   /** Validates `payload` as a StatusSnapshot (`ToolError` with field errors). */
@@ -236,6 +236,8 @@ export interface Backend {
   resolveDecision(id: string, resolution: DecisionResolution, ctx: CallContext): Promise<Decision>;
   assets: AssetBackend | null;
   memory?: MemoryBackend;
+  /** The Usage module's monthly report (`usage_report`). */
+  usageReport?(period: string | null, ctx: CallContext): Promise<unknown>;
   sessions?: SessionBackend;
   approvals?: ApprovalBackend;
   /** The project checkout a local backend reads (policy and config). */

@@ -80,13 +80,13 @@ test("the usage report sums this month's sessions and grades the budget", async 
     await store.updateSession(a.id, { usage: { input_tokens: 100, output_tokens: 50, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 9 } });
     const b = await store.createSession({ ...base, profile_id: "codex" });
     await store.updateSession(b.id, { usage: { input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: null } });
-    const report = await store.usageReport("p1", { monthly_budget_usd: 10 });
+    const report = await store.usageReport("p1", 10);
     expect(report.totals.sessions).toBe(2);
     expect(report.totals.cost_usd).toBe(9);
     expect(report.totals.sessions_without_cost).toBe(1);
     expect(report.budget).toEqual({ monthly_usd: 10, state: "warning", remaining_usd: 1 });
     expect(report.by_profile[0].profile_id).toBe("claude");
-    expect((await store.usageReport("p1", {})).budget.state).toBe("none");
-    expect((await store.usageReport("p1", {}, "1999-01")).totals.sessions).toBe(0);
+    expect((await store.usageReport("p1", null)).budget.state).toBe("none");
+    expect((await store.usageReport("p1", null, "1999-01")).totals.sessions).toBe(0);
   `);
 });

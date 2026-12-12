@@ -192,18 +192,15 @@ export function usagePeriod(at: Date | string = new Date()): string {
   return new Date(at).toISOString().slice(0, 7);
 }
 
-/** Read `modules.usage.settings.monthly_budget_usd`; anything else means no budget. */
-export function monthlyBudget(settings: Record<string, unknown>): number | null {
-  const value = settings["monthly_budget_usd"];
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null;
-}
-
-/** Usage for one project and month, from the sessions started in it. */
-export async function usageReport(projectId: string, settings: Record<string, unknown>, period = usagePeriod()): Promise<UsageReport> {
+/**
+ * Usage for one project and month, from the sessions started in it, graded against
+ * the project's monthly budget (`agent_policy.budgets.project_monthly_usd`).
+ */
+export async function usageReport(projectId: string, monthlyBudgetUsd: number | null, period = usagePeriod()): Promise<UsageReport> {
   const sessions = (await listSessions(projectId)).filter((session) => usagePeriod(session.created_at) === period);
   const totals = emptyTotals();
   for (const session of sessions) add(totals, session);
-  const monthly = monthlyBudget(settings);
+  const monthly = monthlyBudgetUsd;
   const share = monthly === null ? null : totals.cost_usd / monthly;
   return {
     project_id: projectId,

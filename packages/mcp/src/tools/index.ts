@@ -1,4 +1,4 @@
-import type { TokenPermission } from "@konductor/schema";
+import { isModuleEnabled, type KonductorConfig, type ModuleId, type TokenPermission } from "@konductor/schema";
 import type { Backend, ToolAuthorization } from "../types.js";
 import { approvalTools } from "./approvals.js";
 import { assetTools } from "./assets.js";
@@ -8,6 +8,7 @@ import { memoryTools } from "./memory.js";
 import { sessionTools } from "./sessions.js";
 import { statusTools } from "./status.js";
 import { todoTools } from "./todos.js";
+import { usageTools } from "./usage.js";
 
 export * from "./define.js";
 export { CONSOLIDATION_PROFILE_ID } from "./memory.js";
@@ -17,12 +18,17 @@ export { CONSOLIDATION_PROFILE_ID } from "./memory.js";
  * module exporting `ToolDefinition[]` plus one entry here; a tool that depends on an
  * optional backend capability declares `available` instead of being left out.
  */
+function ofModule(module: ModuleId, tools: ToolDefinition[]): ToolDefinition[] {
+  return tools.map((tool) => ({ ...tool, module }));
+}
+
 export const TOOLS: ToolDefinition[] = [
   ...statusTools,
   ...todoTools,
   ...decisionTools,
-  ...assetTools,
-  ...memoryTools,
+  ...ofModule("assets", assetTools),
+  ...ofModule("memory", memoryTools),
+  ...usageTools,
   ...sessionTools,
   ...approvalTools,
 ];
@@ -35,6 +41,29 @@ export function findTool(name: string): ToolDefinition | undefined {
 
 export function availableTools(backend: Backend): ToolDefinition[] {
   return TOOLS.filter((tool) => !tool.available || tool.available(backend));
+}
+
+/** Whether a tool's module is off in this project. Core tools are never off. */
+export function toolModuleOff(tool: Pick<ToolDefinition, "module">, config: KonductorConfig | null): boolean {
+  return Boolean(tool.module && config && !isModuleEnabled(config.modules, tool.module));
+}
+
+/**
+ * The project's configuration for module checks, or null when this identity cannot
+ * read it; the host enforces the same check on its side for remote backends.
+ */
+export async function moduleConfig(backend: Backend): Promise<KonductorConfig | null> {
+  try {
+    return await backend.getConfig();
+  } catch {
+    return null;
+  }
+}
+
+/** Tools listed to agents in this project: available ones whose module is on. */
+export async function projectTools(backend: Backend): Promise<ToolDefinition[]> {
+  const config = await moduleConfig(backend);
+  return availableTools(backend).filter((tool) => !toolModuleOff(tool, config));
 }
 
 /** Tool name to required capability, for audit and documentation. */
