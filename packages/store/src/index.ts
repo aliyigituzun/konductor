@@ -33,3 +33,4 @@ export * from "./memory.js";
 export * from "./approvals.js";
 export * from "./offboarding.js";
 export * from "./github.js";
+export * from "./modules.js";

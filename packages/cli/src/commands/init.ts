@@ -9,7 +9,8 @@ import {
   defaultPromptPack,
   reconcileInternalProfileTokens,
 } from "@konductor/store";
-import { AgentPolicySettingsSchema, ProjectGitHubSettingsSchema, MemorySettingsSchema, type KonductorConfig } from "@konductor/schema";
+import { AgentPolicySettingsSchema, ProjectGitHubSettingsSchema,
+  defaultProjectModules, MemorySettingsSchema, type KonductorConfig } from "@konductor/schema";
 import { resolveAdapter, resolveAdapterBinary, setupAdapter } from "@konductor/agents";
 import { fmt, header } from "../ui/format.js";
 
@@ -115,6 +116,7 @@ export async function runInit(args: string[]): Promise<void> {
     memory: MemorySettingsSchema.parse({}),
     agent_policy: AgentPolicySettingsSchema.parse({}),
     github: ProjectGitHubSettingsSchema.parse({}),
+    modules: defaultProjectModules(),
   };
   await writeConfig(cwd, config);
 

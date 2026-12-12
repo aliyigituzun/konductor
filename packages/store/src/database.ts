@@ -17,7 +17,7 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA foreign_keys = ON");
     const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-    if (version > 13) throw new Error(`Unsupported Konductor database version ${version}: ${path}`);
+    if (version > 14) throw new Error(`Unsupported Konductor database version ${version}: ${path}`);
     if (version < 1) db.transaction(() => {
       db.exec(`
         CREATE TABLE IF NOT EXISTS imports (source TEXT PRIMARY KEY);
@@ -331,6 +331,20 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
         );
         CREATE INDEX IF NOT EXISTS github_deliveries_received ON github_deliveries(received_at);
         PRAGMA user_version = 13;
+      `);
+    }).immediate();
+    // Modules. Which module migrations a project has run; the migrations themselves
+    // live with each module (`modules.ts`) and run when the module is switched on.
+    if (version < 14) db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS module_migrations (
+          project_id TEXT NOT NULL,
+          module_id TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          applied_at INTEGER NOT NULL,
+          PRIMARY KEY(project_id, module_id, version)
+        );
+        PRAGMA user_version = 14;
       `);
     }).immediate();
     if (path === GLOBAL_DATABASE) grantAccountPermissions(db);

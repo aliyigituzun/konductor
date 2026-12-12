@@ -1,4 +1,5 @@
 import { ProjectGitHubSettingsSchema } from "./github.js";
+import { ProjectModulesSchema } from "./modules.js";
 import { z } from "zod";
 import { AssetManagerConfigSchema } from "./assets.js";
 import { EnvironmentKindSchema } from "./environment.js";
@@ -189,7 +190,10 @@ export const KonductorConfigSchema = z.object({
   host: HostConfigSchema.optional(),
   assets: AssetManagerConfigSchema.optional(),
   preview: PreviewConfigSchema.optional(),
+  /** Superseded by `modules`; still read so old files migrate. */
   features: ProjectFeatureFlagsSchema.optional(),
+  /** Which modules are on in this project, and their settings (`modules.<id>`). */
+  modules: ProjectModulesSchema.optional(),
   /** Project memory: consolidation cadence, consolidation profile, digest size. */
   memory: MemorySettingsSchema.default({}),
   /** Server mode: action-class tiers, approval timing, and budgets for instance agents. */

@@ -293,7 +293,7 @@ test("a failed transaction preserves committed state and newer database versions
     expect(db.query("SELECT * FROM documents").all()).toEqual([]);
   });
   const db = new Database(path);
-  db.exec("PRAGMA user_version = 14");
+  db.exec("PRAGMA user_version = 15");
   db.close();
   expect(() => withDatabase(path, () => null)).toThrow("Unsupported Konductor database version");
 });

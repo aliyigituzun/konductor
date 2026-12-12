@@ -23,3 +23,4 @@ export * from "./approvals.js";
 export * from "./github.js";
 export * from "./errors.js";
 export * from "./profile-policy.js";
+export * from "./modules.js";
