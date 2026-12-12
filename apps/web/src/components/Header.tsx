@@ -11,7 +11,7 @@ import { ChevronDownIcon } from "./icons.js";
 import "./Header.css";
 
 export function Header() {
-  const { projectName, projectFeatures, activeProfile, needYouCount } = useContext(AppContext);
+  const { projectName, projectModules, activeProfile, needYouCount } = useContext(AppContext);
   const location = useLocation();
   const navigate = useNavigate();
   const match = useMatch("/project/:id");
@@ -23,7 +23,7 @@ export function Header() {
   const legacy = migrateTabParams(searchParams);
   const activeTab = (isFeatureCategoryPage ? "plan" : (legacy?.get("tab") ?? searchParams.get("tab") ?? "now")) as DashboardTabId;
   const isProjectPage = !!projectId;
-  const tabs = DASHBOARD_TABS.filter((tab) => isTabEnabled(tab.id, features, projectFeatures));
+  const tabs = DASHBOARD_TABS.filter((tab) => isTabEnabled(tab.id, features, projectModules));
 
   if (location.pathname.startsWith("/review/")) return null;
 

@@ -1,3 +1,4 @@
+import type { ModuleId, ModuleManifest } from "@konductor/schema";
 import type { ConnectionModels, HarnessCapabilities, ModelListSource, ModelOption, ReasoningEffort, SshAccess } from "@konductor/schema";
 import { ApiError, apiErrorFromResponse, apiFetch, type ApiErrorPayload } from "./errors.js";
 import type {
@@ -1356,26 +1357,54 @@ export async function saveHostFeatureFlags(features: FeatureFlags): Promise<Feat
   return state.settings.features;
 }
 
-const DEFAULT_PROJECT_FEATURE_FLAGS: ProjectFeatureFlags = {
-  wiki_enabled: true,
-  assets_enabled: true,
-  reviews_enabled: true,
+
+// ---- modules ---------------------------------------------------------------
+
+/** One module as `/api/projects/:id/modules` lists it. */
+export type ProjectModuleEntry = ModuleManifest & {
+  enabled: boolean;
+  settings: Record<string, unknown>;
+  schema_version: number;
+  compatible: boolean;
 };
 
-export async function fetchProjectFeatureFlags(projectId: string): Promise<ProjectFeatureFlags> {
-  const project = await fetchProject(projectId);
-  return project.config?.features ?? DEFAULT_PROJECT_FEATURE_FLAGS;
+export async function fetchProjectModules(projectId: string): Promise<ProjectModuleEntry[]> {
+  const result = await requestJson<{ modules: ProjectModuleEntry[] }>(
+    `/api/projects/${encodeURIComponent(projectId)}/modules`, undefined, "Failed to load modules",
+  );
+  return result.modules;
 }
 
-/** Per-project wiki/assets/reviews toggles, stored in that project's konductor.config.json. */
-export async function saveProjectFeatureFlags(
-  projectId: string,
-  features: ProjectFeatureFlags,
-): Promise<ProjectFeatureFlags> {
-  const result = await requestJson<{ features: ProjectFeatureFlags }>(`/api/project/${projectId}/config/features`, {
+/** Switch a module on or off in one project. */
+export async function setProjectModuleEnabled(projectId: string, moduleId: ModuleId, enabled: boolean): Promise<ProjectModuleEntry> {
+  return requestJson<ProjectModuleEntry>(`/api/projects/${encodeURIComponent(projectId)}/modules/${moduleId}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(features),
-  }, "Failed to save project feature settings");
-  return result.features;
+    body: JSON.stringify({ enabled }),
+  }, "Failed to switch the module");
+}
+
+export type UsageTotals = {
+  sessions: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  cost_usd: number;
+  sessions_without_cost: number;
+};
+
+/** The Usage module's report for one month. */
+export type UsageReport = {
+  project_id: string;
+  period: string;
+  totals: UsageTotals;
+  by_profile: Array<UsageTotals & { profile_id: string | null }>;
+  by_model: Array<UsageTotals & { model: string | null }>;
+  budget: { monthly_usd: number | null; state: "none" | "ok" | "warning" | "over"; remaining_usd: number | null };
+};
+
+export async function fetchUsageReport(projectId: string, period?: string): Promise<UsageReport> {
+  const query = period ? `?period=${encodeURIComponent(period)}` : "";
+  return requestJson<UsageReport>(`/api/projects/${encodeURIComponent(projectId)}/m/usage/report${query}`, undefined, "Failed to load usage");
 }

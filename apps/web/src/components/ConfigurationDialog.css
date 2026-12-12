@@ -31,6 +31,7 @@
 .cfg__toggle-row { min-height: 64px; padding: 10px 12px; display: flex; align-items: center; justify-content: space-between; gap: 20px; border: 1px solid var(--border-subtle); border-radius: var(--radius); cursor: pointer; }
 .cfg__toggle-row span { display: grid; gap: 2px; }
 .cfg__toggle-row strong { font-size: 14px; }
+.cfg__toggle-row .cfg__warn { color: var(--warning); }
 .cfg__toggle-row small { color: var(--text-secondary); font-size: 13px; }
 .cfg__toggle-row input { width: 36px; height: 20px; accent-color: var(--accent); }
 .cfg__panel { border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: 16px; display: grid; gap: 14px; }
