@@ -1408,3 +1408,39 @@ export async function fetchUsageReport(projectId: string, period?: string): Prom
   const query = period ? `?period=${encodeURIComponent(period)}` : "";
   return requestJson<UsageReport>(`/api/projects/${encodeURIComponent(projectId)}/m/usage/report${query}`, undefined, "Failed to load usage");
 }
+
+// ---- repositories ------------------------------------------------------------
+
+/** One repository as `/api/projects/:id/repositories` lists it; `primary` is the project's own. */
+export type ProjectRepositoryListing = {
+  id: string;
+  path: string;
+  default_branch: string;
+  description: string;
+  resolved_path: string;
+  primary: boolean;
+  exists: boolean;
+};
+
+const repositoriesUrl = (projectId: string, id?: string) =>
+  `/api/projects/${encodeURIComponent(projectId)}/repositories${id ? `/${encodeURIComponent(id)}` : ""}`;
+
+export async function fetchProjectRepositories(projectId: string): Promise<ProjectRepositoryListing[]> {
+  return (await requestJson<{ repositories: ProjectRepositoryListing[] }>(repositoriesUrl(projectId), undefined, "Failed to load repositories")).repositories;
+}
+
+export async function saveProjectRepository(
+  projectId: string,
+  repository: { id: string; path: string; default_branch?: string; description?: string },
+): Promise<ProjectRepositoryListing[]> {
+  const { id, ...body } = repository;
+  return (await requestJson<{ repositories: ProjectRepositoryListing[] }>(repositoriesUrl(projectId, id), {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  }, "Failed to save the repository")).repositories;
+}
+
+export async function removeProjectRepository(projectId: string, id: string): Promise<ProjectRepositoryListing[]> {
+  return (await requestJson<{ repositories: ProjectRepositoryListing[] }>(repositoriesUrl(projectId, id), { method: "DELETE" }, "Failed to remove the repository")).repositories;
+}

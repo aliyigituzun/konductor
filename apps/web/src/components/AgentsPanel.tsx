@@ -95,7 +95,7 @@ interface AgentsPanelProps {
 function emptyLaunchDraft(): LaunchDraft {
   return {
     profileId: "", mode: "single", maxSubagents: "", subagentModel: "", model: "", slug: "", prompt: "", packIds: [], phaseId: "", todoIds: [], featureItemIds: [],
-    environmentKind: "", transport: "auto", visibility: "project",
+    environmentKind: "", repositoryId: "", transport: "auto", visibility: "project",
     effort: "", maxBudgetUsd: "", maxTurns: "",
   };
 }
@@ -406,6 +406,7 @@ export function AgentsPanel({
       subagentModel: current.subagentModel,
       model: current.model,
       environmentKind: current.environmentKind,
+      repositoryId: current.repositoryId,
       transport: current.transport,
       visibility: current.visibility,
       effort: current.effort,
@@ -442,6 +443,7 @@ export function AgentsPanel({
         const created = await atLeast(START_HOLD_MS, createSession(projectId, {
           ...request,
           ...(launch.environmentKind ? { environment_kind: launch.environmentKind } : {}),
+          ...(launch.repositoryId ? { repository_id: launch.repositoryId } : {}),
           ...(launch.transport !== "auto" ? { transport: launch.transport } : {}),
           ...(authEnabled ? { visibility: launch.visibility } : {}),
           ...(launch.slug.trim() ? { title: launch.slug.trim() } : {}),
@@ -673,7 +675,7 @@ export function AgentsPanel({
             settingUpAdapter={settingUpAdapter}
             onSetupAdapter={(adapterId) => void handleSetupAdapter(adapterId)}
             onOpenConfiguration={() => openConfiguration("profiles")}
-            {...(sessionsSupported ? { sessionOptions: { providers, defaultEnvironment, showVisibility: authEnabled } } : {})}
+            {...(sessionsSupported ? { sessionOptions: { providers, defaultEnvironment, showVisibility: authEnabled, repositories: config?.repositories ?? [] } } : {})}
           />
         </div>
         {sessionsSupported === null ? (

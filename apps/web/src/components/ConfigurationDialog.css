@@ -128,3 +128,8 @@
 .cfg__copy-line { display: flex; gap: 8px; align-items: center; min-width: 0; }
 .cfg__copy-line code { flex: 1; min-width: 0; }
 .cfg__user-actions { display: flex; gap: 6px; }
+
+.cfg__repos td { vertical-align: top; }
+.cfg__repos td small { display: block; color: var(--text-secondary); font-size: 12px; margin-top: 2px; }
+.cfg__repos code { font-size: 12px; word-break: break-all; }
+.cfg__repos .cfg__warn { color: var(--warning); }
