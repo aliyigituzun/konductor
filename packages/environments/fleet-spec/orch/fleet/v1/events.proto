@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package orch.fleet.v1;
+
+import "google/protobuf/struct.proto";
+import "google/protobuf/timestamp.proto";
+import "orch/fleet/v1/common.proto";
+
+// What a fleet message is about; the topology view colours packets by it.
+enum MessageType {
+  MESSAGE_TYPE_UNSPECIFIED = 0;
+  MESSAGE_TYPE_TASK_DISPATCH = 1;
+  MESSAGE_TYPE_SESSION_EVENT = 2;
+  MESSAGE_TYPE_PREVIEW = 3;
+  MESSAGE_TYPE_APPROVAL = 4;
+  MESSAGE_TYPE_AGENT_MESSAGE = 5;
+  MESSAGE_TYPE_HEARTBEAT = 6;
+  MESSAGE_TYPE_PRESENCE = 7;
+  MESSAGE_TYPE_CONTROL = 8;
+}
+
+// One message in the fleet event log. Every message carries enough to draw it as
+// a packet: who sent it, where it is going, which hops it took, when, and which
+// session and task it belongs to.
+message FleetEvent {
+  // Strictly increasing per ruler.
+  uint64 seq = 1;
+  google.protobuf.Timestamp time = 2;
+  MessageType type = 3;
+  Endpoint from = 4;
+  Endpoint to = 5;
+  repeated Hop hops = 6;
+  TraceContext trace = 7;
+  string task_id = 8;
+  // Konductor's session id, when the task came from Konductor.
+  string session_id = 9;
+  string project_id = 10;
+  // A short line for lists: "dispatch task t_12 to studio-mac".
+  string summary = 11;
+  google.protobuf.Struct payload = 12;
+}
+
+message EventFilter {
+  repeated MessageType types = 1;
+  string node_id = 2;
+  string task_id = 3;
+  string session_id = 4;
+  string project_id = 5;
+}

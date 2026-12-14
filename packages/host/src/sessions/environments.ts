@@ -41,12 +41,13 @@ export class EnvironmentManager {
    * `repoPath` is always the project's own repository; an environment for another
    * project repository (`spec.repository_id`) checks that one out instead.
    */
-  private async context(record: Pick<EnvironmentRecord, "id" | "spec">, projectRepoPath: string): Promise<ProvisionContext> {
+  private async context(record: Pick<EnvironmentRecord, "id" | "spec">, projectRepoPath: string, sessionId: string | null = null): Promise<ProvisionContext> {
     const repoPath = record.spec.repository_id
       ? repositoryPath(projectRepoPath, (await readConfig(projectRepoPath))?.repositories, record.spec.repository_id) ?? projectRepoPath
       : projectRepoPath;
     return {
       id: record.id,
+      session_id: sessionId,
       spec: record.spec,
       repo_path: repoPath,
       repo_remote_url: this.registry.get(record.spec.kind).capabilities.remote ? await remoteUrl(repoPath) : null,
@@ -61,13 +62,18 @@ export class EnvironmentManager {
   }
 
   /** Create an environment record and provision it. Failures are recorded on the record. */
-  async provision(projectId: string, repoPath: string, specInput: Partial<EnvironmentSpec> & { kind: EnvironmentKind }): Promise<{ record: EnvironmentRecord; handle: EnvironmentHandle }> {
+  async provision(
+    projectId: string,
+    repoPath: string,
+    specInput: Partial<EnvironmentSpec> & { kind: EnvironmentKind },
+    opts: { sessionId?: string | null } = {},
+  ): Promise<{ record: EnvironmentRecord; handle: EnvironmentHandle }> {
     const spec = EnvironmentSpecSchema.parse({ ...specInput, project_id: projectId });
     const provider = this.registry.get(spec.kind);
     const created = await createEnvironment({ project_id: projectId, kind: spec.kind, spec, external_id: null, workdir: null });
     let handle: EnvironmentHandle;
     try {
-      handle = await provider.provision(await this.context(created, repoPath));
+      handle = await provider.provision(await this.context(created, repoPath, opts.sessionId ?? null));
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       await updateEnvironment(created.id, { state: "failed", last_error: message });

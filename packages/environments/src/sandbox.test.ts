@@ -452,7 +452,7 @@ describe("managed provider", () => {
 describe("registry", () => {
   test("has a provider for every kind", () => {
     const registry = createEnvironmentRegistry();
-    expect(registry.list().map((p) => p.kind).sort()).toEqual(["daytona", "docker", "e2b", "local", "managed", "modal", "worktree"]);
+    expect(registry.list().map((p) => p.kind).sort()).toEqual(["daytona", "docker", "e2b", "fleet", "local", "managed", "modal", "worktree"]);
     expect(registry.get("docker").capabilities.takeover).toBe(true);
     expect(registry.get("e2b").capabilities.remote).toBe(true);
   });

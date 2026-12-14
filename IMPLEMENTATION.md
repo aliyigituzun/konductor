@@ -385,10 +385,17 @@ CLI (`konductor agent start`), and consolidation. For each launch it:
 2. picks the environment kind: launch request, else profile `environment`, else the
    instance's `default_environment` once the instance is configured, else
    `worktree` when the request or profile asks for one, else `local`. Remote kinds
-   (`e2b`, `daytona`, `modal`, `managed`) are refused with `PUBLIC_URL_REQUIRED`
+   (`e2b`, `daytona`, `modal`, `managed`, `fleet`) are refused with `PUBLIC_URL_REQUIRED`
    when the instance has no `public_url`;
 3. provisions the environment through `@konductor/environments` and persists its
-   record (`environments.ts`);
+   record (`environments.ts`). A `fleet` environment is a `workspace` task on the
+   orchestrator's ruler (settings `environments.fleet`: ruler URL and the folder
+   `orch-ruler operator` wrote). The ruler places it on a machine, which checks the
+   branch out and holds it; the transport's harness then runs there through
+   `Ruler.Process`, stdio streamed through the ruler. The task carries the session
+   id, so fleet events share the session's trace. The protocol is the
+   orchestrator's spec, copied into `packages/environments/fleet-spec` by
+   `scripts/sync-fleet-spec.sh`;
 4. selects the transport: launch request or profile pin, else the manifest's
    structured transports in order, else `tmux`. `managed` environments always use
    `managed_agents`;
@@ -621,7 +628,7 @@ branch from the session view (`POST /api/sessions/:id/push`), bound the same way
 protected branches are refused.
 
 **Environments, budgets, and launches.** Members launch only isolated
-environments (`docker`, `e2b`, `daytona`, `modal`, `managed`); `local` and
+environments (`docker`, `e2b`, `daytona`, `modal`, `managed`, `fleet`); `local` and
 `worktree` on a server need an administrator or `agents.remote.host_environments`
 plus an `environment.host` approval. `permission_mode: bypass` is refused outside
 isolated environments. A launch that picks another provider or model than its

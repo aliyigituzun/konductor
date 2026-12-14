@@ -1,0 +1,89 @@
+syntax = "proto3";
+
+package orch.fleet.v1;
+
+import "google/protobuf/timestamp.proto";
+import "orch/fleet/v1/common.proto";
+
+enum Isolation {
+  ISOLATION_UNSPECIFIED = 0;
+  ISOLATION_WORKTREE = 1;
+  ISOLATION_CONTAINER = 2;
+  // Only a vendor-hosted sandbox will do.
+  ISOLATION_MANAGED = 3;
+}
+
+// What a task needs. Placement weighs fit, availability, locality and cost.
+message TaskRequirements {
+  // Repository URL; a node that has it cloned wins on locality.
+  string repo = 1;
+  string branch = 2;
+  // Capability tags the node must have: docker, unity-6, gpu, claude-code.
+  repeated string needs = 3;
+  Isolation isolation = 4;
+  // Expected length in minutes; long runs prefer always-on workers.
+  uint32 expected_minutes = 5;
+  // Whether the task can be checkpointed and moved (resume and fork).
+  bool resumable = 6;
+  // Kind of work for task scores: build, test, asset, local-model.
+  string kind = 7;
+  // A cap on managed-agent spend for this task, USD; 0 means the fleet budget.
+  double max_spend_usd = 8;
+}
+
+enum TaskState {
+  TASK_STATE_UNSPECIFIED = 0;
+  TASK_STATE_QUEUED = 1;
+  TASK_STATE_PLACED = 2;
+  TASK_STATE_RUNNING = 3;
+  TASK_STATE_PAUSED = 4;
+  TASK_STATE_MOVING = 5;
+  TASK_STATE_DONE = 6;
+  TASK_STATE_FAILED = 7;
+  TASK_STATE_CANCELLED = 8;
+}
+
+// One agent session to run somewhere in the fleet.
+message Task {
+  string id = 1;
+  // The client's own id for it (Konductor's session id).
+  string client_session_id = 2;
+  // claude-code, codex, shell, managed:anthropic, ... or `workspace`: no
+  // harness, only the folder, held until the task is cancelled. A client then
+  // runs its own processes in it with Ruler.Process.
+  string harness = 3;
+  string prompt = 4;
+  TaskRequirements requirements = 5;
+  TaskState state = 6;
+  string node_id = 7;
+  TraceContext trace = 8;
+  // Where it was placed and why, for the inspector.
+  PlacementDecision placement = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+  // Environment for the session; secrets go by reference, never by value.
+  map<string, string> env = 12;
+  // Name of the credential to use: a member's harness login on their own
+  // machine, or a space API key through the model proxy on a shared one.
+  string credential_ref = 13;
+  // The task's folder on its node, once it is running.
+  string workdir = 14;
+}
+
+message CandidateScore {
+  string node_id = 1;
+  double fit = 2;
+  double availability = 3;
+  double locality = 4;
+  double cost = 5;
+  double total = 6;
+  // Why it was ruled out; empty when eligible.
+  string excluded = 7;
+}
+
+message PlacementDecision {
+  string node_id = 1;
+  // Manual placement (drag onto a machine, `orch place`) skips scoring.
+  bool manual = 2;
+  repeated CandidateScore candidates = 3;
+}

@@ -12,7 +12,7 @@ import type { ActionClass, EnvironmentKind } from "@konductor/schema";
 
 export type HarnessAction = { class: ActionClass; target: string | null; summary: string | null };
 
-const ISOLATED: ReadonlySet<EnvironmentKind> = new Set(["docker", "e2b", "daytona", "modal", "managed"]);
+const ISOLATED: ReadonlySet<EnvironmentKind> = new Set(["docker", "e2b", "daytona", "modal", "managed", "fleet"]);
 
 export function isIsolatedEnvironment(kind: EnvironmentKind | null | undefined): boolean {
   return Boolean(kind && ISOLATED.has(kind));

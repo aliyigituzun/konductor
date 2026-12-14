@@ -126,6 +126,14 @@ export function EnvironmentsSettings() {
         <SecretField label="Anthropic API key" saved={Boolean(settings.managed.api_key_secret_ref)} value={credentials.managed ?? ""} onChange={(value) => setCredential("managed", value)} />
       </ProviderPanel>
 
+      <ProviderPanel title="Fleet" enabled={settings.fleet.enabled} onToggle={(enabled) => patch("fleet", { enabled })}>
+        <label className="k-field"><span className="k-label">Ruler URL</span><input className="k-input k-mono" type="url" placeholder="https://ruler.tailnet.ts.net:7443" value={settings.fleet.ruler_url ?? ""} onChange={(event) => patch("fleet", { ruler_url: event.target.value || null })} /></label>
+        <label className="k-field"><span className="k-label">Certificate folder</span><input className="k-input k-mono" placeholder="~/.konductor/fleet" value={settings.fleet.certs_dir ?? ""} onChange={(event) => patch("fleet", { certs_dir: event.target.value || null })} /></label>
+        <label className="k-field"><span className="k-label">Machines must have</span><input className="k-input k-mono" placeholder="claude-code, docker" value={settings.fleet.needs.join(", ")} onChange={(event) => patch("fleet", { needs: event.target.value.split(",").map((tag) => tag.trim()).filter(Boolean) })} /></label>
+        <label className="k-field"><span className="k-label">Expected session length (minutes)</span><input className="k-input" type="number" min={1} value={settings.fleet.expected_minutes} onChange={(event) => patch("fleet", { expected_minutes: Math.max(1, Number(event.target.value) || 1) })} /></label>
+        <label className="k-field"><span className="k-label">Shared machines</span><select className="k-select" value={settings.fleet.allow_shared ? "idle" : "never"} onChange={(event) => patch("fleet", { allow_shared: event.target.value === "idle" })}><option value="idle">Use while idle</option><option value="never">Never</option></select></label>
+      </ProviderPanel>
+
       <section className="cfg__panel">
         <h3>Git access</h3>
         <SecretField label="Deploy token for remote environments" saved={Boolean(settings.git_token_secret_ref)} value={credentials.git_token ?? ""} onChange={(value) => setCredential("git_token", value)} />
