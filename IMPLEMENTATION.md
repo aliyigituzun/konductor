@@ -986,6 +986,13 @@ Project movement must change registry membership only, never silently copy or de
 repositories. The profile switcher must stay off project, agent, asset, and review
 screens.
 
+## Task Templates and Persistent Agents
+
+Task templates (`konductor/tasks/<id>.yaml`) are versioned, typed task packages that
+each run pins. Persistent agents are named agents that members talk to in Telegram or
+Slack, through bots the customer owns. The details are in
+[PERSISTENT_AGENTS_IMPLEMENTATION.md](./PERSISTENT_AGENTS_IMPLEMENTATION.md).
+
 ## Next Work
 
 Konductor v2's remaining items are in [KONDUCTOR_V2_IMPLEMENTATION.md](./KONDUCTOR_V2_IMPLEMENTATION.md);

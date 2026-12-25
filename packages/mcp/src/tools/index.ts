@@ -7,11 +7,13 @@ import type { ToolDefinition } from "./define.js";
 import { memoryTools } from "./memory.js";
 import { sessionTools } from "./sessions.js";
 import { statusTools } from "./status.js";
+import { taskTools } from "./tasks.js";
 import { todoTools } from "./todos.js";
 import { usageTools } from "./usage.js";
 
 export * from "./define.js";
 export { CONSOLIDATION_PROFILE_ID } from "./memory.js";
+export { TASK_REPORT_TOOL } from "./tasks.js";
 
 /**
  * Every Konductor MCP tool, in the order agents see them. A new tool family is one
@@ -31,6 +33,7 @@ export const TOOLS: ToolDefinition[] = [
   ...usageTools,
   ...sessionTools,
   ...approvalTools,
+  ...taskTools,
 ];
 
 const BY_NAME = new Map(TOOLS.map((tool) => [tool.name, tool]));

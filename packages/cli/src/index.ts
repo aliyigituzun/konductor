@@ -23,6 +23,7 @@ import { runTokens } from "./commands/tokens.js";
 import { runPorts } from "./commands/ports.js";
 import { runPreview } from "./commands/preview.js";
 import { runApprovals } from "./commands/approvals.js";
+import { runAgents, runBots, runTasks } from "./commands/agents.js";
 import { runGitHub } from "./commands/github.js";
 import { runModules } from "./commands/modules.js";
 import { runRepos } from "./commands/repos.js";
@@ -71,6 +72,12 @@ ${fmt.bold("Commands:")}
   adapters setup    Prepare isolated MCP config for an agent harness
   approvals list    Agent requests waiting for a person (show, approve, deny;
                     --remote <name>)
+  persistent list   Persistent agents in chat (create, show, set, schedule, bot,
+                    test, publish, pause, resume, suspend, retire, rollback, runs)
+  bots list         Telegram bots and Slack apps agents speak through (telegram,
+                    slack, slack-manifest, link, links, set, disable, remove)
+  tasks list        Task templates in konductor/tasks (starters, init, run, runs,
+                    show, stop, eval)
   github status     GitHub App, connected repos, webhook deliveries (resync,
                     link <owner/name>, unlink, app)
   tokens list       List internal and external access identities
@@ -217,6 +224,15 @@ async function main() {
     case "approval":
     case "approvals":
       await runApprovals(rest);
+      break;
+    case "persistent":
+      await runAgents(rest);
+      break;
+    case "bots":
+      await runBots(rest);
+      break;
+    case "tasks":
+      await runTasks(rest);
       break;
     case "github":
       await runGitHub(rest);

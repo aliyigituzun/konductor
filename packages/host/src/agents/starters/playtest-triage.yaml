@@ -1,0 +1,27 @@
+id: playtest-triage
+version: 1.0.0
+owner: change-me
+title: Playtest triage
+description: Turn raw playtest feedback into deduplicated, quoted to-dos and a summary page.
+instructions: |
+  Read every piece of feedback for the build. Group reports that describe the same
+  problem, rank groups by how many players hit them and how badly, and create one
+  to-do per group that is not already an open to-do. Quote the players in each
+  to-do. Then write a short summary page for the build.
+inputs:
+  build: { type: string, required: true, description: build name or number }
+  feedback: { type: files, required: true, accept: [csv, txt, md], description: playtest notes or survey export }
+skills: [playtest-triage]
+tools: [konductor.todos.create, konductor.features.read, konductor.context.read, Read]
+environment: local
+approvals: { konductor.todos.create: requester }
+outputs: [todo, doc_page, chat_message]
+checks:
+  - every to-do links at least one feedback quote
+  - no duplicate of an open to-do
+triggers: [command:/triage, upload:feedback]
+budget: { usd: 2, minutes: 15 }
+mode: gated
+changelog:
+  - { version: 1.0.0, note: Starter template. }
+evals: []

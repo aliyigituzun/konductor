@@ -15,6 +15,7 @@ import {
   isAuthenticationRequired,
   listPreviews,
   readGlobalRunSummary,
+  readInstanceSettings,
   readRunLog,
   resolveAuthSession,
   writeHostState,
@@ -45,6 +46,8 @@ import { MemoryConsolidator } from "./memory/consolidation.js";
 import { ApprovalService } from "./approvals/service.js";
 import { readHeadCommit } from "./approvals/executors.js";
 import { createApprovalRoutes } from "./approvals/routes.js";
+import { AgentRuntime } from "./agents/runtime.js";
+import { createAgentRoutes } from "./agents/routes.js";
 
 type TerminalSocketData = { kind: "terminal"; runId: string };
 /** Interactive takeover terminal: keystrokes from a remote `konductor session attach`. */
@@ -154,12 +157,30 @@ const supervisor = new SessionSupervisor({
   cliScript: CLI_SCRIPT,
   emitTerminal,
   onFleetChange: () => scheduleIdleShutdown(),
+  // Persistent agents and task runs keep their tool rules when a session resumes.
+  sessionPermissions: (sessionId) => agentRuntime.sessionPermissions(sessionId),
+  sessionPermissionMode: (sessionId) => agentRuntime.sessionPermissionMode(sessionId),
 });
 const consolidator = new MemoryConsolidator(supervisor);
 const sessionStreams = createSessionStreams(supervisor);
 approvals.attach(supervisor);
 const hostRoutes = createHostRoutes({ supervisor, environments, consolidator, json, jsonError });
 const approvalRoutes = createApprovalRoutes({ service: approvals, supervisor, json, jsonError });
+// Persistent agents: chat bots, task templates and runs, schedules.
+const agentRuntime: AgentRuntime = new AgentRuntime({
+  supervisor,
+  approvals,
+  dashboardUrl: () => {
+    try {
+      const settings = readInstanceSettings();
+      if (settings.public_url) return settings.public_url;
+    } catch {
+      // No instance settings yet: a local host.
+    }
+    return `http://127.0.0.1:${PORT}`;
+  },
+});
+const agentRoutes = createAgentRoutes({ runtime: agentRuntime, json, jsonError });
 setActionControl({
   request: (identity, input) => approvals.requestAction({
     token_id: identity.token_id,
@@ -184,13 +205,14 @@ function scheduleIdleShutdown(): void {
     return;
   }
   // A live preview keeps the host up too: its ready/liveness polling has no other home.
-  if (supervisor.size > 0 || previewManager.liveCount() > 0) {
+  // So does a listening chat bot: persistent agents must answer when people write.
+  if (supervisor.size > 0 || previewManager.liveCount() > 0 || agentRuntime.active) {
     idleShutdownTimer = null;
     return;
   }
   idleShutdownTimer = setTimeout(() => {
     idleShutdownTimer = null;
-    if (supervisor.size === 0 && previewManager.liveCount() === 0) void shutdownHost();
+    if (supervisor.size === 0 && previewManager.liveCount() === 0 && !agentRuntime.active) void shutdownHost();
   }, HOST_IDLE_TIMEOUT_MS);
 }
 
@@ -386,6 +408,8 @@ async function handleRequest(req: Request, serverRef: Bun.Server<SocketData>): P
         .catch(jsonError);
     }
 
+    const agentRouted = await agentRoutes.handle(req, url);
+    if (agentRouted) return agentRouted;
     const approvalRouted = await approvalRoutes.handle(req, url);
     if (approvalRouted) return approvalRouted;
     const routed = await hostRoutes.handle(req, url);
@@ -566,6 +590,7 @@ const server = Bun.serve<SocketData>({
 
 async function shutdownHost(): Promise<void> {
   consolidator.stop();
+  await agentRuntime.stop().catch(() => {});
   approvals.stop();
   await supervisor.shutdown().catch(() => {});
   await mcpHttp.closeAll().catch(() => {});
@@ -585,5 +610,8 @@ await supervisor.adopt();
 await previewManager.adopt();
 consolidator.start();
 await approvals.start();
+await agentRuntime.start().catch((error) => {
+  process.stderr.write(`[konductor host] persistent agents did not start: ${error instanceof Error ? error.message : String(error)}\n`);
+});
 scheduleIdleShutdown();
 process.stderr.write(`[konductor host] listening on ${HOSTNAME}:${PORT}\n`);

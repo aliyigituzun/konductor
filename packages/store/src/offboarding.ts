@@ -1,3 +1,4 @@
+import { removeChatLinksForUser } from "./persistent-agents.js";
 import type { ApprovalRequest, Session } from "@konductor/schema";
 import { listApprovals, resolveApprovalRecord } from "./approvals.js";
 import { recordTokenAuditEvent, revokeSessionTokens, revokeUserTokens } from "./access-tokens.js";
@@ -24,6 +25,8 @@ export async function offboardUserRecords(userId: string, admin: { user_id: stri
     const updated = await updateSession(session.id, { owner_user_id: admin.user_id });
     if (updated) sessions.push(updated);
   }
+  // Their chat accounts stop speaking for them at once.
+  await removeChatLinksForUser(userId).catch(() => 0);
   const cancelled: ApprovalRequest[] = [];
   for (const approval of await listApprovals({ status: "pending", limit: 1000 })) {
     if (approval.on_behalf_of_user_id !== userId) continue;

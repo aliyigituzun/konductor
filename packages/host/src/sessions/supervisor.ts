@@ -222,6 +222,13 @@ export type SupervisorOptions = {
   containerized?: () => boolean;
   /** Server-mode ownership and approvals. */
   policy?: SessionPolicy;
+  /**
+   * Standing permission rules for a session whose run was not started with
+   * `autoPermission` (a persistent agent's chat session after a resume).
+   */
+  sessionPermissions?: (sessionId: string) => AutoPermission | null;
+  /** Permission mode a resumed session must keep instead of its profile's. */
+  sessionPermissionMode?: (sessionId: string) => PermissionMode | null;
 };
 
 export type LaunchExtras = {
@@ -912,7 +919,8 @@ export class SessionSupervisor {
       const payload = event.payload;
       if (payload.type === "permission.requested") {
         live.pending.set(payload.request_id, { ...payload, seq: event.seq });
-        const decision = live.autoPermission?.(payload) ?? null;
+        const auto = live.autoPermission ?? this.options.sessionPermissions?.(live.sessionId) ?? null;
+        const decision = auto?.(payload) ?? null;
         if (decision) {
           live.answeredBy.set(payload.request_id, "konductor");
           void live.transport.respondPermission(payload.request_id, decision).catch(() => {});
@@ -1405,7 +1413,7 @@ export class SessionSupervisor {
       mcp_servers: profile.default_mcp !== false && input.kind !== "tmux"
         ? this.mcpServers(environment.record.kind, session.project_id, repoPath, identity.token, env)
         : {},
-      permission_mode: profile.permission_mode ?? "ask",
+      permission_mode: this.options.sessionPermissionMode?.(session.id) ?? profile.permission_mode ?? "ask",
       resume_harness_session_id: resumeHarness,
       fork: input.fork ?? false,
       run_kind: input.runKind,

@@ -1,0 +1,27 @@
+id: release-notes
+version: 1.0.0
+owner: change-me
+title: Release notes
+description: Write player-facing release notes from merged work since the last release.
+instructions: |
+  Collect what changed between the two refs from commits, finished to-dos and
+  features. Write notes for players, not developers: group by what players will
+  notice, leave out internal work, and keep each line to one sentence.
+inputs:
+  from: { type: string, required: true, description: last release tag or commit }
+  to: { type: string, default: HEAD, description: ref to release }
+  audience: { type: enum, options: [players, testers, internal], default: players }
+skills: [release-notes]
+tools: [Read, Grep, Glob, Bash, konductor.features.read, konductor.context.read]
+environment: local
+approvals: {}
+outputs: [doc_page, chat_message]
+checks:
+  - every line describes something a player can notice
+  - no internal ticket ids or branch names
+triggers: [command:/notes, schedule:0 9 * * 1, manual]
+budget: { usd: 1, minutes: 10 }
+mode: gated
+changelog:
+  - { version: 1.0.0, note: Starter template. }
+evals: []
