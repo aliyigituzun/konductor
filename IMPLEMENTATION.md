@@ -401,7 +401,9 @@ CLI (`konductor agent start`), and consolidation. For each launch it:
    `orch-ruler operator` wrote). The ruler places it on a machine, which checks the
    branch out and holds it; the transport's harness then runs there through
    `Ruler.Process`, stdio streamed through the ruler. The task carries the session
-   id, so fleet events share the session's trace. The protocol is the
+   id, so fleet events share the session's trace. While its machine is offline the
+   environment is kept: attaching fails with `ENVIRONMENT_UNREACHABLE` until the
+   machine is back, and nothing is provisioned in its place. The protocol is the
    orchestrator's spec, copied into `packages/environments/fleet-spec` by
    `scripts/sync-fleet-spec.sh`;
 4. selects the transport: launch request or profile pin, else the manifest's

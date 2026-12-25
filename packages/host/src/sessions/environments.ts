@@ -10,6 +10,7 @@ import {
   updateEnvironment,
 } from "@konductor/store";
 import {
+  EnvironmentUnreachableError,
   recordFields,
   runHostCommand,
   type EnvironmentHandle,
@@ -91,7 +92,8 @@ export class EnvironmentManager {
   /**
    * A handle for an existing environment: the live one, else reattached (an
    * environment that survives host restarts comes back lazily here), else, when it
-   * is gone, a fresh one of the same spec.
+   * is gone, a fresh one of the same spec. One whose machine is offline is not gone:
+   * that is an error until the machine is back.
    */
   async attach(environmentId: string, repoPath: string): Promise<{ record: EnvironmentRecord; handle: EnvironmentHandle }> {
     this.cancelIdle(environmentId);
@@ -116,6 +118,11 @@ export class EnvironmentManager {
       const updated = (await updateEnvironment(environmentId, { ...recordFields(handle, "ready"), last_error: null }))!;
       return { record: updated, handle };
     } catch (error) {
+      if (error instanceof EnvironmentUnreachableError) {
+        // The agent's work is on that machine: wait for it, do not start over elsewhere.
+        await updateEnvironment(environmentId, { last_error: error.message });
+        throw new HostApiError(error.message, { status: 503, code: "ENVIRONMENT_UNREACHABLE" });
+      }
       await updateEnvironment(environmentId, { state: "failed", last_error: error instanceof Error ? error.message : String(error) });
       return this.provision(record.project_id, repoPath, record.spec);
     }
@@ -156,7 +163,7 @@ export class EnvironmentManager {
         ...(await this.context(record, repoPath)),
         external_id: record.external_id,
         workdir: record.workdir,
-      }).catch(() => null);
+      }).catch((error) => (error instanceof EnvironmentUnreachableError ? error.handle : null));
     }
     try {
       await handle?.destroy({ force });

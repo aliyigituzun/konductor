@@ -4,6 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { collectProcess } from "./process.js";
+import { EnvironmentUnreachableError } from "./types.js";
 import {
   createFleetProvider,
   fleetProcess,
@@ -130,6 +131,20 @@ describe("fleet provider", () => {
     await expect(provider.provision(ctx)).rejects.toThrow("n_a: missing gpu");
     expect(ruler.cancelled).toEqual(["t_1"]);
     expect(placementReasons(task("TASK_STATE_QUEUED"))).toBe("no machine is attached");
+  });
+
+  test("an environment on an offline machine is kept, and can still be removed", async () => {
+    const at = { node_id: "n_a", workdir: "/w/tasks/t_1" };
+    const ruler = fakeRuler([task("TASK_STATE_RUNNING", at), task("TASK_STATE_UNREACHABLE", at), task("TASK_STATE_UNREACHABLE", at), task("TASK_STATE_RUNNING", at)]);
+    const provider = createFleetProvider({ connect: async () => ruler });
+    const ctx = { ...context({ settings: settings({ fleet: { enabled: true, ruler_url: "https://r:7443" } }) }), external_id: "t_1", workdir: at.workdir };
+    const error = await provider.reattach(ctx).catch((e) => e);
+    expect(error).toBeInstanceOf(EnvironmentUnreachableError);
+    expect(error.message).toContain("n_a is offline");
+    expect(await error.handle.status()).toBe("suspended");
+    expect((await provider.reattach(ctx)).external_id).toBe("t_1");
+    await error.handle.destroy();
+    expect(ruler.cancelled).toEqual(["t_1"]);
   });
 
   test("is unavailable until turned on and pointed at a ruler", async () => {

@@ -7,6 +7,7 @@ import { collectProcess, type EnvProcess, type ExecOptions, type ExecResult } fr
 import { remoteBranch } from "./sandbox.js";
 import {
   EnvironmentError,
+  EnvironmentUnreachableError,
   type Availability,
   type EnvironmentHandle,
   type EnvironmentProvider,
@@ -276,6 +277,8 @@ function stateOf(task: FleetTask | null): EnvironmentState {
     case "TASK_STATE_PLACED":
     case "TASK_STATE_MOVING":
       return "provisioning";
+    // Its machine is offline; the environment is there again once it is back.
+    case "TASK_STATE_UNREACHABLE":
     case "TASK_STATE_PAUSED":
       return "suspended";
     case "TASK_STATE_FAILED":
@@ -425,6 +428,10 @@ export function createFleetProvider(deps: FleetDeps = {}): EnvironmentProvider {
       if (!ctx.external_id) throw new EnvironmentError("The fleet environment has no task to reattach to.", "fleet");
       const ruler = await connect(ctx.settings.fleet);
       const task = await ruler.getTask(ctx.external_id);
+      if (task?.state === "TASK_STATE_UNREACHABLE") {
+        const handle = new FleetEnvironmentHandle(ctx.id, task, ruler, ctx.spec.env, gitToken(ctx.settings, ctx.secrets));
+        throw new EnvironmentUnreachableError(`The fleet machine ${task.node_id} is offline. Its environment is kept and can be used again once the machine is back.`, "fleet", handle);
+      }
       if (!task || stateOf(task) !== "ready") {
         ruler.close();
         throw new EnvironmentError(`Fleet task ${ctx.external_id} is no longer running.`, "fleet");

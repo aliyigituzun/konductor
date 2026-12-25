@@ -142,6 +142,7 @@ export const ERROR_CODES = {
   ENVIRONMENT_KIND_INVALID: "invalid",
   ENVIRONMENT_NOT_ALLOWED: "forbidden",
   ENVIRONMENT_NOT_FOUND: "not_found",
+  ENVIRONMENT_UNREACHABLE: "unavailable",
   ENVIRONMENTS_INVALID: "invalid",
   ENVIRONMENTS_SCOPE_INVALID: "invalid",
   FEATURE_NOT_FOUND: "not_found",

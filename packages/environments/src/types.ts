@@ -94,6 +94,22 @@ export class EnvironmentError extends Error {
   }
 }
 
+/**
+ * The environment still exists, but its machine is offline. Reattaching works again
+ * once the machine is back, so it must not be replaced meanwhile.
+ */
+export class EnvironmentUnreachableError extends EnvironmentError {
+  constructor(
+    message: string,
+    kind: EnvironmentKind,
+    /** Good for `destroy`, which does not need the machine. */
+    readonly handle: EnvironmentHandle,
+  ) {
+    super(message, kind);
+    this.name = "EnvironmentUnreachableError";
+  }
+}
+
 /** The fields of an `EnvironmentRecord` a handle determines, for the host to persist. */
 export function recordFields(
   handle: EnvironmentHandle,

@@ -25,10 +25,13 @@ message TaskRequirements {
   uint32 expected_minutes = 5;
   // Whether the task can be checkpointed and moved (resume and fork).
   bool resumable = 6;
-  // Kind of work for task scores: build, test, asset, local-model.
+  // Kind of work for task scores: build, test, asset, local-model, media, sweep.
   string kind = 7;
   // A cap on managed-agent spend for this task, USD; 0 means the fleet budget.
   double max_spend_usd = 8;
+  // The least GPU memory (one card) and system memory the task needs; 0 is any.
+  uint64 min_vram_bytes = 9;
+  uint64 min_memory_bytes = 10;
 }
 
 enum TaskState {
@@ -41,6 +44,9 @@ enum TaskState {
   TASK_STATE_DONE = 6;
   TASK_STATE_FAILED = 7;
   TASK_STATE_CANCELLED = 8;
+  // It was running when its machine went offline. The machine says what became
+  // of it when it is back.
+  TASK_STATE_UNREACHABLE = 9;
 }
 
 // One agent session to run somewhere in the fleet.
@@ -55,6 +61,7 @@ message Task {
   string prompt = 4;
   TaskRequirements requirements = 5;
   TaskState state = 6;
+  // Set on a queued task when its work so far is on that machine: it goes on there.
   string node_id = 7;
   TraceContext trace = 8;
   // Where it was placed and why, for the inspector.
@@ -68,6 +75,9 @@ message Task {
   string credential_ref = 13;
   // The task's folder on its node, once it is running.
   string workdir = 14;
+  // It was asked to leave because its machine's person came back: it goes on by
+  // itself once the machine is free. A task paused by hand waits for ResumeTask.
+  bool yielded = 15;
 }
 
 message CandidateScore {

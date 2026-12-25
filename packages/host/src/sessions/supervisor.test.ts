@@ -52,6 +52,13 @@ describe("session supervisor", () => {
     expect(types.filter((type) => type === "message.delta")).toHaveLength(1);
   });
 
+  test("an environment on an offline fleet machine is waited for, not replaced", () => {
+    expect(out["fleet_offline"]).toEqual({
+      code: "ENVIRONMENT_UNREACHABLE", status: 503, state: "ready", noted: true,
+      same: true, cleared: null, submitted: 1, removed: "destroyed", cancelled: ["t_1"],
+    });
+  });
+
   test("a successful git push is logged by the host with commits and the prompting user", () => {
     expect(out["push"]).toEqual({ count: 1, message: "Pushed main (OLD..NEW): NEW Fix login for carol.", agent: "konductor-host" });
   });

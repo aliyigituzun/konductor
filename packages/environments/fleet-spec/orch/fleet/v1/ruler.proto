@@ -31,6 +31,8 @@ service Ruler {
   rpc Place(PlaceRequest) returns (Task);
   rpc CancelTask(CancelTaskRequest) returns (Task);
   rpc PauseTask(PauseTaskRequest) returns (Task);
+  // Go on with a paused task, on the machine that has its work.
+  rpc ResumeTask(ResumeTaskRequest) returns (Task);
 
   // ---- processes in a workspace
   // Run a process in a running task's folder on its node, with stdin, stdout and
@@ -64,8 +66,14 @@ message NodeReport {
     TaskUpdate task_update = 4;
     SessionEvents session_events = 5;
     ProcessReport process = 6;
+    TaskInventory inventory = 7;
   }
 }
+
+// Every task the node knows, sent on each attach. The ruler settles its own view
+// with it: results missed while the link was down are applied, tasks cancelled
+// meanwhile are stopped, and running tasks the node no longer has are failed.
+message TaskInventory { repeated TaskUpdate tasks = 1; }
 
 message Heartbeat {
   string node_id = 1;
@@ -86,6 +94,11 @@ message SessionEvents {
   string task_id = 1;
   // Konductor's SessionEventPayload objects, as JSON, one per event.
   repeated string payloads_json = 2;
+  // One run of the harness, and the number of the first payload in it, from 1. The
+  // ruler answers with EventsReceived and skips what it already has, so a node can
+  // send again after a lost link. Without a run they are stored as they come.
+  string run = 3;
+  uint64 first = 4;
 }
 
 // What the ruler sends down a node's Attach stream.
@@ -98,8 +111,12 @@ message RulerCommand {
     DrainRequest drain = 5;
     SendMessage send = 6;
     ProcessCommand process = 7;
+    EventsReceived received = 8;
   }
 }
+
+// The ruler has stored a run's events up to and including number `through`.
+message EventsReceived { string run = 1; uint64 through = 2; }
 
 message StartTask { Task task = 1; }
 message StopTask { string task_id = 1; string reason = 2; }
@@ -185,6 +202,7 @@ message GetTaskRequest { string task_id = 1; }
 message PlaceRequest { string task_id = 1; string node_id = 2; }
 message CancelTaskRequest { string task_id = 1; string reason = 2; }
 message PauseTaskRequest { string task_id = 1; }
+message ResumeTaskRequest { string task_id = 1; }
 
 message TraceRequest {
   EventFilter filter = 1;
@@ -205,4 +223,6 @@ message FleetStatusResponse {
   double managed_spend_usd = 5;
   double managed_budget_usd = 6;
   repeated Node nodes = 7;
+  // Were running on machines that are offline now.
+  uint32 tasks_unreachable = 8;
 }

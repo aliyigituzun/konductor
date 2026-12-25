@@ -382,5 +382,38 @@ out.adopt = {
   error: (await types(orphanSession.id)).includes("error"),
 };
 
+// ---- a fleet machine that is offline: its environment is kept, not replaced ----
+let machine: "TASK_STATE_RUNNING" | "TASK_STATE_UNREACHABLE" = "TASK_STATE_RUNNING";
+let submitted = 0;
+const cancelled: string[] = [];
+const fleetTask = () => ({ id: "t_1", state: machine, node_id: "n_a", workdir: "/w/tasks/t_1" });
+const fleetRegistry = createEnvironmentRegistry({
+  fleet: {
+    connect: async () => ({
+      submitWorkspace: async () => (submitted++, fleetTask()),
+      getTask: async () => fleetTask(),
+      cancelTask: async (id: string) => void cancelled.push(id),
+      status: async () => ({ nodes_online: 1, nodes_total: 1 }),
+      process: () => { throw new Error("not used"); },
+      close: () => {},
+    }),
+  },
+});
+await Bun.spawn(["git", "-C", repo, "remote", "add", "origin", "https://example.invalid/demo.git"]).exited;
+const fleet = await new EnvironmentManager(fleetRegistry).provision("demo", repo, { kind: "fleet" });
+// A new manager has no live handle, as after a host restart.
+const later = new EnvironmentManager(fleetRegistry);
+machine = "TASK_STATE_UNREACHABLE";
+const offline = await later.attach(fleet.record.id, repo).catch((error) => error);
+const kept = await store.getEnvironment(fleet.record.id);
+machine = "TASK_STATE_RUNNING";
+const reattached = await later.attach(fleet.record.id, repo);
+machine = "TASK_STATE_UNREACHABLE";
+const removed = await new EnvironmentManager(fleetRegistry).destroy(fleet.record.id, repo);
+out.fleet_offline = {
+  code: offline.code, status: offline.status, state: kept?.state, noted: kept?.last_error?.includes("offline"),
+  same: reattached.record.id === fleet.record.id, cleared: reattached.record.last_error, submitted, removed: removed?.state, cancelled,
+};
+
 console.log(JSON.stringify(out));
 process.exit(0);

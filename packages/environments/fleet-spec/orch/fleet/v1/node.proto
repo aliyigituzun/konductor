@@ -65,6 +65,9 @@ message LocalModelFit {
   double speed = 3;
   double quality = 4;
   uint32 context_tokens = 5;
+  // From `llmfit bench` when it has run, otherwise llmfit's estimate.
+  double tokens_per_second = 6;
+  bool measured = 7;
 }
 
 message NetworkProbe {
@@ -119,6 +122,8 @@ message Node {
   google.protobuf.Timestamp last_seen = 10;
   // Network group for the topology view (tailnet, LAN, cloud).
   string group = 11;
+  // An operator drained it. Holds across reconnects until undrained.
+  bool drained = 12;
 }
 
 // A machine the ruler can see on the tailnet but which has not joined.
