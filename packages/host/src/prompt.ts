@@ -95,7 +95,7 @@ export async function composePrompt(
       : "2. Konductor MCP may not be available. If you cannot use it, say so clearly in your updates and final output.",
     "3. Use write_update after repository inspection, after meaningful implementation steps, and whenever you hit a blocker, permission issue, or scope change.",
     todoIds.length > 0
-      ? "4. Work through the selected to-dos in order. When you finish one, call update_todo with status done to close it, record it with write_update (subject \"todo\", action \"success\") naming the to-do, and call write_status if its related features changed state."
+      ? "4. Work through the selected to-dos in order. When you finish one, call update_todo with status done to close it (awaiting_check with check_notes if it requires a manual check), record it with write_update (subject \"todo\", action \"success\") naming the to-do, and call write_status if its related features changed state."
       : featureItemIds.length > 0
         ? "4. If you complete or materially change any listed feature, call write_status before you finish so the dashboard reflects the outcome."
         : "4. If your work changes project state in a meaningful way, call write_status before you finish so the dashboard reflects the outcome.",
@@ -252,6 +252,7 @@ export async function resolveTodoContext(repoPath: string, projectId: string, to
       `### ${todo.title}`,
       `ID: ${todo.id}`,
       `Status: ${todo.status}`,
+      todo.requires_manual_check ? "Requires manual check: finish at awaiting_check, not done." : null,
       todo.kind === "asset_request"
         ? "Kind: asset request — produce the asset, add it with add_asset_variation to the managed asset below, then close this to-do with update_todo."
         : null,

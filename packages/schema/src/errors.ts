@@ -179,6 +179,7 @@ export const ERROR_CODES = {
   INTERNAL_ERROR: "internal",
   INTERRUPT_UNSUPPORTED: "invalid",
   INVALID_ASSET_IDS: "invalid",
+  INVALID_CHECK_NOTES: "invalid",
   INVALID_DECISION: "invalid",
   INVALID_DESCRIPTION: "invalid",
   INVALID_DIALOG_ACTION: "invalid",

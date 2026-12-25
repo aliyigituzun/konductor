@@ -13,6 +13,7 @@ import type {
   DecisionImpact,
   DecisionKind,
   FeatureItemStatus,
+  TodoStatus,
   ManagedAsset,
   KonductorConfig,
   ProjectFeatureFlags,
@@ -621,7 +622,7 @@ export interface UpdateFeaturePayload {
 export interface CreateTodoPayload {
   title: string;
   description?: string;
-  status?: FeatureItemStatus;
+  status?: TodoStatus;
   related_feature_item_ids?: string[];
   related_phase_ids?: string[];
   related_asset_ids?: string[];
@@ -630,6 +631,8 @@ export interface CreateTodoPayload {
   phase_ids?: string[];
   imminent?: boolean;
   feature_item_id?: string | null;
+  requires_manual_check?: boolean;
+  check_notes?: string;
 }
 
 export async function createProjectFeatureCategory(
@@ -781,7 +784,7 @@ export async function createProjectTodo(
 export async function updateProjectTodo(
   id: string,
   todoId: string,
-  payload: Partial<Pick<CreateTodoPayload, "title" | "description" | "status" | "related_feature_item_ids" | "related_phase_ids" | "related_asset_ids" | "creates_feature" | "imminent" | "feature_item_id">>,
+  payload: Partial<Pick<CreateTodoPayload, "title" | "description" | "status" | "related_feature_item_ids" | "related_phase_ids" | "related_asset_ids" | "creates_feature" | "imminent" | "feature_item_id" | "requires_manual_check" | "check_notes">>,
 ): Promise<{ todo_id: string }> {
   return requestJson(
     `/api/project/${id}/todos/${encodeURIComponent(todoId)}`,

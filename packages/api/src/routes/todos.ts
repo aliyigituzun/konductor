@@ -1,5 +1,5 @@
 import { appendUpdate, createTodo, diffStatusSnapshots, readAssetLibrary, readStatus, readTodo, updateTodo, writeStatus } from "@konductor/store";
-import type { FeatureItemStatus, StatusSnapshot } from "@konductor/schema";
+import { TODO_STATUSES, type StatusSnapshot, type TodoStatus } from "@konductor/schema";
 import { ApiError, json, readJsonBody, type Router } from "../router.js";
 import { requireProject } from "./projects.js";
 import { createFeatureItem } from "./features.js";
@@ -7,7 +7,7 @@ import { createFeatureItem } from "./features.js";
 type CreateTodoBody = {
   title?: string;
   description?: string;
-  status?: FeatureItemStatus;
+  status?: TodoStatus;
   related_feature_item_ids?: string[];
   related_phase_ids?: string[];
   related_asset_ids?: string[];
@@ -15,11 +15,13 @@ type CreateTodoBody = {
   category_id?: string;
   phase_ids?: string[];
   imminent?: boolean;
+  requires_manual_check?: boolean;
+  check_notes?: string;
 };
 
-function assertStatus(status: unknown): FeatureItemStatus {
+function assertStatus(status: unknown): TodoStatus {
   if (status === undefined) return "todo";
-  if (["todo", "needs_revision", "blocked", "done"].includes(String(status))) return status as FeatureItemStatus;
+  if ((TODO_STATUSES as readonly string[]).includes(String(status))) return status as TodoStatus;
   throw new ApiError("To-do status is invalid.", { status: 400, code: "INVALID_TODO_STATUS" });
 }
 
@@ -85,7 +87,8 @@ export function registerTodoRoutes(router: Router): void {
         ...(body.description ? { description: body.description } : {}),
         ...(body.category_id ? { category_id: body.category_id } : {}),
         ...(body.phase_ids ? { phase_ids: body.phase_ids } : {}),
-        ...(body.status ? { status: body.status } : {}),
+        // Features have no awaiting_check; the work is still open until it is checked.
+        ...(body.status ? { status: body.status === "awaiting_check" ? "needs_revision" : body.status } : {}),
         create_todo: false,
       });
       featureItemId = created.feature_item_id;
@@ -101,6 +104,8 @@ export function registerTodoRoutes(router: Router): void {
       feature_item_id: featureItemId,
       creates_feature: createsFeature,
       imminent: body.imminent === true,
+      requires_manual_check: body.requires_manual_check === true || body.status === "awaiting_check",
+      ...(body.check_notes?.trim() ? { check_notes: body.check_notes.trim() } : {}),
       ...(body.description?.trim() ? { description: body.description.trim() } : {}),
     });
     const todoId = todo.id;
@@ -134,7 +139,7 @@ export function registerTodoRoutes(router: Router): void {
 
   router.put("/api/project/:id/todos/:todoId", async ({ params, request }) => {
     const entry = await requireProject(params["id"]!);
-    const body = await readJsonBody<Pick<CreateTodoBody, "title" | "description" | "status" | "related_feature_item_ids" | "related_phase_ids" | "related_asset_ids" | "creates_feature" | "imminent"> & { feature_item_id?: string | null }>(request);
+    const body = await readJsonBody<Pick<CreateTodoBody, "title" | "description" | "status" | "related_feature_item_ids" | "related_phase_ids" | "related_asset_ids" | "creates_feature" | "imminent" | "requires_manual_check" | "check_notes"> & { feature_item_id?: string | null }>(request);
     const status = requireStatus(await readStatus(entry.repo_path));
     const todoId = params["todoId"]!;
     const existing = await readTodo(entry.repo_path, todoId);
@@ -144,6 +149,9 @@ export function registerTodoRoutes(router: Router): void {
     }
     if (body.description !== undefined && typeof body.description !== "string") {
       throw new ApiError("To-do description must be text.", { status: 400, code: "INVALID_DESCRIPTION" });
+    }
+    if (body.check_notes !== undefined && typeof body.check_notes !== "string") {
+      throw new ApiError("Check notes must be text.", { status: 400, code: "INVALID_CHECK_NOTES" });
     }
     const related = body.related_feature_item_ids === undefined ? undefined : validateFeatureIds(status, body.related_feature_item_ids);
     const relatedPhases = body.related_phase_ids === undefined ? undefined : validatePhaseIds(status, body.related_phase_ids);
@@ -169,6 +177,9 @@ export function registerTodoRoutes(router: Router): void {
       ...(featureItemId === undefined ? {} : { feature_item_id: featureItemId }),
       ...(body.creates_feature === undefined ? {} : { creates_feature: body.creates_feature }),
       ...(body.imminent === undefined ? {} : { imminent: body.imminent === true }),
+      ...(body.requires_manual_check === undefined ? {} : { requires_manual_check: body.requires_manual_check === true }),
+      ...(body.status === "awaiting_check" ? { requires_manual_check: true } : {}),
+      ...(body.check_notes === undefined ? {} : { check_notes: body.check_notes.trim() || undefined }),
     });
     const nextStatus = body.status === undefined ? existing.status : assertStatus(body.status);
     await appendUpdate(entry.repo_path, {

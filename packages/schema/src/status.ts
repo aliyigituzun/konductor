@@ -137,6 +137,18 @@ export const FeatureItemStatusSchema = z.preprocess(
   z.enum(["done", "needs_revision", "todo", "blocked"]),
 );
 
+export const TODO_STATUSES = ["todo", "needs_revision", "blocked", "awaiting_check", "done"] as const;
+
+/**
+ * To-dos add `awaiting_check` to the feature vocabulary: the work is finished but a
+ * human must verify it before it is `done`. Only to-dos with `requires_manual_check`
+ * use it, and only a human moves them on to `done`.
+ */
+export const TodoStatusSchema = z.preprocess(
+  (status) => status === "in_progress" ? "needs_revision" : status,
+  z.enum(TODO_STATUSES),
+);
+
 export const FeaturePhaseSchema = z.object({
   id: z.string(),
   title: z.string(),
@@ -163,8 +175,12 @@ export const FeatureCategorySchema = z.object({
 export const TodoItemSchema = z.object({
   id: z.string(),
   title: z.string(),
-  status: FeatureItemStatusSchema,
+  status: TodoStatusSchema,
   description: z.string().optional(),
+  /** A human must verify the result; agents finish such a to-do at `awaiting_check`. */
+  requires_manual_check: z.boolean().default(false),
+  /** What the human should verify, written by whoever moved it to `awaiting_check`. */
+  check_notes: z.string().optional(),
   related_feature_item_ids: z.array(z.string()).default([]),
   /** Explicit phase placement for work that is not owned by a single feature. */
   related_phase_ids: z.array(z.string()).default([]),
@@ -244,6 +260,7 @@ export type TelemetryActivity = z.infer<typeof TelemetryActivitySchema>;
 export type Telemetry = z.infer<typeof TelemetrySchema>;
 export type Links = z.infer<typeof LinksSchema>;
 export type FeatureItemStatus = z.infer<typeof FeatureItemStatusSchema>;
+export type TodoStatus = z.infer<typeof TodoStatusSchema>;
 export type FeaturePhase = z.infer<typeof FeaturePhaseSchema>;
 export type FeatureItem = z.infer<typeof FeatureItemSchema>;
 export type FeatureCategory = z.infer<typeof FeatureCategorySchema>;

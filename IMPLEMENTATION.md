@@ -707,6 +707,13 @@ their own branch. PR and CI events set to-do status:
 
 A to-do marked done any other way shows Done (reported).
 
+**Manual checks.** A to-do with `requires_manual_check` needs a person to verify the
+result. Agents may set the flag but not clear it, and the MCP server refuses `done`
+for such a to-do: the agent finishes at `awaiting_check` with `check_notes` saying
+what to verify, and a person closes it from the dashboard. A merged PR moves a
+flagged to-do to `awaiting_check` rather than `done`, unless a person has already
+closed it. Features have no `awaiting_check`.
+
 **Pushing as the requester.** After approval, the host stamps every unpushed
 commit in the environment with the requester as author (GitHub no-reply address)
 and the trailers `Konductor-Session`, `Konductor-Todo`, and `Requested-by`. It

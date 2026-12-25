@@ -12,6 +12,7 @@ import {
   parseIssueReference,
   todoBranchName,
   todoGitLabel,
+  todoStatusAfterGit,
   todoStatusFromGit,
   TodoGitSchema,
 } from "@konductor/schema";
@@ -73,6 +74,15 @@ describe("derived state", () => {
     expect(todoStatusFromGit({ ...git, checks: "failing", pr: { number: 3, url: "https://github.com/acme/app/pull/3", state: "open", draft: false } })).toBe("needs_revision");
     expect(todoStatusFromGit({ ...git, pr: { number: 3, url: "https://github.com/acme/app/pull/3", state: "closed", draft: false } })).toBe("needs_revision");
     expect(todoStatusFromGit({ ...git, pr: { number: 3, url: "https://github.com/acme/app/pull/3", state: "merged", draft: false } })).toBe("done");
+  });
+
+  test("a to-do that needs a manual check waits for it after the merge", () => {
+    const merged = { ...git, pr: { number: 3, url: "https://github.com/acme/app/pull/3", state: "merged" as const, draft: false } };
+    const open = { ...git, pr: { number: 3, url: "https://github.com/acme/app/pull/3", state: "open" as const, draft: false } };
+    expect(todoStatusAfterGit({ status: "todo", requires_manual_check: true }, merged)).toBe("awaiting_check");
+    expect(todoStatusAfterGit({ status: "done", requires_manual_check: true }, merged)).toBe("done");
+    expect(todoStatusAfterGit({ status: "awaiting_check", requires_manual_check: true }, open)).toBe("awaiting_check");
+    expect(todoStatusAfterGit({ status: "todo", requires_manual_check: false }, merged)).toBe("done");
   });
 
   test("done (reported) until a merged PR verifies it", () => {
