@@ -39,6 +39,12 @@ export function ProviderConnectionsPanel({ connections, adapters, draft, onDraft
   // Blank until the harness list arrives, so ids never flash in place of names.
   const harnessTitle = (id: string) => adapters.find((adapter) => adapter.id === id)?.title ?? (adapters.length > 0 ? id : "");
   const providerId = draft.provider.trim();
+  const known = new Map(adapters.flatMap((adapter) => adapter.providers).map((provider) => [provider.id, provider]));
+  /** Fill in the provider's usual address, unless another was typed. */
+  const chooseProvider = (provider: string) => {
+    const untouched = !draft.endpoint.trim() || draft.endpoint === known.get(providerId)?.endpoint;
+    update({ provider, ...(untouched ? { endpoint: known.get(provider.trim())?.endpoint ?? "" } : {}) });
+  };
   const canSave = !busy && Boolean(draft.title.trim() && draft.endpoint.trim() && providerId);
   return (
     <div className="acfg">
@@ -78,7 +84,7 @@ export function ProviderConnectionsPanel({ connections, adapters, draft, onDraft
             <div className="k-field"><label className="k-label" htmlFor="provider-title">Name</label><input id="provider-title" className="k-input" value={draft.title} placeholder="Local Ollama" onChange={(event) => update({ title: event.target.value })} /></div>
             <div className="k-field"><label className="k-label" htmlFor="provider-kind">Type</label><select id="provider-kind" className="k-select" value={draft.kind} onChange={(event) => update({ kind: event.target.value as ProviderConnectionDraft["kind"] })}><option value="remote_api">Remote API</option><option value="local_endpoint">Service on this machine</option></select></div>
             <div className="k-field"><label className="k-label" htmlFor="provider-endpoint">Base URL</label><input id="provider-endpoint" className="k-input" value={draft.endpoint} placeholder={draft.kind === "local_endpoint" ? "http://127.0.0.1:11434" : "https://api.example.com/v1"} onChange={(event) => update({ endpoint: event.target.value })} /></div>
-            <div className="k-field"><label className="k-label" htmlFor="provider-id">Provider ID</label><input id="provider-id" className="k-input" value={draft.provider} placeholder="ollama" onChange={(event) => update({ provider: event.target.value })} /></div>
+            <div className="k-field"><label className="k-label" htmlFor="provider-id">Provider ID</label><input id="provider-id" className="k-input" value={draft.provider} placeholder="ollama" list="provider-ids" onChange={(event) => chooseProvider(event.target.value)} /><datalist id="provider-ids">{[...known.values()].map((provider) => <option key={provider.id} value={provider.id}>{provider.title}</option>)}</datalist></div>
           </FormGroup>
           <FormGroup title="Credential" note="A pasted key is kept in protected storage on the host, not in the project.">
             <div className="k-field"><label className="k-label" htmlFor="provider-key">API key</label><input id="provider-key" className="k-input" type="password" autoComplete="new-password" value={draft.apiKey} placeholder="Paste a key" onChange={(event) => update({ apiKey: event.target.value, authEnv: "" })} /></div>

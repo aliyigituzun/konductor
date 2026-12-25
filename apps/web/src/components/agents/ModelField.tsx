@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import type { ConnectionModels, ModelOption } from "@konductor/schema";
+import { offeredModels, type ConnectionModels, type ModelOption } from "@konductor/schema";
 import "./Agents.css";
 import { fetchConnectionModels, formatApiError, type AdapterProvider } from "../../lib/registry.js";
 import type { ProviderConnection } from "../../lib/types.js";
@@ -44,7 +44,7 @@ export function ModelField({ id, label, projectId, value, onChange, provider, co
   }, [open, connectionId, projectId]);
 
   const listed = useMemo<AdapterProvider | null>(
-    () => (provider && live ? { ...provider, models: live.models, models_source: live.source } : provider),
+    () => (provider && live ? { ...provider, models: offeredModels(provider, live.models), models_source: live.source } : provider),
     [provider, live],
   );
   const model = value.trim();

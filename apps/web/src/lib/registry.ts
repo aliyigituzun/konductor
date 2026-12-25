@@ -476,6 +476,11 @@ export interface AdapterProvider {
   models: ModelOption[];
   /** Short names the harness resolves itself, e.g. `sonnet`. */
   model_aliases?: string[] | undefined;
+  /** What this harness runs of the provider's list; see `offeredModels`. */
+  models_match?: string | undefined;
+  hide_deprecated?: boolean | undefined;
+  /** The provider's usual base URL. */
+  endpoint?: string | undefined;
   /** Absent on older hosts. */
   models_source?: ModelListSource | undefined;
 }

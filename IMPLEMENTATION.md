@@ -485,11 +485,15 @@ body, `--effort`/`--max-budget`/`--max-turns` on the CLI); resumes use the profi
   models.dev catalog. `adapterCatalog` serves that list in place of the manifest's
   `models`, reduced to models with text output and tool calls, newest first, with
   `models_source` saying where it came from (`packages/agents/src/models/catalog.ts`).
-  The reduced copy is cached in `<KONDUCTOR_HOME>/cache/models.json` for 12 hours and
+  The reduced copy is cached in `<KONDUCTOR_HOME>/cache/model-catalog.json` for 12 hours and
   refreshed behind the request; offline, the manifest's list stands.
   `KONDUCTOR_MODEL_CATALOG_URL` points elsewhere or turns it `off`.
   `GET /api/project/:id/provider-connections/:connectionId/models` asks a connection's
-  own endpoint, using only the key saved for that connection. Lists never restrict: a
+  own endpoint, using only the key saved for that connection, and keeps what an agent
+  can run (`packages/agents/src/models/connection.ts`). A manifest provider narrows its
+  list to what the harness runs with `models_match` and `hide_deprecated`, and names the
+  provider's usual base URL as `endpoint`. Pi's providers that models.dev does not cover
+  are copied from Pi's own data in `packages/agents/src/adapters/pi-models.ts`. Lists never restrict: a
   profile may name any id, and the dashboard marks ids the list does not know.
 - **Model in use.** `session.model` is what was asked for; `session.reported_model` is
   what the harness says it runs (`model.reported` events from the Claude, Codex and ACP

@@ -80,6 +80,10 @@ export const AdapterInvocationSchema = z.object({
 });
 
 /** A model the operator can pick for a provider. Ids are what the CLI accepts. */
+const isPattern = (value: string): boolean => {
+  try { return Boolean(new RegExp(value)); } catch { return false; }
+};
+
 export const ModelOptionSchema = z.object({
   id: z.string().min(1),
   title: z.string().optional(),
@@ -102,10 +106,12 @@ export const ModelListSourceSchema = z.object({
 
 /** The reduced public catalog, as cached on disk: models by models.dev provider id. */
 export const ModelCatalogSchema = z.object({
-  version: z.literal(1),
+  version: z.literal(2),
   url: z.string(),
   fetched_at: z.string().datetime(),
   providers: z.record(z.array(ModelOptionSchema)),
+  /** Ids the catalog knows but a coding agent cannot run: embeddings, images, speech. */
+  excluded: z.record(z.array(z.string())),
 });
 
 /** Response of the route that asks a provider connection for its models. */
@@ -133,6 +139,12 @@ export const AdapterProviderSchema = z.object({
    * Absent means the manifest's own list is the only one.
    */
   models_catalog: z.string().min(1).optional(),
+  /** Pattern an id must match to be offered, where the harness runs fewer models than the provider serves. */
+  models_match: z.string().min(1).refine(isPattern, "must be a regular expression").optional(),
+  /** The harness or provider refuses retired models, so they are left out instead of marked. */
+  hide_deprecated: z.boolean().optional(),
+  /** The provider's usual base URL, offered when a connection is added. */
+  endpoint: z.string().url().optional(),
   /** Set when the catalog is served, never in a manifest. */
   models_source: ModelListSourceSchema.optional(),
 });
