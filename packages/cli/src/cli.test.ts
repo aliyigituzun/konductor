@@ -160,6 +160,19 @@ describe("tokens", () => {
     expect((await konductor(["tokens", "list"])).out).not.toContain("external");
   });
 
+  test("explains a missing project without a stack trace", async () => {
+    for (const args of [["tokens", "list"], ["tokens", "create", "--name", "x"], ["tokens", "audit"], ["tokens", "sync"]]) {
+      const result = await konductor(args);
+      expect(result.code, args.join(" ")).toBe(1);
+      expect(result.err, args.join(" ")).toContain("not an initialized Konductor project");
+      expect(result.err, args.join(" ")).not.toContain("Fatal error");
+      expect(result.err, args.join(" ")).not.toMatch(/\n\s+at /);
+    }
+    expect((await konductor(["tokens", "list"])).err).toContain("--project <id>");
+    const all = await konductor(["tokens", "list", "--all"]);
+    expect(all.code, all.err).toBe(0);
+  });
+
   test("sync keeps one internal identity per configured profile", async () => {
     await init();
     const configPath = join(project, "konductor.config.json");
