@@ -1,0 +1,29 @@
+/* Task templates, starters, runs, and a run's report. */
+.tsk { display: grid; gap: 20px; align-content: start; }
+.tsk__pad { padding: 14px 24px; }
+.tsk__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 14px 24px; border-bottom: 1px solid var(--rule-soft); }
+.tsk__row:last-child { border-bottom: none; }
+.tsk__main { display: grid; gap: 4px; min-width: 0; }
+.tsk__headline { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.tsk__desc { margin: 0; color: var(--text-secondary); font-size: 14px; overflow-wrap: anywhere; }
+.tsk__meta { display: flex; gap: 12px; flex-wrap: wrap; font-size: 13px; color: var(--text-tertiary); }
+.tsk__problems { margin: 4px 0 0; padding-left: 18px; font-size: 13px; color: var(--warning); }
+.tsk__actions { display: flex; gap: 6px; align-items: flex-start; }
+.tsk__ok { color: var(--success); font-weight: 600; }
+.tsk__fail { color: var(--danger); }
+
+.k-row.tsk__runrow { padding: 10px 24px; align-items: flex-start; }
+.tsk__runrow .k-row__main { display: grid; gap: 2px; }
+.tsk__runtitle { font-weight: 600; }
+.tsk__runmeta { font-size: 13px; color: var(--text-tertiary); }
+.tsk__runsummary { font-size: 13px; color: var(--text-secondary); }
+
+.k-dialog.tsk__dialog { width: min(640px, 100%); }
+.tsk__form, .tsk__report { display: grid; gap: 14px; align-content: start; }
+.tsk__block { display: grid; gap: 6px; }
+.tsk__h { margin: 0; font-size: 14px; font-weight: 600; }
+.tsk__summary { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tsk__list { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.tsk__check { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.tsk__detail { flex-basis: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tsk__kvrow { display: contents; }

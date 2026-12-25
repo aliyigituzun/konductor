@@ -421,7 +421,8 @@ export function createAgentRoutes(ctx: {
         const user = userId ? await getAuthUser(userId) : null;
         const label = str(data["label"]) ?? user?.display_name ?? user?.email ?? "Operator";
         const { token, expires_at } = await createChatLinkToken(user?.id ?? null, label);
-        const links = (await listChatBots()).flatMap((bot) => {
+        // A disabled bot answers nobody, so it is no place to send a code.
+        const links = (await listChatBots()).filter((bot) => bot.status !== "disabled").flatMap((bot) => {
           const adapter = runtime.adapter(bot.id);
           const link = adapter?.linkUrl(token) ?? null;
           return [{ bot_id: bot.id, kind: bot.kind, username: bot.username, url: link, instructions: link ? `Open ${link}` : `Send "link ${token}" to the app in a direct message.` }];

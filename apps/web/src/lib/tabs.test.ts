@@ -26,11 +26,11 @@ describe("tabs follow modules", () => {
 
   test("nothing hides while configuration is loading", () => {
     expect(isTabEnabled("assets", null, null)).toBe(true);
-    expect(agentViews(null)).toEqual(["sessions", "approvals", "memory"]);
+    expect(agentViews(null)).toEqual(["sessions", "chat", "tasks", "approvals", "memory"]);
   });
 
   test("the Memory view needs the Memory module", () => {
-    expect(agentViews(modules([]))).toEqual(["sessions", "approvals"]);
-    expect(agentViews(modules(["memory"]))).toEqual(["sessions", "approvals", "memory"]);
+    expect(agentViews(modules([]))).toEqual(["sessions", "chat", "tasks", "approvals"]);
+    expect(agentViews(modules(["memory"]))).toEqual(["sessions", "chat", "tasks", "approvals", "memory"]);
   });
 });

@@ -65,6 +65,10 @@ export function registerPersistentAgentRoutes(router: Router): void {
   router.get("/api/persistent-agents/:agent/runs", async ({ params, request, principal }) =>
     forward("GET", `/persistent-agents/${encodeURIComponent(params["agent"]!)}/runs`, request, user(principal), null));
 
+  router.get("/api/chat-bots/slack/manifest", async ({ request, principal, url }) => {
+    const name = url.searchParams.get("name");
+    return forward("GET", `/chat-bots/slack/manifest${name ? `?name=${encodeURIComponent(name)}` : ""}`, request, user(principal), null);
+  });
   router.get("/api/chat-bots", async ({ request, principal }) => forward("GET", "/chat-bots", request, user(principal), null));
   router.post("/api/chat-bots/:kind", async ({ params, request, principal }) => {
     if (params["kind"] !== "telegram" && params["kind"] !== "slack") throw new ApiError("Unknown bot kind.", { status: 404, code: "NOT_FOUND" });
@@ -78,6 +82,8 @@ export function registerPersistentAgentRoutes(router: Router): void {
   router.get("/api/task-starters", async ({ request, principal }) => forward("GET", "/task-starters", request, user(principal), null));
   router.get("/api/projects/:id/task-templates", async ({ params, request, principal }) =>
     forward("GET", `/projects/${encodeURIComponent(params["id"]!)}/task-templates`, request, user(principal), params["id"]!));
+  router.post("/api/projects/:id/task-templates/install", async ({ params, request, principal }) =>
+    forward("POST", `/projects/${encodeURIComponent(params["id"]!)}/task-templates/install`, request, user(principal), params["id"]!));
   router.get("/api/projects/:id/task-runs", async ({ params, request, principal, url }) =>
     forward("GET", `/projects/${encodeURIComponent(params["id"]!)}/task-runs${url.search}`, request, user(principal), params["id"]!));
   router.post("/api/projects/:id/task-runs", async ({ params, request, principal }) =>

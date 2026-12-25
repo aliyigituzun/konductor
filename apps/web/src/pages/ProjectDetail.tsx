@@ -34,6 +34,8 @@ import { TodosPanel } from "../components/TodosPanel.js";
 import { ConfigurationDialog, type ConfigurationTab } from "../components/ConfigurationDialog.js";
 import { MemoryPanel } from "../components/memory/MemoryPanel.js";
 import { ApprovalsPanel } from "../components/approvals/ApprovalsPanel.js";
+import { ChatAgentsPanel } from "../components/chat-agents/ChatAgentsPanel.js";
+import { TasksPanel } from "../components/tasks/TasksPanel.js";
 import { SessionDialog } from "../components/sessions/SessionDialog.js";
 import { listEnvironments, listSessions } from "../lib/sessions.js";
 import { listApprovals } from "../lib/approvals.js";
@@ -320,10 +322,36 @@ export function ProjectDetail() {
         view={currentAgentView}
         views={agentViews(projectModules)}
         waiting={approvals?.length ?? 0}
-        onView={(view: AgentView) => setParams({ view: view === "sessions" ? null : view, approval: null })}
+        onView={(view: AgentView) => setParams({ view: view === "sessions" ? null : view, approval: null, agent: null, run: null })}
       />
     );
-    if (currentAgentView === "approvals") {
+    if (currentAgentView === "chat") {
+      content = (
+        <div className="k-sheetpage">
+          {agentViewSwitch}
+          <ChatAgentsPanel
+            projectId={entry.id}
+            profiles={data.config?.agents?.profiles ?? []}
+            defaultProfileId={data.config?.agents?.default_profile ?? null}
+            agentId={searchParams.get("agent")}
+            onOpenAgent={(agentId) => setParams({ agent: agentId })}
+            onOpenSession={(sessionId) => setSessionParam(sessionId)}
+          />
+        </div>
+      );
+    } else if (currentAgentView === "tasks") {
+      content = (
+        <div className="k-sheetpage">
+          {agentViewSwitch}
+          <TasksPanel
+            projectId={entry.id}
+            openRunId={searchParams.get("run")}
+            onOpenRun={(runId) => setParams({ run: runId })}
+            onOpenSession={(sessionId) => setSessionParam(sessionId)}
+          />
+        </div>
+      );
+    } else if (currentAgentView === "approvals") {
       content = <div className="k-sheetpage">{agentViewSwitch}<ApprovalsPanel projectId={entry.id} focusId={searchParams.get("approval")} onOpenSession={(sessionId) => setSessionParam(sessionId)} /></div>;
     } else if (currentAgentView === "memory") {
       content = <div className="k-sheetpage">{agentViewSwitch}<MemoryPanel projectId={entry.id} onOpenSession={(sessionId) => setSessionParam(sessionId)} /></div>;
@@ -458,11 +486,13 @@ export function ProjectDetail() {
 
 const AGENT_VIEW_LABELS: Array<{ id: AgentView; label: string }> = [
   { id: "sessions", label: "Sessions" },
+  { id: "chat", label: "Chat agents" },
+  { id: "tasks", label: "Tasks" },
   { id: "approvals", label: "Approvals" },
   { id: "memory", label: "Memory" },
 ];
 
-/** Agents holds sessions, approvals and memory; the switch sits under its heading. */
+/** Agents holds sessions, chat agents, tasks, approvals and memory; the switch sits under its heading. */
 function AgentsViewSwitch({ view, views, waiting, onView }: { view: AgentView; views: AgentView[]; waiting: number; onView: (view: AgentView) => void }) {
   return (
     <div className="k-pagehead">

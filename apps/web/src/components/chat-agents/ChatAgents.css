@@ -1,0 +1,60 @@
+/* Chat agents: the agent list, bots, linked chat accounts, and one agent's page. */
+.pa { display: grid; gap: 20px; align-content: start; }
+.pa__pad { padding: 14px 24px; }
+.pa__inset { margin: 12px 24px; }
+
+.k-row.pa__agentrow { padding: 12px 24px; }
+.pa__agentmain { display: grid; gap: 2px; }
+.pa__agentname { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.pa__agentmeta { font-size: 13px; color: var(--text-tertiary); overflow-wrap: anywhere; }
+.pa__status { display: inline-flex; align-items: center; gap: 5px; }
+
+.pa__botrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--rule-soft); }
+.pa__botrow:last-child { border-bottom: none; }
+.pa__botmain { display: grid; gap: 2px; min-width: 0; }
+.pa__bot-error { font-size: 13px; color: var(--danger); overflow-wrap: anywhere; }
+.pa__actions { display: flex; gap: 6px; align-items: flex-start; }
+
+.pa__offer { display: grid; gap: 12px; padding: 16px 24px; border-bottom: 1px solid var(--rule-soft); }
+.pa__code { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.pa__codevalue { padding: 6px 10px; border-radius: var(--radius); background: var(--bg-panel); border: 1px solid var(--rule-soft); user-select: all; overflow-wrap: anywhere; }
+.pa__offerlist { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+.pa__offerlist li { display: grid; gap: 4px; }
+.pa__offerline { display: flex; gap: 10px; align-items: center; min-width: 0; }
+.pa__url { font-size: 12px; color: var(--text-tertiary); min-width: 0; }
+
+.k-dialog.pa__dialog { width: min(640px, 100%); }
+.pa__form { display: grid; gap: 14px; align-content: start; }
+.pa__soul { min-height: 180px; }
+.pa__tools { min-height: 110px; font-size: 13px; }
+.pa__fieldset { border: none; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
+.pa__steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; color: var(--text-secondary); }
+.pa__manifest { display: grid; gap: 6px; }
+.pa__pre { margin: 0; padding: 10px 12px; max-height: 220px; overflow: auto; font-size: 12px; background: var(--bg-panel); border: 1px solid var(--rule-soft); border-radius: var(--radius); }
+
+.pa__detailhead { display: grid; gap: 10px; justify-items: start; }
+.pa__back { margin-left: -8px; }
+.pa__titleline { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.pa__title { margin: 0; }
+.pa__problems ul { margin: 4px 0 0; padding-left: 18px; }
+.pa__editor { border: none; margin: 0; padding: 0; display: grid; gap: 20px; min-width: 0; }
+.pa__savebar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 16px;
+  background: var(--sheet);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius);
+}
+.pa__channel { display: grid; gap: 8px; padding-bottom: 12px; border-bottom: 1px solid var(--rule-soft); }
+.pa__chats { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pa__chat { display: inline-flex; align-items: center; gap: 4px; }
+.pa__chat-x { border: none; background: none; padding: 0 2px; cursor: pointer; color: inherit; font: inherit; }
+.k-input.pa__inline, .k-select.pa__inline { width: auto; min-height: 32px; }
+.pa__schedules td { vertical-align: middle; }
+.pa__schedules .k-input, .pa__schedules .k-select { min-height: 32px; }
+.pa__people { padding-left: 24px; }

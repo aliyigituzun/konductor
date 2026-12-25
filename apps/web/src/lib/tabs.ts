@@ -15,7 +15,7 @@ export const DASHBOARD_TABS: Array<{ id: DashboardTabId; label: string }> = [
 
 /** Views inside a tab, carried as `?view=`. The first entry is the default. */
 export const PLAN_VIEWS = ["features", "todos"] as const;
-export const AGENT_VIEWS = ["sessions", "approvals", "memory"] as const;
+export const AGENT_VIEWS = ["sessions", "chat", "tasks", "approvals", "memory"] as const;
 export type PlanView = typeof PLAN_VIEWS[number];
 export type AgentView = typeof AGENT_VIEWS[number];
 

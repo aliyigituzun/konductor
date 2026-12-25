@@ -113,13 +113,14 @@ Bot tokens never touch the database. They are files under
 - **Host routes** (`packages/host/src/agents/routes.ts`): all host-local; changes to
   agents and bots need an administrator when sign-in is on.
 - **Dashboard API proxies:** `packages/api/src/routes/persistent-agents.ts`.
+- **Dashboard:** Agents › Chat agents (agents, bots, chat accounts, an agent's page) and
+  Agents › Tasks (templates, starters, runs and their reports); see DESIGN.md.
 - **CLI:** `konductor persistent`, `konductor bots`, `konductor tasks`
   (`packages/cli/src/commands/agents.ts`). `konductor agents` was already an alias for
   `konductor agent` (live sessions), so the new command is `persistent`.
 
 ## Not built yet
 
-- Dashboard screens for agents, bots, templates and runs (the API is there).
 - `approver_user_ids` on an agent is not enforced beyond the instance's approval policy.
 - Remote CLI (bearer tokens) cannot manage agents or bots; the routes are host-local.
 - Large files through Konductor links: files are downloaded into the session, up to

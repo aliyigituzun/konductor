@@ -76,7 +76,7 @@ tabs become one horizontally scrolling row.
   #N" once the branch is tied to an issue. Chip colours use the status tokens only:
   accent for in-flight, success for verified or passing, warning for pending or
   reopened, danger for failing or closed.
-- Agents has a Sessions / Approvals / Memory switch. Sessions starts with the
+- Agents has a Sessions / Chat agents / Tasks / Approvals / Memory switch. Sessions starts with the
   composer: a large "What should an agent do?" box, To-dos, Features and Phase
   attachments (a phase seeds the pickers), the Profile and the Model it will run
   (picking another model applies to that run only), and everything else folded under
@@ -113,6 +113,25 @@ tabs become one horizontally scrolling row.
   with Save in its header once something changed. `?approval=<id>` scrolls to and
   outlines that request; `/?approval=<id>` (the CLI's link) redirects there.
   Rows refresh every few seconds.
+- Chat agents (Agents view) lists the project's persistent agents (name, state tag,
+  bots, tasks, runs and success rate) with New agent (name, handle, personality and
+  rules, profile, tasks), then Bots (state, error in red, what each bot is for, Connect
+  Telegram bot, Connect Slack app with its manifest, Disable / Enable, Remove; tokens
+  are password fields and never shown again), then Chat accounts: Link my chat account
+  shows the one-time code with Copy, its expiry, Open in Telegram per bot, and a line
+  for pasting the code into a chat that already exists, above the linked accounts with
+  Unlink. `?agent=<id>` opens an agent's page: state, the lifecycle buttons its state
+  allows (Test in private, Publish, Pause, Resume, Suspend, Retire, Delete for drafts
+  and retired agents), what keeps it from listening in an amber callout, run metrics,
+  then Identity, Work, Bots and chats, Access, Budget, Schedules and People with one
+  sticky Save changes bar, recent runs (each opens its report), and Versions with Roll
+  back to this.
+- Tasks (Agents view) lists the project's task templates (title, version, mode,
+  triggers, inputs, owner, problems in amber, files that cannot be read in red) with
+  Start run (a field per input, Run as an agent, and a mode no more trusting than the
+  template's), Starters to add to the project, and Runs. `?run=<id>` opens a run's
+  report: how it started, mode, duration, cost, summary, outputs, checks, inputs, Open
+  session, and Stop run while it is live.
 - Memory (Agents view) shows the current digest (version, age, entry count, Consolidate now with
   a one-line result) above a searchable entry list filtered by kind, tags, and
   status. Rows carry kind, title, Pinned, tags, confidence, author, and a Source
