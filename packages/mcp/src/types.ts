@@ -45,6 +45,11 @@ export interface CallIdentity {
   session_id?: string | null;
   /** The person the token acts for (R1). */
   on_behalf_of_user_id?: string | null;
+  /**
+   * No token: `konductor mcp serve` on a local-only home, acting as the machine's
+   * operator. `token_id` is then not a real token id and audits record no token.
+   */
+  local_operator?: boolean;
 }
 
 /**

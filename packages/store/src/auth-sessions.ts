@@ -14,6 +14,7 @@ import {
 } from "@konductor/schema";
 import { verifyAuthPassword } from "./configuration.js";
 import { withDatabase } from "./database.js";
+import { readInstanceSettings } from "./instance.js";
 import { GLOBAL_DATABASE, SESSION_KEY_FILE } from "./paths.js";
 
 /** Absolute lifetime of a dashboard session. There is no sliding renewal yet. */
@@ -100,6 +101,22 @@ export async function isAuthenticationRequired(): Promise<boolean> {
   return withDatabase(GLOBAL_DATABASE, (db) =>
     db.query<{ body: string }, []>("SELECT body FROM configuration_scopes").all()
       .some((row) => ScopeConfigurationSchema.parse(JSON.parse(row.body)).auth.enabled));
+}
+
+function isLoopbackHost(host: string): boolean {
+  const value = host.trim().toLowerCase().replace(/^\[|\]$/g, "");
+  return value === "localhost" || value === "::1" || /^127\./.test(value) || value === "::ffff:127.0.0.1";
+}
+
+/**
+ * Whether `konductor mcp serve` may run without a token: only on a local-only home,
+ * meaning local mode, a loopback bind, and nobody required to sign in. There, the
+ * person running the CLI already owns every project on the machine.
+ */
+export async function isTokenlessLocalAccessAllowed(): Promise<boolean> {
+  const instance = readInstanceSettings();
+  if (instance.mode !== "local" || !isLoopbackHost(instance.bind_host)) return false;
+  return !(await isAuthenticationRequired());
 }
 
 export type LoginFailure = "invalid_credentials" | "user_disabled";

@@ -17,6 +17,7 @@ import { AssetManagerConfigSchema } from "@konductor/schema";
  */
 
 const CLI = fileURLToPath(new URL("./index.ts", import.meta.url));
+const CLI_DIR = fileURLToPath(new URL(".", import.meta.url));
 
 let root: string;
 let project: string;
@@ -225,6 +226,53 @@ describe("delete", () => {
 });
 
 describe("mcp serve", () => {
+  function tokenlessEnv(): Record<string, string> {
+    const env: Record<string, string> = { ...(process.env as Record<string, string>), KONDUCTOR_HOME: join(root, "home") };
+    delete env["KONDUCTOR_ACCESS_TOKEN"];
+    delete env["KONDUCTOR_ACCESS_TOKEN_FILE"];
+    return env;
+  }
+
+  test("runs without a token on a local-only home and writes as --author", async () => {
+    await init();
+    await writeFile(join(root, "home", "receiver.pid"), String(process.pid));
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: ["run", CLI, "mcp", "serve", "--author", "Ada"],
+      cwd: project,
+      env: tokenlessEnv(),
+      stderr: "pipe",
+    });
+    const client = new Client({ name: "test", version: "0.0.0" });
+    await client.connect(transport);
+    try {
+      const added = await client.callTool({ name: "create_todo", arguments: { title: "Tokenless", description: "No token needed." } });
+      expect(added.isError ?? false).toBe(false);
+    } finally {
+      await client.close();
+    }
+    const store = await import("@konductor/store");
+    expect((await store.readUpdates(project)).map((update) => update.agent)).toEqual(["Ada"]);
+    const audit = await konductor(["tokens", "audit"]);
+    expect(audit.out).toContain("Ada  mcp.create_todo");
+  });
+
+  test("refuses to run without a token once the instance is a team server", async () => {
+    await init();
+    // The store reads KONDUCTOR_HOME at import, so switch the instance in a child.
+    const flip = Bun.spawn([process.execPath, "-e",
+      'const s = await import("@konductor/store"); s.writeInstanceSettings({ mode: "server", bind_host: "0.0.0.0" });'], {
+      cwd: CLI_DIR, env: tokenlessEnv(), stdout: "pipe", stderr: "pipe",
+    });
+    expect(await flip.exited, await new Response(flip.stderr).text()).toBe(0);
+    const child = Bun.spawn([process.execPath, "run", CLI, "mcp", "serve"], {
+      cwd: project, env: tokenlessEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    });
+    const [code, err] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    expect(code).not.toBe(0);
+    expect(err).toContain("needs an access token");
+  });
+
   test("creates and closes SQLite-backed to-dos without a status snapshot write", async () => {
     await init();
     const created = await konductor(["tokens", "create", "--name", "Agent", "--role", "contributor", "--expires-in", "7d"]);

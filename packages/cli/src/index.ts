@@ -112,6 +112,8 @@ ${fmt.bold("Options:")}
   --remote <name> (mcp serve, mcp config) Use a saved remote
   --project <id> (mcp serve, mcp config) Project on the host (optional for single-project tokens)
   --adapter <id> (mcp config) Print one block: claude_code, codex, gemini, opencode, stdio
+  --author <name> (mcp serve, mcp config) Name a tokenless local session writes as
+                 (local-only home only; also KONDUCTOR_AUTHOR)
   --task, -t     (agent start) One-line task text
   --task-file    (agent start) File holding a longer brief
   --profile      (agent start) Agent profile to launch (harness + provider + model)
@@ -137,6 +139,7 @@ ${fmt.bold("Examples:")}
   konductor agent send login "also update the docs"
   konductor agent attach login
   KONDUCTOR_ACCESS_TOKEN_FILE=/private/token konductor mcp serve
+  konductor mcp serve --author "Ada"   # local-only home: no token needed
   konductor status
   konductor doctor
 `;
@@ -247,7 +250,7 @@ async function main() {
         await runMcpConfig(rest.slice(1));
       } else {
         console.error(`Unknown mcp subcommand: ${rest[0]}`);
-        console.error("Usage: konductor mcp serve [--host <url> | --remote <name>] [--project <id>] | konductor mcp config");
+        console.error("Usage: konductor mcp serve [--host <url> | --remote <name>] [--project <id>] [--author <name>] | konductor mcp config");
         process.exit(1);
       }
       break;

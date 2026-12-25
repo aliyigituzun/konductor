@@ -1,4 +1,5 @@
 import {
+  TOKEN_PERMISSIONS,
   AssetMetadataSchema,
   type MemorySearch,
   type MemoryWrite,
@@ -94,6 +95,15 @@ function message(error: unknown): string {
 }
 
 /** Store failures become tool errors, as the inline handlers always reported them. */
+/** Stand-in `token_id` for the tokenless local operator; never stored as a token. */
+export const LOCAL_OPERATOR_TOKEN_ID = "local-operator";
+
+function auditActorFields(identity: CallIdentity) {
+  return identity.local_operator
+    ? { actor_token_id: null, actor_kind: "local_operator" as const, actor_label: identity.label }
+    : { actor_token_id: identity.token_id, actor_kind: identity.kind, actor_label: identity.label };
+}
+
 async function asToolError<T>(work: () => Promise<T>): Promise<T> {
   try {
     return await work();
@@ -157,7 +167,15 @@ export class LocalBackend implements Backend {
     this.memory = new LocalMemory(this);
     this.sessions = new LocalSessions(this);
     this.approvals = {
-      request: async (input, ctx) => approvalView(await requestAction(this.options.token, ctx.identity, parseActionRequest(input))),
+      request: async (input, ctx) => {
+        if (ctx.identity.local_operator) {
+          throw new ToolError({
+            error: "Action requests go through the host and need an access token. " +
+              "Set KONDUCTOR_ACCESS_TOKEN (see `konductor tokens create`) to use them.",
+          }, { status: 401 });
+        }
+        return approvalView(await requestAction(this.options.token, ctx.identity, parseActionRequest(input)));
+      },
       status: async (id, ctx) => approvalView(await approvalStatus(id, ctx)),
     };
   }
@@ -257,11 +275,50 @@ export class LocalBackend implements Backend {
     });
   }
 
+  /**
+   * A tokenless session for `konductor mcp serve` on a local-only home (loopback,
+   * no sign-in), where whoever runs the CLI already owns every project on the
+   * machine. It acts as the local operator; `author` names it in updates, decisions,
+   * memory, and the audit log. The caller decides whether tokenless access is allowed.
+   */
+  static async openLocalOperator(options: {
+    cwd: string;
+    projectId: string;
+    author: string | null;
+  }): Promise<LocalBackend> {
+    const identity: CallIdentity = {
+      token_id: LOCAL_OPERATOR_TOKEN_ID,
+      kind: "external",
+      label: options.author?.trim() || "Local operator",
+      agent_profile_id: null,
+      project_id: options.projectId,
+      permissions: [...TOKEN_PERMISSIONS],
+      session_id: null,
+      on_behalf_of_user_id: null,
+      local_operator: true,
+    };
+    await recordTokenAuditEvent({
+      ...auditActorFields(identity),
+      project_id: options.projectId,
+      agent_profile_id: null,
+      action: "mcp.authenticate",
+      permission: null,
+      outcome: "allowed",
+      target: "mcp-session",
+      metadata: { tokenless: true },
+    }).catch(() => {});
+    return new LocalBackend({
+      cwd: options.cwd,
+      projectId: options.projectId,
+      token: "",
+      identity,
+      run: hostRunContext(identity),
+    });
+  }
+
   private audit(identity: CallIdentity, tool: ToolAuthorization, outcome: "allowed" | "denied", extra: Record<string, unknown> = {}) {
     return recordTokenAuditEvent({
-      actor_token_id: identity.token_id,
-      actor_kind: identity.kind,
-      actor_label: identity.label,
+      ...auditActorFields(identity),
       project_id: this.options.projectId,
       agent_profile_id: identity.agent_profile_id,
       action: `mcp.${tool.name}`,
@@ -276,6 +333,17 @@ export class LocalBackend implements Backend {
     const { token, projectId } = this.options;
     let identity: CallIdentity = this.options.identity;
     if (!tool.permission) return { identity, run: this.options.run };
+    if (identity.local_operator) {
+      if (tool.assets) {
+        const access = await this.assetAccess(identity);
+        if (!access.allowed) {
+          await this.audit(identity, tool, "denied", { reason: "asset_policy" });
+          throw new ToolAccessError(access.reason ?? "Asset management is not available.");
+        }
+      }
+      await this.audit(identity, tool, "allowed");
+      return { identity, run: this.options.run };
+    }
     try {
       identity = await authenticateAccessToken(token, projectId, tool.permission);
     } catch (error) {

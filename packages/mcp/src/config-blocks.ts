@@ -14,6 +14,11 @@ export type McpConfigBlock = {
 
 export const TOKEN_ENV = "KONDUCTOR_ACCESS_TOKEN";
 
+/** A shell word, single-quoted when it holds anything but plain characters (e.g. an author's name). */
+function shellWord(value: string): string {
+  return /^[\w@%+=:,./-]+$/.test(value) ? value : `'${value.replace(/'/g, `'\\''`)}'`;
+}
+
 export function mcpEndpoint(baseUrl: string, projectId: string | null): string {
   const url = `${baseUrl.replace(/\/+$/, "")}/mcp`;
   return projectId ? `${url}?project=${encodeURIComponent(projectId)}` : url;
@@ -81,7 +86,7 @@ export function mcpConfigBlocks(options: {
       title: "Any MCP client (stdio, through the local CLI)",
       file: "command",
       format: "shell",
-      text: ["konductor", "mcp", "serve", ...options.stdioArgs].join(" "),
+      text: ["konductor", "mcp", "serve", ...options.stdioArgs].map(shellWord).join(" "),
     },
   ];
 }

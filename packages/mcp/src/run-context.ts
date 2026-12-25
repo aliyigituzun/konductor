@@ -105,6 +105,13 @@ export async function readAccessToken(
   return file ? (await readFile(file, "utf-8")).trim() : null;
 }
 
+/** `--author <name>` or `KONDUCTOR_AUTHOR`: the name a tokenless local session writes as. */
+export function readMcpAuthor(args: string[], env: NodeJS.ProcessEnv = process.env): string | null {
+  const index = args.indexOf("--author");
+  const value = index >= 0 ? args[index + 1] : env["KONDUCTOR_AUTHOR"];
+  return optionalRunValue(value)?.trim().slice(0, 120) || null;
+}
+
 export function requireMcpAccessToken(token: string | null): string {
   if (token) return token;
   throw new Error(

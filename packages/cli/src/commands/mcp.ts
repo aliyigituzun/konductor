@@ -10,6 +10,7 @@ import {
   mcpEndpoint,
   optionalRunValue,
   readAccessToken,
+  readMcpAuthor,
   requireMcpAccessToken,
   resolveMcpRunContext,
   type Backend,
@@ -17,6 +18,7 @@ import {
 import {
   RECEIVER_PID,
   RECEIVER_LOG,
+  isTokenlessLocalAccessAllowed,
   readConfig,
   readInstanceSettings,
   resolveRemote,
@@ -98,6 +100,7 @@ export async function runMcpServe(args: string[]): Promise<void> {
   const cwd = optionalRunValue(process.env["KONDUCTOR_PROJECT_DIR"]) ?? process.cwd();
   const selected = await selectMcpServeMode(args);
   let backend: Backend;
+  let tokenlessAs: string | null = null;
   if (selected.mode === "remote") {
     // An explicit token (env or --token-file) wins over the remote's stored one.
     const token = requireMcpAccessToken((await readAccessToken(args)) ?? selected.token);
@@ -110,13 +113,29 @@ export async function runMcpServe(args: string[]): Promise<void> {
         "Pass --host <url> or --remote <name> to connect to a Konductor host.",
       );
     }
-    const rawToken = requireMcpAccessToken(await readAccessToken(args));
-    backend = await LocalBackend.open({
-      cwd,
-      projectId: configAtStartup.project_id,
-      token: rawToken,
-      requestedRun: resolveMcpRunContext(process.env),
-    });
+    const rawToken = await readAccessToken(args);
+    if (rawToken) {
+      backend = await LocalBackend.open({
+        cwd,
+        projectId: configAtStartup.project_id,
+        token: rawToken,
+        requestedRun: resolveMcpRunContext(process.env),
+      });
+    } else if (await isTokenlessLocalAccessAllowed()) {
+      // A local-only home: whoever runs this already owns the projects here.
+      const local = await LocalBackend.openLocalOperator({
+        cwd,
+        projectId: configAtStartup.project_id,
+        author: readMcpAuthor(args),
+      });
+      tokenlessAs = local.session.identity.label;
+      backend = local;
+    } else {
+      throw new Error(
+        "This Konductor is shared (team server or sign-in on), so MCP needs an access token. " +
+        "Set KONDUCTOR_ACCESS_TOKEN or use --token-file; `konductor tokens create` issues one.",
+      );
+    }
   }
 
   const server = createMcpServer(backend);
@@ -131,6 +150,7 @@ export async function runMcpServe(args: string[]): Promise<void> {
     process.stderr.write(
       `[konductor mcp] server ready (stdio transport)\n` +
       `[konductor mcp] cwd: ${cwd}\n` +
+      (tokenlessAs ? `[konductor mcp] no token: acting as ${tokenlessAs} (local-only home)\n` : "") +
       `[konductor mcp] waiting for Claude Code — press Ctrl+C to stop\n`
     );
   } else {
@@ -154,7 +174,7 @@ async function localHostUrl(cwd: string): Promise<string> {
   return hostBaseUrl(await resolvedHostPort(cwd));
 }
 
-/** `konductor mcp config [--remote <name> | --host <url>] [--project <id>] [--adapter <id>]` */
+/** `konductor mcp config [--remote <name> | --host <url>] [--project <id>] [--adapter <id>] [--author <name>]` */
 export async function runMcpConfig(args: string[]): Promise<void> {
   const cwd = process.cwd();
   const adapter = parseFlag(args, "--adapter");
@@ -178,13 +198,25 @@ export async function runMcpConfig(args: string[]): Promise<void> {
     stdioArgs = [];
   }
   if (projectId && stdioArgs.length > 0) stdioArgs.push("--project", projectId);
+  // Only a local stdio server can go without a token, so only it takes an author.
+  const local = stdioArgs.length === 0;
+  const author = local ? optionalRunValue(parseFlag(args, "--author")) : null;
+  if (author) stdioArgs.push("--author", author);
   const endpoint = mcpEndpoint(url, projectId);
   const blocks = mcpConfigBlocks({ endpoint, stdioArgs }).filter((block) => !adapter || block.adapter === adapter);
   if (blocks.length === 0) {
     throw new Error(`Unknown adapter ${adapter}. Use claude_code, codex, gemini, opencode, or stdio.`);
   }
   console.log(`MCP endpoint: ${endpoint}`);
-  console.log("Set KONDUCTOR_ACCESS_TOKEN to a Konductor access token in the agent's environment.");
+  if (local && await isTokenlessLocalAccessAllowed().catch(() => false)) {
+    console.log(
+      "Local-only home: the stdio server (`konductor mcp serve`) needs no token" +
+      (author ? ` and writes as ${author}.` : "; add --author <name> to sign what agents write."),
+    );
+    console.log("The HTTP endpoint still needs KONDUCTOR_ACCESS_TOKEN.");
+  } else {
+    console.log("Set KONDUCTOR_ACCESS_TOKEN to a Konductor access token in the agent's environment.");
+  }
   for (const block of blocks) {
     console.log(`\n# ${block.title} (${block.file})`);
     console.log(block.text);
