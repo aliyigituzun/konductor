@@ -146,6 +146,63 @@ describe("telegram", () => {
     await adapter.stop();
   });
 
+  test("replies go out as HTML; a parse failure is retried once as plain text", async () => {
+    const calls: Array<{ method: string; body: Record<string, unknown> }> = [];
+    let rejectHtml = false;
+    const fetcher = async (url: string, init?: RequestInit) => {
+      const method = url.split("/").pop()!;
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      calls.push({ method, body });
+      if (method === "getMe") return Response.json({ ok: true, result: { id: 999, is_bot: true, first_name: "Mira", username: "mira_bot" } });
+      if (rejectHtml && body["parse_mode"] === "HTML") return Response.json({ ok: false, description: "Bad Request: can't parse entities: Unsupported start tag \"x\" at byte offset 3" }, { status: 400 });
+      if (method === "sendMessageDraft" && body["message_thread_id"] === 77) return Response.json({ ok: false, description: "Bad Request: drafts are not available" }, { status: 400 });
+      return Response.json({ ok: true, result: method === "sendMessage" ? { message_id: calls.length } : true });
+    };
+    const adapter = new TelegramAdapter({ botId: "tg_999", token: "1:abc", fetcher, webhook: { url: "https://x/channels/telegram/tg_999", secret: "s" } });
+    await adapter.start({ onMessage: async () => {}, onAction: async () => {} });
+    const place = { chat_id: "42", thread_id: null };
+
+    await adapter.send(place, { text: "**Done**: `a < b` & see [log](https://x.dev)" });
+    let last = calls.at(-1)!;
+    expect(last.method).toBe("sendMessage");
+    expect(last.body["parse_mode"]).toBe("HTML");
+    expect(last.body["text"]).toBe("<b>Done</b>: <code>a &lt; b</code> &amp; see <a href=\"https://x.dev\">log</a>");
+
+    // Drafts stream as HTML too; an open code fence mid-stream is closed.
+    const stream = adapter.stream(place);
+    await stream.update("Here:\n```ts\nconst a = 1;");
+    const draft = calls.filter((call) => call.method === "sendMessageDraft").at(-1)!;
+    expect(draft.body["parse_mode"]).toBe("HTML");
+    expect(draft.body["text"]).toBe("Here:\n<pre><code class=\"language-ts\">const a = 1;</code></pre>");
+    await stream.finish({ text: "| a | b |\n|---|---|\n| 1 | 2 |" });
+    expect(calls.at(-1)!.body).toMatchObject({ parse_mode: "HTML", text: "<pre>a | b\n--+--\n1 | 2</pre>" });
+
+    // Telegram refuses the HTML: the same call goes again, plain, and nothing is lost.
+    rejectHtml = true;
+    const before = calls.length;
+    const sent = await adapter.send(place, { text: "**Done** & <ok>" });
+    const retried = calls.slice(before);
+    expect(retried.map((call) => call.method)).toEqual(["sendMessage", "sendMessage"]);
+    expect(retried[0]!.body["parse_mode"]).toBe("HTML");
+    expect(retried[1]!.body["parse_mode"]).toBeUndefined();
+    expect(retried[1]!.body["text"]).toBe("Done & <ok>");
+    expect(sent.message_id).toBe(String(calls.length));
+
+    // Edits retry the same way; the edited-message stream fallback uses HTML edits.
+    await adapter.edit(place, "5", { text: "_Approved_" });
+    expect(calls.slice(-2).map((call) => [call.method, call.body["parse_mode"] ?? null, call.body["text"]])).toEqual([
+      ["editMessageText", "HTML", "<i>Approved</i>"],
+      ["editMessageText", null, "Approved"],
+    ]);
+    rejectHtml = false;
+    const fallback = adapter.stream({ chat_id: "42", thread_id: "77" });
+    await fallback.update("**working**");
+    await fallback.finish({ text: "**done**" });
+    const edit = calls.filter((call) => call.method === "editMessageText").at(-1)!;
+    expect(edit.body).toMatchObject({ parse_mode: "HTML", text: "<b>done</b>" });
+    await adapter.stop();
+  });
+
   test("webhooks need the secret header", async () => {
     const adapter = new TelegramAdapter({ botId: "tg_1", token: "1:abc", webhook: { url: "https://x/channels/telegram/tg_1", secret: "s3cret" }, fetcher: async () => Response.json({ ok: true, result: { id: 1, is_bot: true, first_name: "B" } }) });
     await adapter.start({ onMessage: async () => {}, onAction: async () => {} });
@@ -175,6 +232,17 @@ describe("slack", () => {
     expect(seen.length).toBe(2);
     expect(seen[0]).toMatchObject({ text: "status?", addressed: true, from: { external_user_id: "T1:U1" } });
     expect(seen[1]).toMatchObject({ kind: "button", data: "pm:k:a", place: { chat_id: "C1", thread_id: "10.0" } });
+  });
+
+  test("replies go out as mrkdwn", async () => {
+    const posted: Array<Record<string, unknown>> = [];
+    const fetcher = async (url: string, init?: RequestInit) => {
+      if (url.endsWith("chat.postMessage")) posted.push(JSON.parse(String(init?.body)));
+      return Response.json({ ok: true, ts: "1.1" });
+    };
+    const adapter = new SlackAdapter({ botId: "slack_t1", botToken: "xoxb-1", appToken: "xapp-1", fetcher });
+    await adapter.send({ chat_id: "C1", thread_id: null }, { text: "**Done**: see [log](https://x.dev) & `a<b`" });
+    expect(posted.at(-1)!["text"]).toBe("*Done*: see <https://x.dev|log> &amp; `a&lt;b`");
   });
 
   test("the manifest asks for Socket Mode and per-agent names", () => {

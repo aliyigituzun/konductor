@@ -9,6 +9,13 @@ import {
   type SpeakerIdentity,
 } from "./types.js";
 import type { FetchLike } from "./telegram.js";
+import { chunkSlack, markdownToSlack } from "./format.js";
+
+/** Markdown to mrkdwn messages under Slack's limit, code blocks kept whole per message. */
+function formatSlack(markdown: string, limit: number): string[] {
+  const chunks = chunkSlack(markdownToSlack(markdown || " ") || " ", limit, chunkText).filter((chunk) => chunk.trim());
+  return chunks.length ? chunks : [" "];
+}
 
 /**
  * Slack adapter: one app the customer creates in their own workspace from
@@ -246,7 +253,11 @@ export class SlackAdapter implements ChannelAdapter {
   }
 
   async send(place: ChannelPlace, message: OutboundMessage, as?: SpeakerIdentity): Promise<{ message_id: string }> {
-    const chunks = chunkText(message.text || " ", TEXT_LIMIT);
+    return this.sendMrkdwn(place, formatSlack(message.text, TEXT_LIMIT), message, as);
+  }
+
+  /** Send already-converted mrkdwn chunks; buttons go on the last one. */
+  async sendMrkdwn(place: ChannelPlace, chunks: string[], message: Omit<OutboundMessage, "text">, as?: SpeakerIdentity): Promise<{ message_id: string }> {
     let last = "";
     for (let index = 0; index < chunks.length; index += 1) {
       const final = index === chunks.length - 1;
@@ -272,11 +283,15 @@ export class SlackAdapter implements ChannelAdapter {
   }
 
   async edit(place: ChannelPlace, messageId: string, message: OutboundMessage): Promise<void> {
+    await this.editMrkdwn(place, messageId, formatSlack(message.text, TEXT_LIMIT)[0]!, message);
+  }
+
+  async editMrkdwn(place: ChannelPlace, messageId: string, text: string, message: Omit<OutboundMessage, "text">): Promise<void> {
     await this.api.call("chat.update", {
       channel: place.chat_id,
       ts: messageId,
-      text: chunkText(message.text || " ", TEXT_LIMIT)[0],
-      blocks: blocks(message) ?? [],
+      text,
+      blocks: blocks({ ...message, text }) ?? [],
     });
   }
 
@@ -337,10 +352,11 @@ class SlackStream implements ReplyStream {
   private async push(): Promise<void> {
     if (this.closed) return;
     this.lastAt = Date.now();
-    const text = (this.text.trim() || "…").slice(-TEXT_LIMIT);
-    const message = { text, buttons: [[{ label: "Stop", data: `stop:${this.id}`, style: "danger" as const }]] };
-    if (!this.messageId) this.messageId = (await this.adapter.send(this.place, message, this.as)).message_id;
-    else await this.adapter.edit(this.place, this.messageId, message);
+    const chunks = formatSlack(this.text.trim() || "…", TEXT_LIMIT - 10);
+    const text = chunks.length > 1 ? `…\n${chunks.at(-1)!}` : chunks[0]!;
+    const stop = { buttons: [[{ label: "Stop", data: `stop:${this.id}`, style: "danger" as const }]] };
+    if (!this.messageId) this.messageId = (await this.adapter.sendMrkdwn(this.place, [text], stop, this.as)).message_id;
+    else await this.adapter.editMrkdwn(this.place, this.messageId, text, stop);
   }
 
   async update(text: string): Promise<void> {
@@ -359,10 +375,14 @@ class SlackStream implements ReplyStream {
     if (this.pending) clearTimeout(this.pending);
     await this.enqueue(async () => {
       this.closed = true;
-      const [first, ...rest] = chunkText(message.text || " ", TEXT_LIMIT);
-      if (this.messageId) await this.adapter.edit(this.place, this.messageId, { text: first!, ...(rest.length ? {} : { buttons: message.buttons ?? [] }) });
-      else await this.adapter.send(this.place, { ...message, text: first! }, this.as);
-      if (rest.length) await this.adapter.send(this.place, { ...message, text: rest.join("\n") }, this.as);
+      const chunks = formatSlack(message.text, TEXT_LIMIT);
+      if (this.messageId) {
+        const [first, ...rest] = chunks;
+        await this.adapter.editMrkdwn(this.place, this.messageId, first!, rest.length ? {} : { buttons: message.buttons ?? [] });
+        if (rest.length) await this.adapter.sendMrkdwn(this.place, rest, message, this.as);
+      } else {
+        await this.adapter.sendMrkdwn(this.place, chunks, message, this.as);
+      }
     });
   }
 

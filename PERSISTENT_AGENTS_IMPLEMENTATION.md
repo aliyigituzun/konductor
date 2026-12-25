@@ -82,6 +82,13 @@ It lives in the host database (`persistent_agents`). Every publish keeps a versi
 runtime uses: start/stop, send, edit, stream, openThread, askApproval, linkUrl, ack,
 download. Nothing in the runtime knows which platform it talks to.
 
+Agents write Markdown (the conversation brief says so, small tables included).
+`channels/format.ts` parses it once and renders Telegram HTML (`parse_mode: "HTML"`,
+tables as aligned `<pre>` blocks, chunked under 4096 characters without splitting a tag
+or entity) or Slack mrkdwn. Unfinished markup in a streamed draft stays literal, and an
+open code fence is closed. If Telegram refuses the HTML, the call is retried once as
+plain text.
+
 - **Telegram** (`telegram.ts`):
   - Long polling locally (offset kept in `chat_cursors`). A webhook with a secret header
     when the instance has a public URL (`POST /channels/telegram/:bot`, the only public

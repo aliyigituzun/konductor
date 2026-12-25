@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import { readChatCursor, writeChatCursor } from "@konductor/store";
+import { formatTelegram, telegramHtmlToPlain } from "./format.js";
 import {
-  chunkText,
   type ChannelAdapter,
   type ChannelFile,
   type ChannelHandlers,
@@ -105,6 +105,24 @@ export type TgUpdate = {
   managed_bot?: { user: TgUser; bot: TgUser };
 };
 
+/** Telegram refused the HTML: the call is retried once as plain text. */
+export function isParseError(error: unknown): boolean {
+  return error instanceof TelegramApiError && /can't parse entities|can't find end|unsupported start tag|unexpected end tag/i.test(error.description);
+}
+
+/**
+ * Send formatted text (parse_mode HTML). If Telegram cannot parse it, the same call
+ * goes again as plain text so a reply is never lost to a formatting mistake.
+ */
+export async function callFormatted<T>(api: TelegramApi, method: string, params: Record<string, unknown> & { text: string }): Promise<T> {
+  try {
+    return await api.call<T>(method, { ...params, parse_mode: "HTML" });
+  } catch (error) {
+    if (!isParseError(error)) throw error;
+    return api.call<T>(method, { ...params, text: telegramHtmlToPlain(params.text) });
+  }
+}
+
 const asChatId = (id: string): number | string => (/^-?\d+$/.test(id) ? Number(id) : id);
 
 function user(from: TgUser): ChannelUser {
@@ -115,7 +133,7 @@ function user(from: TgUser): ChannelUser {
   };
 }
 
-function keyboard(message: OutboundMessage): Record<string, unknown> | undefined {
+function keyboard(message: Pick<OutboundMessage, "buttons">): Record<string, unknown> | undefined {
   if (!message.buttons?.length) return undefined;
   return {
     inline_keyboard: message.buttons.map((row) => row.map((button) => ({ text: button.label, callback_data: button.data.slice(0, 64) }))),
@@ -305,36 +323,45 @@ export class TelegramAdapter implements ChannelAdapter {
   }
 
   async send(place: ChannelPlace, message: OutboundMessage): Promise<{ message_id: string }> {
-    const chunks = chunkText(message.text || " ", MESSAGE_LIMIT);
+    return this.sendHtml(place, formatTelegram(message.text || " ", MESSAGE_LIMIT), message);
+  }
+
+  /** Send already-formatted HTML chunks; buttons go on the last one. */
+  async sendHtml(place: ChannelPlace, chunks: string[], message: Omit<OutboundMessage, "text">): Promise<{ message_id: string }> {
     let last = "";
     for (let index = 0; index < chunks.length; index += 1) {
       const final = index === chunks.length - 1;
-      const params: Record<string, unknown> = {
+      const params = {
         ...this.target(place),
-        text: chunks[index],
+        text: chunks[index]!,
         ...(final && keyboard(message) ? { reply_markup: keyboard(message) } : {}),
       };
       if (message.visible_to && place.chat_id.startsWith("-")) {
         // Groups: show only to one person where Telegram can.
         try {
-          const sent = await this.api.call<{ message_id: number }>("sendMessage", { ...params, ephemeral_message_parameters: { receiver_user_id: Number(message.visible_to) } });
+          const sent = await callFormatted<{ message_id: number }>(this.api, "sendMessage", { ...params, ephemeral_message_parameters: { receiver_user_id: Number(message.visible_to) } });
           last = String(sent.message_id);
           continue;
         } catch {
           // Not supported for this chat or member: fall through to a normal message.
         }
       }
-      const sent = await this.api.call<{ message_id: number }>("sendMessage", params);
+      const sent = await callFormatted<{ message_id: number }>(this.api, "sendMessage", params);
       last = String(sent.message_id);
     }
     return { message_id: last };
   }
 
   async edit(place: ChannelPlace, messageId: string, message: OutboundMessage): Promise<void> {
-    await this.api.call("editMessageText", {
+    await this.editHtml(place, messageId, formatTelegram(message.text || " ", MESSAGE_LIMIT)[0]!, message);
+  }
+
+  /** Edit a message to already-formatted HTML. */
+  async editHtml(place: ChannelPlace, messageId: string, html: string, message: Omit<OutboundMessage, "text">): Promise<void> {
+    await callFormatted(this.api, "editMessageText", {
       chat_id: asChatId(place.chat_id),
       message_id: Number(messageId),
-      text: chunkText(message.text || " ", MESSAGE_LIMIT)[0],
+      text: html,
       ...(keyboard(message) ? { reply_markup: keyboard(message) } : { reply_markup: { inline_keyboard: [] } }),
     }).catch((error) => {
       if (!(error instanceof TelegramApiError && /not modified/i.test(error.description))) throw error;
@@ -412,9 +439,10 @@ class TelegramStream implements ReplyStream {
     if (place.chat_id.startsWith("-")) this.mode = "message";
   }
 
+  /** The reply so far as Telegram HTML; a long one shows its last part. */
   private preview(): string {
-    const text = this.text.trim() || "…";
-    return text.length > MESSAGE_LIMIT - 10 ? `…${text.slice(-(MESSAGE_LIMIT - 10))}` : text;
+    const chunks = formatTelegram(this.text.trim() || "…", MESSAGE_LIMIT - 10);
+    return chunks.length > 1 ? `…\n${chunks.at(-1)!}` : chunks[0]!;
   }
 
   private enqueue(work: () => Promise<void>): Promise<void> {
@@ -431,7 +459,7 @@ class TelegramStream implements ReplyStream {
     const target = { chat_id: asChatId(this.place.chat_id), ...(this.place.thread_id ? { message_thread_id: Number(this.place.thread_id) } : {}) };
     if (this.mode === "draft") {
       try {
-        await this.adapter.api.call("sendMessageDraft", { ...target, draft_id: Number(this.id), text, can_stop: true });
+        await callFormatted(this.adapter.api, "sendMessageDraft", { ...target, draft_id: Number(this.id), text, can_stop: true });
         if (!this.keepalive) this.keepalive = setInterval(() => void this.enqueue(() => this.push()), DRAFT_KEEPALIVE_MS);
         return;
       } catch {
@@ -440,10 +468,10 @@ class TelegramStream implements ReplyStream {
     }
     const stop = { buttons: [[{ label: "Stop", data: `stop:${this.id}` }]] };
     if (!this.messageId) {
-      const sent = await this.adapter.send(this.place, { text, ...stop });
+      const sent = await this.adapter.sendHtml(this.place, [text], stop);
       this.messageId = sent.message_id;
     } else {
-      await this.adapter.edit(this.place, this.messageId, { text, ...stop });
+      await this.adapter.editHtml(this.place, this.messageId, text, stop);
     }
   }
 
@@ -475,9 +503,9 @@ class TelegramStream implements ReplyStream {
     await this.enqueue(async () => {
       this.closed = true;
       if (this.mode === "message" && this.messageId) {
-        const [first, ...rest] = chunkText(message.text || " ", MESSAGE_LIMIT);
-        await this.adapter.edit(this.place, this.messageId, { text: first!, ...(rest.length ? {} : { buttons: message.buttons ?? [] }) });
-        if (rest.length) await this.adapter.send(this.place, { ...message, text: rest.join("\n") });
+        const [first, ...rest] = formatTelegram(message.text || " ", MESSAGE_LIMIT);
+        await this.adapter.editHtml(this.place, this.messageId, first!, rest.length ? {} : { buttons: message.buttons ?? [] });
+        if (rest.length) await this.adapter.sendHtml(this.place, rest, message);
         return;
       }
       // A draft is replaced by sending the real message.

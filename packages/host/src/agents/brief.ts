@@ -173,7 +173,8 @@ export async function conversationBrief(input: {
     identityBlock(agent)!,
     [
       "## How you work",
-      `You talk with people in ${input.channel}${input.chatTitle ? ` (${input.chatTitle})` : ""}. Replies are chat messages: short, plain text, no tables.`,
+      `You talk with people in ${input.channel}${input.chatTitle ? ` (${input.chatTitle})` : ""}. Replies are chat messages, so keep them chat-sized.`,
+      "Write Markdown: **bold**, _italic_, `code`, fenced code blocks, links, bullet lists, and small tables (a few short columns; they show as monospace on a phone). Konductor converts it for the chat app. Skip headings in short answers.",
       "Answer from what you know and can read. Say so when something needs a person or a task run.",
       `Tools you may use: ${agent.access.tools.join(", ") || "none beyond reading your context"}. Anything else is refused.`,
       agent.access.environment === "none" ? "You have no workspace: do not edit files or run commands." : "",
