@@ -80,6 +80,11 @@ type Relay = {
   prompts: Map<string, string>;
   /** Group watch mode: suppress the agent's NO_REPLY answers. */
   watch: boolean;
+  /** Event batches are handled one after another: overlapping, a final message could
+   * overtake its own delta and be posted twice. */
+  chain: Promise<void>;
+  /** Messages already posted; a late delta for one of them is dropped. */
+  finished: Set<string>;
 };
 
 type ButtonTarget =
@@ -296,7 +301,9 @@ export class AgentRuntime {
     const args = command?.[2]?.trim() ?? "";
 
     // Linking works before anything else, in direct messages only.
-    const linkToken = name === "start" && args ? args : text.match(/^link\s+(lnk_[A-Za-z0-9_-]+)$/i)?.[1] ?? null;
+    // `/start <code>` arrives only when Telegram shows its Start button (a new chat); in a
+    // chat that already exists the code is pasted instead, alone or after "link".
+    const linkToken = name === "start" && args ? args : text.match(/^(?:link\s+)?(lnk_[A-Za-z0-9_-]+)$/i)?.[1] ?? null;
     if (linkToken) {
       if (message.chat_type !== "direct") return;
       const link = await redeemChatLinkToken(linkToken, { channel: bot.kind, external_user_id: message.from.external_user_id, external_username: message.from.username });
@@ -334,7 +341,7 @@ export class AgentRuntime {
     if (refusal) {
       if (!addressed) return;
       await adapter.send(message.place, {
-        text: refusal === "unlinked" ? `Hi, I'm ${agent.name}. I only work with linked Konductor members: ask an administrator for a link to connect your account.` : refusal,
+        text: refusal === "unlinked" ? `Hi, I'm ${agent.name}. I only work with linked Konductor members. To link your account, run \`konductor bots link\` (or ask an administrator) and paste the code it gives you here.` : refusal,
       }, this.speaker(agent, adapter));
       return;
     }
@@ -691,8 +698,12 @@ export class AgentRuntime {
       existing.watch = watch;
       return;
     }
-    const relay: Relay = { sessionId, adapter, place, as, unsubscribe: () => {}, streams: new Map(), activity: null, prompts: new Map(), watch };
-    relay.unsubscribe = subscribe(sessionId, (events) => void this.onSessionEvents(relay, events).catch((error) => this.log(`relay ${sessionId}: ${String(error)}`)));
+    const relay: Relay = { sessionId, adapter, place, as, unsubscribe: () => {}, streams: new Map(), activity: null, prompts: new Map(), watch, chain: Promise.resolve(), finished: new Set() };
+    relay.unsubscribe = subscribe(sessionId, (events) => {
+      relay.chain = relay.chain
+        .then(() => this.onSessionEvents(relay, events))
+        .catch((error) => this.log(`relay ${sessionId}: ${String(error)}`));
+    });
     this.relays.set(sessionId, relay);
   }
 
@@ -708,7 +719,7 @@ export class AgentRuntime {
         case "message.delta": {
           let entry = relay.streams.get(payload.message_id);
           if (!entry) {
-            if (relay.watch) break;
+            if (relay.watch || relay.finished.has(payload.message_id)) break;
             const stream = relay.adapter.stream(relay.place, relay.as);
             entry = { stream, text: "" };
             relay.streams.set(payload.message_id, entry);
@@ -721,6 +732,8 @@ export class AgentRuntime {
         case "message.assistant": {
           const entry = relay.streams.get(payload.message_id);
           relay.streams.delete(payload.message_id);
+          relay.finished.add(payload.message_id);
+          if (relay.finished.size > 200) relay.finished.delete(relay.finished.values().next().value!);
           relay.activity = null;
           const text = payload.text.trim();
           if (!text || text === NO_REPLY) {

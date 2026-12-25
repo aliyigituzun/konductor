@@ -305,6 +305,8 @@ export async function runBots(list: string[]): Promise<void> {
       if (!result.links.length) fail("No bots are connected yet.", ["Add one with konductor bots telegram or konductor bots slack."]);
       console.log(`One-time link, valid until ${new Date(result.expires_at).toLocaleTimeString()}:\n`);
       for (const link of result.links) console.log(`  ${link.bot_id}: ${link.instructions}`);
+      console.log(`\nAlready chatting with the bot? Paste this code into the chat instead:\n\n  ${fmt.bold(result.token)}`);
+      console.log(fmt.dim("\nCheck who used it with konductor bots links."));
       return;
     }
     case "links": {
