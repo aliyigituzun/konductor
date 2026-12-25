@@ -191,3 +191,32 @@ test("environments: create, update, list, destroy", async () => {
     expect((await store.getEnvironment(env.id)).state).toBe("destroyed");
   `);
 });
+
+test("every event carries a trace context, derived or relayed", async () => {
+  await worker(`
+    const session = await store.createSession(base);
+    const [first, second] = await store.appendEvents(session.id, "run-1", [
+      { type: "message.assistant", message_id: "m1", text: "a" },
+      { type: "message.assistant", message_id: "m2", text: "b" },
+    ]);
+    // One trace per session, one span per event, the run's span as parent.
+    expect(first.trace.trace_id).toMatch(/^[0-9a-f]{32}$/);
+    expect(first.trace.trace_id).toBe(store.sessionTraceId(session.id));
+    expect(second.trace.trace_id).toBe(first.trace.trace_id);
+    expect(first.trace.span_id).toMatch(/^[0-9a-f]{16}$/);
+    expect(first.trace.span_id).not.toBe(second.trace.span_id);
+    expect(first.trace.parent_span_id).toBe(store.runSpanId("run-1"));
+
+    // Read back the same as written.
+    const listed = await store.listEvents(session.id);
+    expect(listed.find((e) => e.seq === first.seq).trace).toEqual(first.trace);
+    expect(listed[0].trace.parent_span_id).toBeNull();
+
+    // An event relayed from the fleet keeps the ids it came with.
+    const relayed = { trace_id: "ab".repeat(16), span_id: "cd".repeat(8), parent_span_id: null };
+    const [kept] = await store.appendEvents(session.id, null, [{ type: "message.assistant", message_id: "m3", text: "from a node" }], null, [relayed]);
+    expect(kept.trace).toEqual(relayed);
+    expect((await store.listEvents(session.id)).at(-1).trace).toEqual(relayed);
+    await expect(store.appendEvents(session.id, null, [{ type: "message.assistant", message_id: "m4", text: "x" }], null, [{ trace_id: "nope", span_id: "x" }])).rejects.toThrow();
+  `);
+});

@@ -1,5 +1,5 @@
 import {
-  todoStatusFromGit,
+  todoStatusAfterGit,
   type FeatureItem,
   type GitHubChecksState,
   type GitHubIssueLink,
@@ -120,13 +120,14 @@ async function todoForBranch(cwd: string, repo: string, branch: string): Promise
 
 const LABEL: Record<string, string> = {
   done: "done (verified)",
+  awaiting_check: "merged, awaiting a manual check",
   needs_revision: "needs revision",
   todo: "in progress",
 };
 
 /** Write a to-do's new git state and the status it implies, with a feed entry when anything moved. */
 async function writeTodoGit(cwd: string, todo: TodoItem, git: TodoGit, message: string | null): Promise<TodoItem> {
-  const derived = todoStatusFromGit(git);
+  const derived = todoStatusAfterGit(todo, git);
   const updated = await setTodoGit(cwd, todo.id, () => ({ git, ...(derived ? { status: derived } : {}) }));
   if (message || (derived && derived !== todo.status)) {
     await feed(cwd, message ?? `To-do "${todo.title}" is ${LABEL[derived!] ?? derived}`, { subject: "todo", feature_item_id: todo.feature_item_id ?? null });
@@ -159,7 +160,8 @@ export async function applyChecks(cwd: string, repo: string, branch: string, che
   const git: TodoGit = { ...todo.git, checks };
   const message = checks === "failing" ? `CI failing on "${todo.title}"` : checks === "passing" && todo.git.checks === "failing" ? `CI passing again on "${todo.title}"` : null;
   if (!message) {
-    await setTodoGit(cwd, todo.id, () => ({ git, ...(todoStatusFromGit(git) ? { status: todoStatusFromGit(git)! } : {}) }));
+    const derived = todoStatusAfterGit(todo, git);
+    await setTodoGit(cwd, todo.id, () => ({ git, ...(derived ? { status: derived } : {}) }));
     return todo;
   }
   return writeTodoGit(cwd, todo, git, message);

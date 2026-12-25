@@ -333,6 +333,7 @@ export function withEnvironmentDefaults(value: Partial<EnvironmentProviderSettin
     daytona: { enabled: false, api_url: null, image: null, api_key_secret_ref: null, ...v.daytona },
     modal: { enabled: false, app_name: "konductor-agents", image: null, token_secret_ref: null, ...v.modal },
     managed: { enabled: false, api_key_secret_ref: null, ...v.managed },
+    fleet: { enabled: false, ruler_url: null, certs_dir: null, needs: [], expected_minutes: 60, allow_shared: true, ...v.fleet },
     git_token_secret_ref: v.git_token_secret_ref ?? null,
   };
 }

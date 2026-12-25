@@ -53,6 +53,8 @@ export interface EnvironmentHandle extends ProcessLauncher {
 export type ProvisionContext = {
   /** The environment record id. */
   id: string;
+  /** The session it is for, when known; fleet tasks share the session's trace. */
+  session_id?: string | null;
   spec: EnvironmentSpec;
   /** The project's checkout on the host. */
   repo_path: string;
@@ -78,7 +80,7 @@ export interface EnvironmentProvider {
 
 /** Why a kind without a terminal path cannot be taken over, in operator words. */
 export function attachUnsupported(kind: EnvironmentKind): Availability {
-  const names: Partial<Record<EnvironmentKind, string>> = { e2b: "an E2B sandbox", daytona: "a Daytona sandbox", modal: "a Modal sandbox", managed: "Claude Managed Agents" };
+  const names: Partial<Record<EnvironmentKind, string>> = { e2b: "an E2B sandbox", daytona: "a Daytona sandbox", modal: "a Modal sandbox", managed: "Claude Managed Agents", fleet: "a fleet machine" };
   return { ok: false, reason: `This agent runs in ${names[kind] ?? `a ${kind} environment`}, which has no terminal to attach to.` };
 }
 

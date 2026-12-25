@@ -1,0 +1,49 @@
+syntax = "proto3";
+
+package orch.fleet.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// Trace context in the OpenTelemetry style. A trace is one agent session or one
+// fleet task; a span is one message in it. Konductor writes the same ids on its
+// session events, so a session can be followed across both products.
+message TraceContext {
+  // 32 lowercase hex characters.
+  string trace_id = 1;
+  // 16 lowercase hex characters.
+  string span_id = 2;
+  // Empty at the top of a trace.
+  string parent_span_id = 3;
+}
+
+// Who sent or receives a message.
+message Endpoint {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_RULER = 1;
+    KIND_NODE = 2;
+    // A vendor's managed agent API, shown as a virtual node.
+    KIND_MANAGED = 3;
+    // A client of the ruler: Konductor, the CLI or the desktop app.
+    KIND_CLIENT = 4;
+    KIND_PREVIEW = 5;
+    KIND_EXTERNAL = 6;
+  }
+  Kind kind = 1;
+  // Node id, client name, or service name.
+  string id = 2;
+}
+
+// One step a message took on its way.
+message Hop {
+  Endpoint at = 1;
+  google.protobuf.Timestamp time = 2;
+}
+
+// An error as every RPC in this package reports it in its status details.
+message ErrorDetail {
+  // Stable, SCREAMING_SNAKE_CASE, for example NODE_NOT_FOUND.
+  string code = 1;
+  string message = 2;
+  string hint = 3;
+}

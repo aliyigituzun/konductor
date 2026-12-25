@@ -10,4 +10,5 @@ export * from "./e2b.js";
 export * from "./daytona.js";
 export * from "./modal.js";
 export * from "./managed.js";
+export * from "./fleet.js";
 export * from "./registry.js";

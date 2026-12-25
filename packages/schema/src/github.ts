@@ -129,6 +129,21 @@ export function todoStatusFromGit(git: TodoGit): "todo" | "needs_revision" | "do
   return git.checks === "failing" ? "needs_revision" : "todo";
 }
 
+/**
+ * `todoStatusFromGit`, held back for a to-do that needs a manual check: a merge
+ * moves it to `awaiting_check` rather than `done` until a human has closed it, and
+ * an open PR does not pull it back out of `awaiting_check`.
+ */
+export function todoStatusAfterGit(
+  todo: { status: string; requires_manual_check?: boolean },
+  git: TodoGit,
+): "todo" | "needs_revision" | "awaiting_check" | "done" | null {
+  const derived = todoStatusFromGit(git);
+  if (derived === "done" && todo.requires_manual_check && todo.status !== "done") return "awaiting_check";
+  if (derived === "todo" && todo.status === "awaiting_check") return "awaiting_check";
+  return derived;
+}
+
 /** The label shown on a to-do, from its own status and its git state. */
 export function todoGitLabel(status: string, git: TodoGit | null | undefined): TodoGitLabel | null {
   if (!git) return status === "done" ? "done_reported" : null;

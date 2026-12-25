@@ -72,6 +72,7 @@ const ENVIRONMENT_LABELS: Record<EnvironmentKind, string> = {
   daytona: "Daytona",
   modal: "Modal",
   managed: "Managed",
+  fleet: "Fleet",
 };
 
 export const ENVIRONMENT_KINDS = Object.keys(ENVIRONMENT_LABELS) as EnvironmentKind[];

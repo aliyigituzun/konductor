@@ -2,6 +2,7 @@ import type { EnvironmentKind } from "@konductor/schema";
 import { createDaytonaProvider, type DaytonaDeps } from "./daytona.js";
 import { createDockerProvider, type DockerDeps } from "./docker.js";
 import { createE2BProvider, type E2BDeps } from "./e2b.js";
+import { createFleetProvider, type FleetDeps } from "./fleet.js";
 import type { HostDeps } from "./host.js";
 import { createLocalProvider } from "./local.js";
 import { createManagedProvider, type ManagedDeps } from "./managed.js";
@@ -16,6 +17,7 @@ export type EnvironmentRegistryDeps = {
   daytona?: DaytonaDeps;
   modal?: ModalDeps;
   managed?: ManagedDeps;
+  fleet?: FleetDeps;
   /** Replace or add providers, e.g. fakes in tests. */
   overrides?: Partial<Record<EnvironmentKind, EnvironmentProvider>>;
 };
@@ -34,6 +36,7 @@ export function createEnvironmentRegistry(deps: EnvironmentRegistryDeps = {}): E
     daytona: createDaytonaProvider(deps.daytona),
     modal: createModalProvider(deps.modal),
     managed: createManagedProvider(deps.managed),
+    fleet: createFleetProvider(deps.fleet),
     ...deps.overrides,
   };
   return {

@@ -31,6 +31,8 @@ export interface EditTodoDialogProps {
     related_phase_ids: string[];
     related_asset_ids: string[];
     imminent: boolean;
+    requires_manual_check: boolean;
+    check_notes?: string;
   }) => Promise<void>;
 }
 
@@ -47,6 +49,8 @@ export function EditTodoDialog({ todo, features, phases, assets, buckets, onClos
   const [relatedPhases, setRelatedPhases] = useState(() => Array.isArray(todo.related_phase_ids) ? todo.related_phase_ids : []);
   const [relatedAssets, setRelatedAssets] = useState(() => Array.isArray(todo.related_asset_ids) ? todo.related_asset_ids : []);
   const [imminent, setImminent] = useState(todo.imminent === true);
+  const [requiresCheck, setRequiresCheck] = useState(todo.requires_manual_check === true);
+  const [checkNotes, setCheckNotes] = useState(todo.check_notes ?? "");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,6 +71,8 @@ export function EditTodoDialog({ todo, features, phases, assets, buckets, onClos
         related_phase_ids: relatedPhases,
         related_asset_ids: relatedAssets,
         imminent,
+        requires_manual_check: requiresCheck || status === "awaiting_check",
+        check_notes: checkNotes.trim(),
       });
     } catch (caught) {
       setError(formatApiError(caught));
@@ -101,9 +107,16 @@ export function EditTodoDialog({ todo, features, phases, assets, buckets, onClos
           <div className="k-field">
             <label className="k-label" htmlFor="et-status">Status</label>
             <select id="et-status" className="k-select" value={status} onChange={(event) => setStatus(event.target.value as TodoItem["status"])}>
-              <ItemStatusOptions />
+              <ItemStatusOptions todo />
             </select>
           </div>
+          <label className="td__check"><input type="checkbox" checked={requiresCheck} onChange={(event) => setRequiresCheck(event.target.checked)} /> Needs a manual check</label>
+          {requiresCheck || status === "awaiting_check" ? (
+            <div className="k-field">
+              <label className="k-label" htmlFor="et-check-notes">What to check</label>
+              <textarea id="et-check-notes" className="k-textarea" value={checkNotes} onChange={(event) => setCheckNotes(event.target.value)} placeholder="What a person should verify" />
+            </div>
+          ) : null}
           <ContextPickerField
             label="Related features"
             addLabel="Add feature"

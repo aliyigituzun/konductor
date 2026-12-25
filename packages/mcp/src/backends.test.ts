@@ -94,6 +94,8 @@ describe("backend contract", () => {
     expect(local.missing_message).toBe('{"error":"Missing message field"}');
     expect(local.todo).toEqual([false, "ship-remote", "todo"]);
     expect(local.closed).toEqual([false, "done"]);
+    // A to-do that needs a manual check stops at awaiting_check, with notes, and keeps its flag.
+    expect(local.manual_check).toEqual([true, true, true, false, "awaiting_check", "Look at the login page on mobile."]);
     expect(local.decision).toEqual([false, ["alpha", "beta"]]);
     expect(local.resolved).toEqual([false, "resolved", "beta"]);
     expect(local.written).toEqual([false, true, true]);

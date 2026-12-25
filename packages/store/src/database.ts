@@ -17,7 +17,7 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA foreign_keys = ON");
     const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-    if (version > 14) throw new Error(`Unsupported Konductor database version ${version}: ${path}`);
+    if (version > 15) throw new Error(`Unsupported Konductor database version ${version}: ${path}`);
     if (version < 1) db.transaction(() => {
       db.exec(`
         CREATE TABLE IF NOT EXISTS imports (source TEXT PRIMARY KEY);
@@ -346,6 +346,16 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
         );
         PRAGMA user_version = 14;
       `);
+    }).immediate();
+    // Trace context on session events. Ids are derived from the session, run and seq
+    // unless an event arrived with its own (from the fleet), which these columns keep.
+    if (version < 15) db.transaction(() => {
+      const columns = db.query<{ name: string }, []>("PRAGMA table_info(session_events)").all().map((row) => row.name);
+      if (!columns.includes("trace_id")) db.exec("ALTER TABLE session_events ADD COLUMN trace_id TEXT");
+      if (!columns.includes("span_id")) db.exec("ALTER TABLE session_events ADD COLUMN span_id TEXT");
+      if (!columns.includes("parent_span_id")) db.exec("ALTER TABLE session_events ADD COLUMN parent_span_id TEXT");
+      db.exec("CREATE INDEX IF NOT EXISTS session_events_trace ON session_events(trace_id) WHERE trace_id IS NOT NULL");
+      db.exec("PRAGMA user_version = 15");
     }).immediate();
     if (path === GLOBAL_DATABASE) grantAccountPermissions(db);
     return work(db);

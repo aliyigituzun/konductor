@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TraceContextSchema } from "./trace.js";
 import { ActionClassSchema, ActorSchema, ApprovalStatusSchema, ApprovalTierSchema } from "./approvals.js";
 
 /**
@@ -289,6 +290,8 @@ export const SessionEventSchema = z.object({
    * the session's owner, or Konductor itself.
    */
   actor: ActorSchema.nullable().default(null),
+  /** Where this event sits in the session's trace (shared with the fleet's event log). */
+  trace: TraceContextSchema.optional(),
   payload: SessionEventPayloadSchema,
 });
 

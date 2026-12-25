@@ -8,13 +8,14 @@ import {
   BlockedIcon,
   CheckCircleFillIcon,
   CircleIcon,
+  EyeIcon,
   FileIcon,
   FileMediaIcon,
   IssueReopenedIcon,
   MarkdownIcon,
   type Icon,
 } from "@primer/octicons-react";
-import type { FeatureItemStatus } from "../lib/types.js";
+import type { TodoStatus } from "../lib/types.js";
 import { itemStatusColor } from "../styles/ui.js";
 
 export {
@@ -43,16 +44,17 @@ export {
   XIcon,
 } from "@primer/octicons-react";
 
-const STATUS_ICONS: Record<FeatureItemStatus, { icon: Icon; label: string }> = {
+const STATUS_ICONS: Record<TodoStatus, { icon: Icon; label: string }> = {
   todo: { icon: CircleIcon, label: "To-do" },
   needs_revision: { icon: IssueReopenedIcon, label: "Needs revision" },
   blocked: { icon: BlockedIcon, label: "Blocked" },
+  awaiting_check: { icon: EyeIcon, label: "Awaiting check" },
   done: { icon: CheckCircleFillIcon, label: "Done" },
 };
 
 /** Coloured status mark for a feature or to-do, labelled for screen readers. */
 export function ItemStatusIcon({ status }: { status: string }) {
-  const entry = STATUS_ICONS[status as FeatureItemStatus] ?? STATUS_ICONS.todo;
+  const entry = STATUS_ICONS[status as TodoStatus] ?? STATUS_ICONS.todo;
   const Glyph = entry.icon;
   return (
     <span className="k-glyph" style={{ color: itemStatusColor(status) }} role="img" aria-label={entry.label} title={entry.label}>

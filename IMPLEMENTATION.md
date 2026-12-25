@@ -393,10 +393,17 @@ CLI (`konductor agent start`), and consolidation. For each launch it:
 2. picks the environment kind: launch request, else profile `environment`, else the
    instance's `default_environment` once the instance is configured, else
    `worktree` when the request or profile asks for one, else `local`. Remote kinds
-   (`e2b`, `daytona`, `modal`, `managed`) are refused with `PUBLIC_URL_REQUIRED`
+   (`e2b`, `daytona`, `modal`, `managed`, `fleet`) are refused with `PUBLIC_URL_REQUIRED`
    when the instance has no `public_url`;
 3. provisions the environment through `@konductor/environments` and persists its
-   record (`environments.ts`);
+   record (`environments.ts`). A `fleet` environment is a `workspace` task on the
+   orchestrator's ruler (settings `environments.fleet`: ruler URL and the folder
+   `orch-ruler operator` wrote). The ruler places it on a machine, which checks the
+   branch out and holds it; the transport's harness then runs there through
+   `Ruler.Process`, stdio streamed through the ruler. The task carries the session
+   id, so fleet events share the session's trace. The protocol is the
+   orchestrator's spec, copied into `packages/environments/fleet-spec` by
+   `scripts/sync-fleet-spec.sh`;
 4. selects the transport: launch request or profile pin, else the manifest's
    structured transports in order, else `tmux`. `managed` environments always use
    `managed_agents`;
@@ -649,7 +656,7 @@ branch from the session view (`POST /api/sessions/:id/push`), bound the same way
 protected branches are refused.
 
 **Environments, budgets, and launches.** Members launch only isolated
-environments (`docker`, `e2b`, `daytona`, `modal`, `managed`); `local` and
+environments (`docker`, `e2b`, `daytona`, `modal`, `managed`, `fleet`); `local` and
 `worktree` on a server need an administrator or `agents.remote.host_environments`
 plus an `environment.host` approval. `permission_mode: bypass` is refused outside
 isolated environments. A launch that picks another provider or model than its
@@ -727,6 +734,13 @@ their own branch. PR and CI events set to-do status:
 | Branch deleted with no PR | `todo` | Branch removed |
 
 A to-do marked done any other way shows Done (reported).
+
+**Manual checks.** A to-do with `requires_manual_check` needs a person to verify the
+result. Agents may set the flag but not clear it, and the MCP server refuses `done`
+for such a to-do: the agent finishes at `awaiting_check` with `check_notes` saying
+what to verify, and a person closes it from the dashboard. A merged PR moves a
+flagged to-do to `awaiting_check` rather than `done`, unless a person has already
+closed it. Features have no `awaiting_check`.
 
 **Pushing as the requester.** After approval, the host stamps every unpushed
 commit in the environment with the requester as author (GitHub no-reply address)

@@ -94,6 +94,9 @@ export async function composePrompt(
   const assemble = (packBlocks: string[]) => [
     preamble(agentTitle, mcpEnabled),
     todoBlock || null,
+    todoIds.length > 0 && mcpEnabled
+      ? "Close each finished to-do with update_todo: status done, or awaiting_check with check_notes if it needs a manual check."
+      : null,
     featureBlock,
     decisionBlock || null,
     memory || null,
@@ -266,6 +269,7 @@ export async function resolveTodoContext(repoPath: string, projectId: string, to
       `### ${todo.title}`,
       `ID: ${todo.id}`,
       `Status: ${todo.status}`,
+      todo.requires_manual_check ? "Requires manual check: finish at awaiting_check, not done." : null,
       todo.kind === "asset_request"
         ? "Kind: asset request — produce the asset, add it with add_asset_variation to the managed asset below, then close this to-do with update_todo."
         : null,

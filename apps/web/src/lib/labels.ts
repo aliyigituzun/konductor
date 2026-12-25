@@ -14,6 +14,7 @@ const STATE_LABELS: Record<string, string> = {
   paused: "Paused",
   cancelled: "Cancelled",
   needs_revision: "Needs changes",
+  awaiting_check: "Awaiting check",
 };
 
 /** Project, phase, feature and to-do states. */

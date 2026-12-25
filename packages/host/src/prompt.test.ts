@@ -113,12 +113,16 @@ test("a multi-feature brief includes each selected feature", async () => {
 
 test("to-dos lead the brief and features are framed as context", async () => {
   await createTodo(repo, { id: "review", title: "Review", status: "todo", related_feature_item_ids: ["login"], related_asset_ids: [], creates_feature: false, imminent: false });
-  await createTodo(repo, { id: "refresh-flow", title: "Refresh flow", status: "needs_revision", related_feature_item_ids: ["refresh"], related_asset_ids: [], creates_feature: false, imminent: false });
+  await createTodo(repo, { id: "refresh-flow", title: "Refresh flow", status: "needs_revision", related_feature_item_ids: ["refresh"], related_asset_ids: [], creates_feature: false, imminent: false, requires_manual_check: true });
   const { text } = await composePrompt(repo, "Ship it", [], ["login", "refresh"], ["review", "refresh-flow"], null, "run-3", "demo", profile, "Claude Code", "dashboard", true);
   const order = ["## Selected To-dos", "### Review", "### Refresh flow", "## Feature Context", "context for the selected to-dos, not a task list", "### Login", "## Task", "todo_ids: review, refresh-flow", "feature_item_ids: login, refresh"]
     .map((marker) => text.indexOf(marker));
   expect(order.every((index) => index >= 0)).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
+  expect(text).toContain("Close each finished to-do with update_todo: status done, or awaiting_check");
+  // Only the flagged to-do carries the manual-check line.
+  expect(text.split("Requires manual check").length - 1).toBe(1);
+  expect(text.indexOf("Requires manual check")).toBeGreaterThan(text.indexOf("### Refresh flow"));
 });
 
 test("the brief opens with the short preamble and asks for no startup calls or progress reports", async () => {

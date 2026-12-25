@@ -1,0 +1,154 @@
+syntax = "proto3";
+
+package orch.preview.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// The preview protocol: how a running branch is shown to a reviewer, how the
+// reviewer annotates it, and how it is approved. Konductor's Previews module and
+// the orchestrator's own preview service both follow it.
+
+enum PreviewState {
+  PREVIEW_STATE_UNSPECIFIED = 0;
+  // Building or starting on its machine.
+  PREVIEW_STATE_STARTING = 1;
+  PREVIEW_STATE_LIVE = 2;
+  // Moving to an always-on worker before its machine yields.
+  PREVIEW_STATE_MOVING = 3;
+  PREVIEW_STATE_STOPPED = 4;
+  PREVIEW_STATE_FAILED = 5;
+}
+
+// A branch running somewhere, reachable only through the tunnel.
+message Preview {
+  string id = 1;
+  string project_id = 2;
+  string branch = 3;
+  // The commit it was built from.
+  string commit = 4;
+  PreviewState state = 5;
+  // Where it runs. Reviewers never reach this host directly.
+  string host_id = 6;
+  // Whether that host may yield (a shared machine).
+  bool host_may_yield = 7;
+  // The session that asked for it; review feedback goes back to it.
+  string session_id = 8;
+  google.protobuf.Timestamp created_at = 9;
+  google.protobuf.Timestamp updated_at = 10;
+}
+
+message Reviewer {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    // Someone outside the team. Sending them a link is a review.publish action.
+    KIND_CUSTOMER = 1;
+    // A member of the project.
+    KIND_MEMBER = 2;
+    // Another agent. It may review and approve previews; nothing else yet.
+    KIND_AGENT = 3;
+  }
+  Kind kind = 1;
+  // User id, agent session id, or an email for a customer.
+  string id = 2;
+  string display_name = 3;
+}
+
+enum LinkState {
+  LINK_STATE_UNSPECIFIED = 0;
+  // Waiting for review.publish (customer links only).
+  LINK_STATE_PENDING_APPROVAL = 1;
+  LINK_STATE_ACTIVE = 2;
+  LINK_STATE_REVOKED = 3;
+  LINK_STATE_EXPIRED = 4;
+}
+
+// A link one reviewer uses to see one preview.
+message ReviewLink {
+  string id = 1;
+  string preview_id = 2;
+  Reviewer reviewer = 3;
+  LinkState state = 4;
+  // Present only when active; the bearer secret is part of it.
+  string url = 5;
+  string note = 6;
+  google.protobuf.Timestamp expires_at = 7;
+  // The approval request it waits on, while PENDING_APPROVAL.
+  string approval_id = 8;
+}
+
+// A comment pinned to something in the preview.
+message Annotation {
+  string id = 1;
+  string link_id = 2;
+  // Page path or route the reviewer was on.
+  string path = 3;
+  // CSS selector of the element, when one was picked.
+  string selector = 4;
+  // Position in the viewport, 0 to 1, when a point was picked.
+  double x = 5;
+  double y = 6;
+  string text = 7;
+  // PNG of what the reviewer saw, as a blob reference.
+  string screenshot_ref = 8;
+  google.protobuf.Timestamp created_at = 9;
+  bool resolved = 10;
+}
+
+enum VerdictKind {
+  VERDICT_KIND_UNSPECIFIED = 0;
+  VERDICT_KIND_APPROVED = 1;
+  VERDICT_KIND_CHANGES_REQUESTED = 2;
+}
+
+message Verdict {
+  string link_id = 1;
+  Reviewer reviewer = 2;
+  VerdictKind kind = 3;
+  string summary = 4;
+  google.protobuf.Timestamp at = 5;
+}
+
+// What the sending agent's session receives, as one message, so the same agent
+// revises the same branch.
+message ReviewFeedback {
+  string preview_id = 1;
+  string session_id = 2;
+  Reviewer reviewer = 3;
+  // Set when the reviewer reached a verdict; feedback can also be annotations only.
+  Verdict verdict = 4;
+  repeated Annotation annotations = 5;
+}
+
+service PreviewService {
+  // The agent tool: send_preview { branch, reviewer, note }.
+  rpc SendPreview(SendPreviewRequest) returns (SendPreviewResponse);
+  rpc GetPreview(GetPreviewRequest) returns (Preview);
+  rpc StopPreview(StopPreviewRequest) returns (Preview);
+  rpc Annotate(AnnotateRequest) returns (Annotation);
+  rpc SubmitVerdict(SubmitVerdictRequest) returns (Verdict);
+  rpc RevokeLink(RevokeLinkRequest) returns (ReviewLink);
+  // Feedback for a session as it arrives.
+  rpc WatchFeedback(WatchFeedbackRequest) returns (stream ReviewFeedback);
+}
+
+message SendPreviewRequest {
+  string project_id = 1;
+  string branch = 2;
+  Reviewer reviewer = 3;
+  string note = 4;
+  string session_id = 5;
+  // Seconds the link stays valid; default 7 days.
+  uint32 ttl_seconds = 6;
+}
+
+message SendPreviewResponse {
+  Preview preview = 1;
+  ReviewLink link = 2;
+}
+
+message GetPreviewRequest { string preview_id = 1; }
+message StopPreviewRequest { string preview_id = 1; }
+message AnnotateRequest { Annotation annotation = 1; }
+message SubmitVerdictRequest { Verdict verdict = 1; }
+message RevokeLinkRequest { string link_id = 1; }
+message WatchFeedbackRequest { string session_id = 1; }

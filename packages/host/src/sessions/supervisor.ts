@@ -447,7 +447,7 @@ export class SessionSupervisor {
       ...(todoGit ? { base_ref: todoGit.base } : {}),
       repository_id: plan.repository?.id ?? null,
       env: {},
-    });
+    }, { sessionId });
 
     let selection: Awaited<ReturnType<typeof selectTransport>>;
     try {
