@@ -9,7 +9,7 @@ import { TelegramAdapter, newBotLink, parseTelegramUpdate, suggestBotUsername } 
 import { SlackAdapter, slackAppManifest } from "./channels/slack.js";
 import { chunkText, type InboundAction, type InboundMessage } from "./channels/types.js";
 import { agentMetrics } from "./routes.js";
-import { docPath } from "./runner.js";
+import { cappedMode, docPath } from "./runner.js";
 
 describe("cron", () => {
   test("fields, ranges, steps and the day rule", () => {
@@ -77,6 +77,13 @@ describe("templates on disk", () => {
     const problems = await lintTemplate(tmpdir(), template);
     expect(problems.some((problem) => problem.includes("Bash"))).toBe(true);
     expect(problems.some((problem) => problem.includes("environment none"))).toBe(true);
+  });
+
+  test("a run can be more careful than its template, never more trusting", () => {
+    expect(cappedMode("autonomous", "gated")).toBe("gated");
+    expect(cappedMode("shadow", "autonomous")).toBe("shadow");
+    expect(cappedMode(null, "gated")).toBe("gated");
+    expect(cappedMode("gated", "shadow")).toBe("shadow");
   });
 
   test("doc pages stay under docs/", () => {

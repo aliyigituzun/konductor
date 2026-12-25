@@ -109,6 +109,14 @@ function asReport(input: unknown): TaskReport | null {
 
 const normalize = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
+const MODE_TRUST = { shadow: 0, gated: 1, autonomous: 2 } as const;
+
+/** A run may be more careful than its template, never more trusting. */
+export function cappedMode(requested: TaskMode | null, allowed: TaskMode): TaskMode {
+  if (!requested) return allowed;
+  return MODE_TRUST[requested] <= MODE_TRUST[allowed] ? requested : allowed;
+}
+
 export class TaskRunner {
   private readonly watches = new Map<string, Watch>();
   private listeners: Array<(event: TaskRunEvent) => Promise<void> | void> = [];
@@ -181,7 +189,7 @@ export class TaskRunner {
         label: input.trigger.label ?? input.requesterLabel ?? null,
         channel: input.channel ?? input.trigger.channel ?? null,
       },
-      mode: input.mode ?? (input.evalCase ? "shadow" : template.mode),
+      mode: cappedMode(input.mode ?? null, input.evalCase ? "shadow" : template.mode),
       inputs: checked.values,
       missing_inputs: checked.missing,
       status: checked.missing.length ? "collecting_inputs" : "running",
