@@ -10,7 +10,7 @@ import type { AssetLibrary, Decision, FeatureItemStatus, FeaturePhase, Konductor
 import { FeatureDecisions, decisionsForFeature } from "./decisions/FeatureDecisions.js";
 import "./Features.css";
 import { ModalBackdrop } from "./ModalBackdrop.js";
-import { ItemStatusOptions } from "./ItemStatusOptions.js";
+import { FEATURE_STATUSES, StatusSelect } from "./StatusSelect.js";
 import { ChevronDownIcon, ItemStatusIcon, LawIcon, PencilIcon, XIcon } from "./icons.js";
 import { ErrorNotice } from "./ErrorNotice.js";
 
@@ -210,9 +210,7 @@ function FeatureContextDialog({
                 </div>
                 <div className="k-field">
                   <label className="k-label" htmlFor="fc-status">Status</label>
-                  <select id="fc-status" className="k-select" value={status} onChange={(event) => setStatus(event.target.value as typeof status)}>
-                    <ItemStatusOptions />
-                  </select>
+                  <StatusSelect id="fc-status" value={status} options={FEATURE_STATUSES} onChange={setStatus} />
                 </div>
               </div>
             </div>
@@ -881,13 +879,10 @@ export function FeaturesPanel({
               </div>
               <div className="k-field">
                 <label className="k-label" htmlFor="ft-status">Status</label>
-                <select id="ft-status" className="k-select" value={featureStatus} onChange={(event) => {
-                  const status = event.target.value as typeof featureStatus;
+                <StatusSelect id="ft-status" value={featureStatus} options={FEATURE_STATUSES} onChange={(status) => {
                   setFeatureStatus(status);
                   if (status === "done") setCreateTodo(false);
-                }}>
-                  <ItemStatusOptions />
-                </select>
+                }} />
               </div>
               <label className="ft__todo-toggle"><input type="checkbox" checked={createTodo} onChange={(event) => setCreateTodo(event.target.checked)} /> Create a linked to-do</label>
               <ErrorNotice error={createError} />

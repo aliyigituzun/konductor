@@ -9,7 +9,7 @@ import type { AgentProfile, AssetBucket, AuthUser, TodoStatus, KonductorConfig, 
 import { ContextPickerField } from "./agents/ContextPickerField.js";
 import { EditTodoDialog } from "./EditTodoDialog.js";
 import "./Todos.css";
-import { ItemStatusOptions } from "./ItemStatusOptions.js";
+import { TODO_STATUSES, StatusSelect } from "./StatusSelect.js";
 import { ChevronRightIcon, ItemStatusIcon } from "./icons.js";
 import { ErrorNotice } from "./ErrorNotice.js";
 
@@ -225,9 +225,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
                     </button>
                     <div className="td__todo-actions">
                       <button type="button" className="k-btn k-btn--ghost k-btn--sm" onClick={() => setEditingTodoId(todo.id)}>Edit</button>
-                      <select aria-label={`${todo.title} status`} className="k-select td__status" value={todo.status} onChange={(event) => { void onUpdate(todo.id, { status: event.target.value as TodoStatus }); }}>
-                        <ItemStatusOptions todo />
-                      </select>
+                      <StatusSelect aria-label={`${todo.title} status`} className="td__status" value={todo.status} options={TODO_STATUSES} onChange={(status) => { void onUpdate(todo.id, { status }); }} />
                     </div>
                   </article>
                 )) : <p className="k-empty td__empty">{view === "work" ? "No to-dos here." : "No asset requests here."}</p>}
@@ -254,7 +252,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
             <form className="k-section__body td__form" onSubmit={(event) => { void create(event); }}>
               <div className="k-field"><label className="k-label" htmlFor="td-title">Title</label><input id="td-title" className="k-input" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="What needs attention?" /></div>
               <div className="k-field"><label className="k-label" htmlFor="td-description">Description</label><textarea id="td-description" className="k-textarea" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Optional context" /></div>
-              <div className="td__form-grid"><div className="k-field"><label className="k-label" htmlFor="td-status">Status</label><select id="td-status" className="k-select" value={status} onChange={(event) => setStatus(event.target.value as TodoStatus)}><ItemStatusOptions todo /></select></div><label className="td__check"><input type="checkbox" checked={imminent} onChange={(event) => setImminent(event.target.checked)} /> Imminent</label><label className="td__check"><input type="checkbox" checked={requiresCheck} onChange={(event) => setRequiresCheck(event.target.checked)} /> Needs a manual check</label></div>
+              <div className="td__form-grid"><div className="k-field"><label className="k-label" htmlFor="td-status">Status</label><StatusSelect id="td-status" value={status} options={TODO_STATUSES} onChange={setStatus} /></div><label className="td__check"><input type="checkbox" checked={imminent} onChange={(event) => setImminent(event.target.checked)} /> Imminent</label><label className="td__check"><input type="checkbox" checked={requiresCheck} onChange={(event) => setRequiresCheck(event.target.checked)} /> Needs a manual check</label></div>
               <ContextPickerField label="Related features" addLabel="Add feature" searchLabel="Search features" options={features.map((feature) => ({ id: feature.id, title: feature.title, detail: `${feature.category} · ${feature.status}` }))} selected={relatedFeatureIds} onChange={setRelatedFeatureIds} />
               <ContextPickerField label="Related assets" addLabel="Add asset" searchLabel="Search assets" options={assets.map((asset) => { const bucket = buckets.find((entry) => entry.id === asset.bucket_id); return { id: asset.id, title: asset.name, ...(bucket ? { detail: bucket.title } : {}) }; })} selected={relatedAssetIds} onChange={setRelatedAssetIds} />
               <ErrorNotice error={error} />

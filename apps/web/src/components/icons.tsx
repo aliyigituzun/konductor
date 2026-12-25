@@ -52,6 +52,10 @@ const STATUS_ICONS: Record<TodoStatus, { icon: Icon; label: string }> = {
   done: { icon: CheckCircleFillIcon, label: "Done" },
 };
 
+export function itemStatusLabel(status: TodoStatus): string {
+  return STATUS_ICONS[status].label;
+}
+
 /** Coloured status mark for a feature or to-do, labelled for screen readers. */
 export function ItemStatusIcon({ status }: { status: string }) {
   const entry = STATUS_ICONS[status as TodoStatus] ?? STATUS_ICONS.todo;

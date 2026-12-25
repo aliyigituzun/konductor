@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import type { AssetBucket, FeaturePhase, ManagedAsset, TodoItem } from "../lib/types.js";
 import { ContextPickerField } from "./agents/ContextPickerField.js";
 import { ModalBackdrop } from "./ModalBackdrop.js";
-import { ItemStatusOptions } from "./ItemStatusOptions.js";
+import { TODO_STATUSES, StatusSelect } from "./StatusSelect.js";
 import { XIcon } from "./icons.js";
 import { ErrorNotice } from "./ErrorNotice.js";
 import { formatApiError } from "../lib/errors.js";
@@ -106,9 +106,7 @@ export function EditTodoDialog({ todo, features, phases, assets, buckets, onClos
           </div>
           <div className="k-field">
             <label className="k-label" htmlFor="et-status">Status</label>
-            <select id="et-status" className="k-select" value={status} onChange={(event) => setStatus(event.target.value as TodoItem["status"])}>
-              <ItemStatusOptions todo />
-            </select>
+            <StatusSelect id="et-status" value={status} options={TODO_STATUSES} onChange={setStatus} />
           </div>
           <label className="td__check"><input type="checkbox" checked={requiresCheck} onChange={(event) => setRequiresCheck(event.target.checked)} /> Needs a manual check</label>
           {requiresCheck || status === "awaiting_check" ? (

@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import type { FeatureCategory, FeatureItem, FeatureItemStatus, FeaturePhase } from "../lib/types.js";
 import { ModalBackdrop } from "./ModalBackdrop.js";
-import { ItemStatusOptions } from "./ItemStatusOptions.js";
+import { FEATURE_STATUSES, StatusSelect } from "./StatusSelect.js";
 import { XIcon } from "./icons.js";
 import { ErrorNotice } from "./ErrorNotice.js";
 import { formatApiError } from "../lib/errors.js";
@@ -100,9 +100,7 @@ export function EditFeatureDialog({ item, categoryId, categories, phases, onClos
           </div>
           <div className="k-field">
             <label className="k-label" htmlFor="ef-status">Status</label>
-            <select id="ef-status" className="k-select" value={status} onChange={(event) => setStatus(event.target.value as FeatureItemStatus)}>
-              <ItemStatusOptions />
-            </select>
+            <StatusSelect id="ef-status" value={status} options={FEATURE_STATUSES} onChange={setStatus} />
           </div>
           <ErrorNotice error={error} />
           <div className="k-actions">
