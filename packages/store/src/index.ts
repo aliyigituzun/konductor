@@ -35,3 +35,4 @@ export * from "./offboarding.js";
 export * from "./github.js";
 export * from "./modules.js";
 export * from "./repositories.js";
+export * from "./persistent-agents.js";

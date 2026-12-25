@@ -1,0 +1,26 @@
+id: build-doctor
+version: 1.0.0
+owner: change-me
+title: Build doctor
+description: Diagnose a failing build or test run, fix it on a branch, and prove the fix.
+instructions: |
+  Reproduce the failure first. Find the smallest change that fixes the cause, not
+  the symptom. Work on a branch, keep the diff small, and explain the cause in one
+  paragraph. If the fix needs a decision from a person, stop and say what it is.
+inputs:
+  failure: { type: text, required: true, description: the error output, CI link, or what broke }
+  command: { type: string, default: "bun test", description: command that shows the failure }
+skills: [build-doctor]
+tools: [Read, Glob, Grep, Edit, Write, Bash, konductor.context.read, konductor.actions.request]
+environment: worktree
+approvals: { Bash: none, Edit: none, Write: none, konductor.actions.request: approver }
+outputs: [pull_request, chat_message]
+checks:
+  - the cause is explained in one paragraph
+  - { command: "bun test", name: tests pass }
+triggers: [command:/fix, manual]
+budget: { usd: 5, minutes: 30 }
+mode: autonomous
+changelog:
+  - { version: 1.0.0, note: Starter template. }
+evals: []

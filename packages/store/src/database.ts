@@ -17,7 +17,7 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
     db.exec("PRAGMA journal_mode = WAL");
     db.exec("PRAGMA foreign_keys = ON");
     const version = db.query<{ user_version: number }, []>("PRAGMA user_version").get()!.user_version;
-    if (version > 15) throw new Error(`Unsupported Konductor database version ${version}: ${path}`);
+    if (version > 16) throw new Error(`Unsupported Konductor database version ${version}: ${path}`);
     if (version < 1) db.transaction(() => {
       db.exec(`
         CREATE TABLE IF NOT EXISTS imports (source TEXT PRIMARY KEY);
@@ -356,6 +356,79 @@ export function withDatabase<T>(path: string, work: (db: Database) => T): T {
       if (!columns.includes("parent_span_id")) db.exec("ALTER TABLE session_events ADD COLUMN parent_span_id TEXT");
       db.exec("CREATE INDEX IF NOT EXISTS session_events_trace ON session_events(trace_id) WHERE trace_id IS NOT NULL");
       db.exec("PRAGMA user_version = 15");
+    }).immediate();
+    // Persistent agents and task runs, the chat bots that speak for them, linked
+    // chat accounts, and the chat threads mapped to sessions (PERSISTENT_AGENTS_IMPLEMENTATION.md).
+    if (version < 16) db.transaction(() => {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS persistent_agents (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          status TEXT NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body))
+        );
+        CREATE INDEX IF NOT EXISTS persistent_agents_project ON persistent_agents(project_id);
+        CREATE TABLE IF NOT EXISTS persistent_agent_versions (
+          agent_id TEXT NOT NULL,
+          version INTEGER NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body)),
+          PRIMARY KEY(agent_id, version)
+        );
+        CREATE TABLE IF NOT EXISTS task_template_versions (
+          project_id TEXT NOT NULL,
+          template_id TEXT NOT NULL,
+          hash TEXT NOT NULL,
+          version TEXT NOT NULL,
+          seen_at INTEGER NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body)),
+          PRIMARY KEY(project_id, template_id, hash)
+        );
+        CREATE TABLE IF NOT EXISTS task_runs (
+          id TEXT PRIMARY KEY,
+          project_id TEXT NOT NULL,
+          template_id TEXT NOT NULL,
+          agent_id TEXT,
+          session_id TEXT,
+          status TEXT NOT NULL,
+          created_at INTEGER NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body))
+        );
+        CREATE INDEX IF NOT EXISTS task_runs_project_created ON task_runs(project_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS task_runs_session ON task_runs(session_id);
+        CREATE INDEX IF NOT EXISTS task_runs_agent_created ON task_runs(agent_id, created_at DESC);
+        CREATE TABLE IF NOT EXISTS chat_bots (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          body TEXT NOT NULL CHECK(json_valid(body))
+        );
+        CREATE TABLE IF NOT EXISTS chat_links (
+          channel TEXT NOT NULL,
+          external_user_id TEXT NOT NULL,
+          user_id TEXT,
+          body TEXT NOT NULL CHECK(json_valid(body)),
+          PRIMARY KEY(channel, external_user_id)
+        );
+        CREATE TABLE IF NOT EXISTS chat_link_tokens (
+          token_hash TEXT PRIMARY KEY,
+          user_id TEXT,
+          label TEXT NOT NULL,
+          expires_at INTEGER NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS chat_threads (
+          id TEXT PRIMARY KEY,
+          place TEXT NOT NULL UNIQUE,
+          session_id TEXT,
+          task_run_id TEXT,
+          body TEXT NOT NULL CHECK(json_valid(body))
+        );
+        CREATE INDEX IF NOT EXISTS chat_threads_session ON chat_threads(session_id);
+        CREATE INDEX IF NOT EXISTS chat_threads_task_run ON chat_threads(task_run_id);
+        CREATE TABLE IF NOT EXISTS chat_cursors (
+          bot_id TEXT PRIMARY KEY,
+          cursor TEXT NOT NULL
+        );
+        PRAGMA user_version = 16;
+      `);
     }).immediate();
     if (path === GLOBAL_DATABASE) grantAccountPermissions(db);
     return work(db);

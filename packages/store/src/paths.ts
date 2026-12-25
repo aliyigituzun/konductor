@@ -15,6 +15,8 @@ export const HOST_LOGS_DIR = join(HOST_DIR, "logs");
 export const HARNESSES_DIR = join(GLOBAL_DIR, "harnesses");
 export const INTERNAL_TOKEN_SECRETS_DIR = join(GLOBAL_DIR, "secrets", "tokens");
 export const PROVIDER_SECRETS_DIR = join(GLOBAL_DIR, "secrets", "providers");
+/** Chat bot tokens (Telegram, Slack) per bot id; files, mode 0600. */
+export const CHANNEL_SECRETS_DIR = join(GLOBAL_DIR, "secrets", "channels");
 /** User-uploaded media (profile pictures) for the local storage adapter. */
 export const MEDIA_DIR = join(GLOBAL_DIR, "media");
 /** Per-session files: `<id>/blobs/<seq>.txt` holds tool output too large for the event log. */

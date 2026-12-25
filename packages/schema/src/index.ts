@@ -26,3 +26,5 @@ export * from "./errors.js";
 export * from "./profile-policy.js";
 export * from "./modules.js";
 export * from "./repositories.js";
+export * from "./task-template.js";
+export * from "./persistent-agent.js";

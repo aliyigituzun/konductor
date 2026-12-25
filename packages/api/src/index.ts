@@ -14,6 +14,7 @@ import { registerAuthRoutes } from "./routes/auth.js";
 import { registerRootRoutes } from "./routes/root.js";
 import { registerInstanceRoutes } from "./routes/instance.js";
 import { registerApprovalRoutes } from "./routes/approvals.js";
+import { registerPersistentAgentRoutes } from "./routes/persistent-agents.js";
 import { registerRepositoryRoutes } from "./routes/repositories.js";
 import { registerModuleRoutes } from "./routes/modules.js";
 import { authorizeRequest } from "./auth/guard.js";
@@ -41,6 +42,7 @@ export function createApiRouter(): Router {
   registerRunRoutes(router);
   registerSessionRoutes(router);
   registerApprovalRoutes(router);
+  registerPersistentAgentRoutes(router);
   registerFeatureRoutes(router);
   registerGitHubRoutes(router);
   registerTodoRoutes(router);

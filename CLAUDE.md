@@ -13,6 +13,8 @@ Open another document only when its narrower detail is needed:
   decisions behind agent ownership and approvals, and what is left of it
 - [GITHUB_INTEGRATION_IMPLEMENTATION.md](./GITHUB_INTEGRATION_IMPLEMENTATION.md) for
   the decisions behind the GitHub integration, and what is left of it
+- [PERSISTENT_AGENTS_IMPLEMENTATION.md](./PERSISTENT_AGENTS_IMPLEMENTATION.md) for task
+  templates, persistent agents in chat (Telegram, Slack), and what is left of them
 - [CLI_IMPLEMENTATION.md](./CLI_IMPLEMENTATION.md) for command behavior
 - [DESIGN.md](./DESIGN.md) for dashboard behavior and visual rules
 - [DASHBOARD_REDESIGN_IMPLEMENTATION.md](./DASHBOARD_REDESIGN_IMPLEMENTATION.md) for the

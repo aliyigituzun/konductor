@@ -24,6 +24,13 @@ const RULES: Rule[] = [
   { test: /^\/api\/access-tokens\//, read: "config:read", write: "config:read" },
   // Approvals are resolved by people; the handlers check approver rights per project.
   { test: /^\/api\/approvals(\/|$)/, read: "runs:read", write: "runs:read" },
+  // Every member links their own chat account; the host checks whose link it is.
+  { test: /^\/api\/chat-links(\/|$)/, read: "runs:read", write: "runs:read" },
+  // Agents and bots: the host further requires an administrator for changes.
+  { test: /^\/api\/(persistent-agents|chat-bots)(\/|$)/, read: "runs:read", write: "config:write" },
+  { test: /^\/api\/projects\/[^/]+\/persistent-agents(\/|$)/, read: "runs:read", write: "config:write" },
+  { test: /^\/api\/(task-runs|task-starters)(\/|$)/, read: "runs:read", write: "runs:manage" },
+  { test: /^\/api\/projects\/[^/]+\/(task-templates|task-runs|task-events)(\/|$)/, read: "runs:read", write: "runs:manage" },
   { test: /^\/api\/config\//, read: "config:read", write: "config:write" },
   // The instance's GitHub App (registration, status) is configuration.
   { test: /^\/api\/github(\/|$)/, read: "config:read", write: "config:write" },
