@@ -17,9 +17,11 @@ and reports project state. Agents run in tmux panes.
   "Konductor Learning Project" at `~/konductor-learning-project` (skipped if that
   project already exists) so a fresh install has status, asset, and review content
   to look at immediately.
-- `konductor init [--empty]` writes `0.3.0` config, an initial agent profile (no
+- `konductor init [--empty] [--allow-everything | --no-allow-everything]` writes `0.3.0` config, an initial agent profile (no
   prompt pack; packs are optional), adapter MCP configuration, runtime directories, initial status, and
-  a registry entry. It writes adapter-specific telemetry defaults when applicable.
+  a registry entry. It writes adapter-specific telemetry defaults when applicable. It asks whether the
+  project's agents may do everything without approval (`agent_policy.allow_everything`, default no;
+  no prompt without a TTY).
 - `konductor projects`, `delete`, `status`, `issues`, `stats`, `sync`, and `doctor`
   manage registration and inspect project state. `issues` lists blockers, open and
   resolved decisions (from the project database), dependencies, and risks. `sync` writes bounded history;

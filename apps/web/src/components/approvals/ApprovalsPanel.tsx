@@ -262,6 +262,18 @@ function PolicyEditor({ projectId }: { projectId: string }) {
       </summary>
       <div className="k-section__body apr__policy">
         <ErrorNotice error={error} />
+        <div className="apr__allow-all">
+          <label className="k-check">
+            <input type="checkbox" checked={policy.allow_everything} onChange={(event) => update({ ...policy, allow_everything: event.target.checked })} />
+            <strong>Allow everything</strong>
+          </label>
+          <span className="k-hint">
+            {policy.allow_everything
+              ? "Agents don't ask for approval: commands, launches on this machine, branch pushes, PRs and external writes all go through. Rules set to T3 still deny."
+              : "Agents ask before actions the tiers below gate."}
+            {" "}Reading secrets, pushing to protected branches, changing their own policy and going over a budget stay blocked.
+          </span>
+        </div>
         <div className="k-field-grid apr__grid">
           <label className="k-field">
             <span className="k-label">Session budget $</span>

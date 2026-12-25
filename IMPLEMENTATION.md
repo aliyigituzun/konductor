@@ -605,7 +605,9 @@ writes), T1 answered by the requester or a steerer (`harness.prompt`,
 `secrets.read`, which no rule can lower). A project's `agent_policy` in
 `konductor.config.json` holds ordered rules (classes, environment kinds, profiles,
 requesters, a target glob, a minimum cost, tier, per-rule expiry); the first match
-wins (`classifyAction`). Harness permission prompts are classified from the tool
+wins (`classifyAction`). `agent_policy.allow_everything` (asked during `konductor
+init`, toggled under Approvals → Policy) makes every class T0 except the fixed T3
+classes, a matching rule set to T3, and `spend.over_budget`. Harness permission prompts are classified from the tool
 call (`packages/host/src/approvals/classify.ts`): git pushes by branch, `gh pr
 create`, network tools, reads of Konductor secrets; anything else is sandbox work
 in an isolated environment and a harness prompt on the server's own checkout.

@@ -100,6 +100,8 @@ ${fmt.bold("Commands:")}
 
 ${fmt.bold("Options:")}
   --empty        (init only) Skip inference, write minimal config
+  --allow-everything / --no-allow-everything
+                 (init only) Answer the agent approvals question up front
   --project <id> (delete only) Delete a project by ID from anywhere
   --keep-local   (delete only) Remove from registry only, keep local files
   --force, -f    (delete only) Skip confirmation prompt

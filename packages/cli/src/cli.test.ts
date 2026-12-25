@@ -68,6 +68,8 @@ describe("init", () => {
     const config = JSON.parse(await readFile(join(project, "konductor.config.json"), "utf-8"));
     expect(config).toMatchObject({ schema_version: "0.3.0", project_id: "proj", project_name: "proj" });
     expect(config.agents.profiles.map((p: { id: string }) => p.id)).toEqual(["claude_code-default"]);
+    // Not a TTY and no flag: the setup question defaults to asking for approvals.
+    expect(config.agent_policy.allow_everything).toBe(false);
 
     const projects = await konductor(["projects"]);
     expect(projects.out).toContain("proj");
@@ -75,6 +77,14 @@ describe("init", () => {
 
     // The registry lives in the isolated home, not the developer's.
     expect(existsSync(join(root, "home", "state.sqlite"))).toBe(true);
+  });
+
+  test("--allow-everything answers the approvals setup question", async () => {
+    const result = await konductor(["init", "--empty", "--adapter", "claude_code", "--allow-everything"]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.out).toContain("approvals: allow everything");
+    const config = JSON.parse(await readFile(join(project, "konductor.config.json"), "utf-8"));
+    expect(config.agent_policy.allow_everything).toBe(true);
   });
 
   test("status shows the seeded snapshot", async () => {
