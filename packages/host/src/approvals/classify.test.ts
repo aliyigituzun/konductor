@@ -48,3 +48,16 @@ test("global git options do not hide a push", () => {
   expect(pushTarget("git -c user.name=x -C ../repo --no-pager push origin main")).toEqual({ branch: "main", force: false });
   expect(bash("git -C /work push origin main").class).toBe("git.push.protected");
 });
+
+test("Konductor's own MCP tools are classed by what they do; destructive ones stay prompts", () => {
+  const classOf = (tool_name: string) => classifyHarnessAction({ tool_name, tool_input: {}, environment_kind: "worktree", protected_branches: ["main"], session_branch: null }).class;
+  expect(classOf("mcp__konductor__get_current_status")).toBe("konductor.read");
+  expect(classOf("mcp__konductor__get_project_context")).toBe("konductor.read");
+  expect(classOf("mcp__konductor__update_todo")).toBe("konductor.write.own");
+  expect(classOf("mcp__konductor__write_status")).toBe("konductor.write.own");
+  expect(classOf("mcp__konductor__resolve_decision")).toBe("harness.prompt");
+  expect(classOf("mcp__konductor__delete_asset")).toBe("harness.prompt");
+  expect(classOf("mcp__konductor__memory_forget")).toBe("harness.prompt");
+  expect(classOf("mcp__konductor__no_such_tool")).toBe("harness.prompt");
+  expect(classOf("mcp__other__get_current_status")).toBe("harness.prompt");
+});

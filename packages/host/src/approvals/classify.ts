@@ -1,4 +1,5 @@
 import type { ActionClass, EnvironmentKind } from "@konductor/schema";
+import { DESTRUCTIVE_TOOLS, findTool } from "@konductor/mcp";
 
 /**
  * Map a harness permission prompt onto an action class.
@@ -16,6 +17,24 @@ const ISOLATED: ReadonlySet<EnvironmentKind> = new Set(["docker", "e2b", "dayton
 
 export function isIsolatedEnvironment(kind: EnvironmentKind | null | undefined): boolean {
   return Boolean(kind && ISOLATED.has(kind));
+}
+
+/** A call to Konductor's own MCP server, as the harness names it. */
+const KONDUCTOR_TOOL = /^mcp__konductor__(.+)$/;
+/** Tool permissions that settle something for the team; the MCP server gates them itself. */
+const UNOWNED_PERMISSIONS: ReadonlySet<string> = new Set(["assets.delete", "decisions.resolve", "memory.manage"]);
+
+/**
+ * A Konductor tool call is classed by what the tool does, so the policy's own
+ * defaults apply: reads are `konductor.read`, the agent's own writes (to-dos,
+ * status, updates, memory) are `konductor.write.own`. Destructive tools stay
+ * harness prompts here and are also gated by the MCP server.
+ */
+export function konductorToolClass(toolName: string): ActionClass | null {
+  const match = KONDUCTOR_TOOL.exec(toolName);
+  const tool = match ? findTool(match[1]!) : undefined;
+  if (!tool || DESTRUCTIVE_TOOLS.has(tool.name) || UNOWNED_PERMISSIONS.has(tool.permission)) return null;
+  return tool.permission.endsWith(".read") ? "konductor.read" : "konductor.write.own";
 }
 
 const SHELL_TOOLS = /^(bash|shell|exec|exec_command|local_shell|run_command|command|terminal|execute|commandexecution)$/i;
@@ -76,6 +95,8 @@ export function classifyHarnessAction(input: {
   const tool = input.tool_name ?? "";
   const command = SHELL_TOOLS.test(tool) || !tool ? commandOf(input.tool_input) : null;
   const fallback: ActionClass = isIsolatedEnvironment(input.environment_kind) ? "sandbox.work" : "harness.prompt";
+  const own = konductorToolClass(tool);
+  if (own) return { class: own, target: null, summary: null };
 
   if (command) {
     if (SECRET_PATHS.some((pattern) => pattern.test(command))) {

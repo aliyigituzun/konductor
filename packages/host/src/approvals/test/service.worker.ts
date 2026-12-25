@@ -9,9 +9,13 @@ import type { SessionSupervisor } from "../../sessions/supervisor.js";
 const out: Record<string, unknown> = {};
 const sent: string[] = [];
 const badge: Record<string, boolean> = {};
+// A live run blocked on an inline (T1) permission request.
+const answered: Array<{ requestId: string; decision: string }> = [];
+let liveRun: { pending: Map<string, unknown>; answeredBy: Map<string, string | null>; transport: unknown } | null = null;
+let liveSessionId: string | null = null;
 const supervisor = {
   setWaitingApproval: async (id: string, waiting: boolean) => { badge[id] = waiting; },
-  liveBySession: () => null,
+  liveBySession: (id: string) => (id === liveSessionId ? liveRun : null),
   send: async (_id: string, text: string) => { sent.push(text); return { session: null, resumed: false }; },
 } as unknown as SessionSupervisor;
 
@@ -60,6 +64,29 @@ const ownByAdmin = await store.createApproval({
 });
 const self = await service.resolve(ownByAdmin.id, { decision: "approve", user_id: ada.id });
 out["admin_self"] = { status: self.status, self_approved: self.self_approved };
+
+// An inline request approved from the approval queue answers the waiting permission
+// directly, instead of telling a blocked harness to retry.
+const inline = await store.createApproval({
+  project_id: "p1", session_id: session.id, class: "harness.prompt" as never, tier: "T1", origin: "harness_prompt", delivery: "inline",
+  requested_by: agent, on_behalf_of_user_id: mo.id, summary: "Use get_current_status", payload: { tool_name: "get_current_status", input: {} }, expiry_hours: 24,
+} as never);
+liveSessionId = session.id;
+liveRun = {
+  pending: new Map([["req-1", {}]]),
+  answeredBy: new Map(),
+  transport: { respondPermission: async (requestId: string, decision: string) => { answered.push({ requestId, decision }); } },
+};
+(service as unknown as { inline: Map<string, { approvalId: string; timer: null }> }).inline.set("req-1", { approvalId: inline.id, timer: null });
+const sentBefore = sent.length;
+const approvedInline = await service.resolve(inline.id, { decision: "approve", user_id: ada.id });
+out["inline"] = {
+  status: approvedInline.status,
+  answered,
+  by: liveRun.answeredBy.get("req-1"),
+  executed: approvedInline.execution?.detail,
+  retry_sent: sent.slice(sentBefore).some((text) => text.includes("Retry")),
+};
 
 console.log(JSON.stringify(out));
 process.exit(0);

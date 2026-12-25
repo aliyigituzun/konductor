@@ -40,3 +40,13 @@ test("a denial records who and why, and clears the badge", () => {
   expect(out["denied"]).toMatchObject({ status: "denied", reason: "Not now" });
   expect(out["badge_after"]).toBe(false);
 });
+
+test("an inline request approved from the queue answers the waiting harness instead of asking it to retry", () => {
+  expect(out["inline"]).toEqual({
+    status: "approved",
+    answered: [{ requestId: "req-1", decision: "allow" }],
+    by: "Ada",
+    executed: "Answered inline.",
+    retry_sent: false,
+  });
+});
