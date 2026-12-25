@@ -58,8 +58,8 @@ async function worker(code: string): Promise<void> {
 
     // A one-cookie jar, so a scenario that enables authentication can sign in.
     let cookie = "";
-    const call = async (method, path, body) => {
-      const headers = cookie ? { cookie } : {};
+    const call = async (method, path, body, extraHeaders = {}) => {
+      const headers = { ...(cookie ? { cookie } : {}), ...extraHeaders };
       const res = await router.handle(new Request("http://localhost" + path, {
         method,
         ...(body === undefined ? { headers } : { body: JSON.stringify(body), headers: { "Content-Type": "application/json", ...headers } }),
@@ -444,6 +444,15 @@ test("asset routes manage settings, categories, items, variations, and serve man
     expect(served.status).toBe(200);
     expect(served.headers.get("Content-Type")).toBe("image/png");
     expect(served.text).toBe("PNGDATA");
+    expect(served.headers.get("Accept-Ranges")).toBe("bytes");
+    const contentPath = "/api/project/demo/assets/items/" + assetId + "/variations/" + variationId + "/content";
+    const partial = await call("GET", contentPath, undefined, { Range: "bytes=2-4" });
+    expect(partial.status).toBe(206);
+    expect(partial.text).toBe("GDA");
+    expect(partial.headers.get("Content-Range")).toBe("bytes 2-4/7");
+    expect((await call("GET", contentPath, undefined, { Range: "bytes=-2" })).text).toBe("TA");
+    expect((await call("GET", contentPath, undefined, { Range: "bytes=9-" })).status).toBe(416);
+    expect((await call("GET", contentPath, undefined, { "If-None-Match": served.headers.get("ETag") })).status).toBe(304);
     expect((await call("GET", "/api/project/demo/assets/items/" + assetId + "/variations/nope/content")).status).toBe(404);
 
     const second = await call("POST", "/api/project/demo/assets/items/" + assetId + "/variations", {
