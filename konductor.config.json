@@ -53,6 +53,19 @@
         "orchestration": {
           "max_subagents": 4
         }
+      },
+      {
+        "id": "opencode-pickle",
+        "title": "OpenCode Big Pickle (testing)",
+        "adapter": "opencode",
+        "provider": "opencode",
+        "provider_connection_id": "opencode-zen",
+        "model": "big-pickle",
+        "args": [],
+        "worktree": false,
+        "default_mcp": true,
+        "default_working_dir": "project_root",
+        "default_env": {}
       }
     ],
     "prompt_packs": [
@@ -144,7 +157,7 @@
         "id": "minimax",
         "title": "minimax",
         "kind": "remote_api",
-        "endpoint": "https://api.minimax.io/antrophic",
+        "endpoint": "https://api.minimax.io/anthropic",
         "provider": "minimax",
         "compatible_adapters": [
           "pi"
@@ -164,6 +177,24 @@
         ],
         "models": [],
         "auth_env": "ANTHROPIC_API_KEY",
+        "enabled": true
+      },
+      {
+        "id": "opencode-zen",
+        "title": "OpenCode Zen (free)",
+        "description": "OpenCode's hosted models. Big Pickle is free and needs no API key.",
+        "kind": "remote_api",
+        "endpoint": "https://opencode.ai/inference/openai/v1",
+        "provider": "opencode",
+        "compatible_adapters": [
+          "opencode"
+        ],
+        "models": [
+          {
+            "id": "big-pickle",
+            "title": "Big Pickle (free)"
+          }
+        ],
         "enabled": true
       }
     ]
