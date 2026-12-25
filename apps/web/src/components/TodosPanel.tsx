@@ -177,7 +177,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
       const run = await onStartRun({
         todo_id: selectedTodo.id,
         profile_id: agentProfileId,
-        prompt_packs: packs.slice(0, 1).map((pack) => pack.id),
+        prompt_packs: [],
         prompt: agentPrompt,
       });
       setAgentPrompt("");

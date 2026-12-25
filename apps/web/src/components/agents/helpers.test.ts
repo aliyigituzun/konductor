@@ -67,7 +67,7 @@ describe("drafts", () => {
   test("defaults are empty except for the safe launch options", () => {
     expect(defaultProfileDraft()).toMatchObject({ adapter: "claude_code", provider: "", provider_connection_id: "", worktree: false, default_mcp: true, default_working_dir: "project_root" });
     expect(defaultProfileDraft("codex", "openai")).toMatchObject({ adapter: "codex", provider: "openai" });
-    expect(defaultPromptPackDraft()).toEqual({ title: "", instructions: "", file_refs: "", mcp_reminder: "" });
+    expect(defaultPromptPackDraft()).toEqual({ title: "", description: "", instructions: "", file_refs: "" });
   });
 });
 
@@ -130,8 +130,8 @@ describe("buildPromptPack", () => {
 
   test("parses refs, drops an empty reminder, and avoids id collisions", () => {
     const existing = [{ id: "review" } as PromptPack];
-    const pack = buildPromptPack({ title: "Review", instructions: " Be strict. ", file_refs: "a.md,b.md", mcp_reminder: " " }, existing);
-    expect(pack).toEqual({ id: "review-2", title: "Review", instructions: "Be strict.", file_refs: ["a.md", "b.md"], mcp_reminder: undefined });
+    const pack = buildPromptPack({ title: "Review", description: " Code review ", instructions: " Be strict. ", file_refs: "a.md,b.md" }, existing);
+    expect(pack).toEqual({ id: "review-2", title: "Review", description: "Code review", instructions: "Be strict.", file_refs: ["a.md", "b.md"] });
   });
 });
 

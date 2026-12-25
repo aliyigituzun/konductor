@@ -6,7 +6,6 @@ import {
   configPath,
   upsertProject,
   writeConfig,
-  defaultPromptPack,
   reconcileInternalProfileTokens,
 } from "@konductor/store";
 import { AgentPolicySettingsSchema, ProjectGitHubSettingsSchema,
@@ -108,7 +107,7 @@ export async function runInit(args: string[]): Promise<void> {
     agents: {
       default_profile: profileId,
       profiles: [defaultProfile],
-      prompt_packs: [defaultPromptPack()],
+      prompt_packs: [],
     },
     dashboard: { mode: "local" },
     telemetry: { provider: "opentelemetry", mode: "collector" },

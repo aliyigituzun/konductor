@@ -345,34 +345,29 @@ export class LocalBackend implements Backend {
     return { status: snap, recent_updates: allUpdates.slice(-20) };
   }
 
+  /**
+   * Only what a run brief lacks. The brief already carries the selected to-dos,
+   * features and their decisions; config and pack text are left out because every
+   * later request in the session would read them again.
+   */
   async getProjectContext(ctx: CallContext): Promise<Record<string, unknown>> {
     const cwd = this.cwd;
-    const [config, snap, access] = await Promise.all([
+    const [config, access, decisions] = await Promise.all([
       readConfig(cwd),
-      readStatus(cwd),
       this.assetAccess(ctx.identity, true),
+      listDecisions(cwd),
     ]);
     const assetContext = access.allowed
       ? await readAgentAssetContext(cwd)
       : { enabled: false, reason: access.reason };
-    const features = snap?.features
-      ?.flatMap((category) => category.items.map((item) => ({ category_id: category.id, category_title: category.title, ...item })))
-      .filter((item) => ctx.run.feature_item_ids.includes(item.id)) ?? [];
-    const feature = features[0] ?? null;
-    const todos = snap?.todos?.filter((todo) => ctx.run.todo_ids.includes(todo.id)) ?? [];
-    const decisions = await listDecisions(cwd);
     return {
-      config,
+      project: { id: config?.project_id ?? null, name: config?.project_name ?? null, default_branch: config?.default_branch ?? null },
       run_context: ctx.run,
       important_paths: importantProjectPaths(cwd),
-      available_prompt_packs: config?.agents?.prompt_packs ?? [],
-      selected_todos: todos,
-      selected_feature: feature,
-      selected_features: features,
-      open_decisions: decisions.filter((decision) => decision.status === "open"),
-      feature_decisions: feature
-        ? decisions.filter((decision) => decision.feature_item_ids.includes(feature.id))
-        : [],
+      open_decisions: decisions
+        .filter((decision) => decision.status === "open")
+        .map((decision) => ({ id: decision.id, title: decision.title, question: decision.question, feature_item_ids: decision.feature_item_ids })),
+      prompt_packs: (config?.agents?.prompt_packs ?? []).map((pack) => ({ id: pack.id, title: pack.title, description: pack.description ?? null })),
       asset_context: assetContext,
     };
   }

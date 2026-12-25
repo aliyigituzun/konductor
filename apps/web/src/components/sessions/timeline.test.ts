@@ -14,6 +14,10 @@ import {
   sessionDisplayTitle,
   sessionStatusLabel,
   sessionUsageLabel,
+  sessionUsageDetail,
+  formatUsd,
+  cacheLikelyExpired,
+  CACHE_TTL_MS,
   splitSessions,
   toolInputSummary,
   transportLabel,
@@ -106,6 +110,26 @@ describe("reduceTimeline", () => {
     expect(items[0]).toMatchObject({ kind: "turn", usage: { input_tokens: 22, output_tokens: 3 } });
   });
 
+  test("a turn that waited past the cache lifetime and then rewrote its context is flagged", () => {
+    const at = (minutes: number) => new Date(Date.UTC(2026, 11, 2, 10, minutes)).toISOString();
+    const usage = (read: number, write: number) => ({ type: "usage" as const, model: null, usage: { input_tokens: 4, output_tokens: 400, cache_read_tokens: read, cache_write_tokens: write, cost_usd: 0.5 } });
+    const items = reduceTimeline([
+      { ...ev(1, { type: "permission.requested", request_id: "q", tool_name: "Bash", summary: "git log", options: [] }), at: at(0) },
+      { ...ev(2, { type: "permission.resolved", request_id: "q", decision: "allow", option_id: null, by: "ali" }), at: at(9) },
+      { ...ev(3, usage(0, 72_725)), at: at(9) },
+      { ...ev(4, { type: "turn.completed", stop_reason: "end_turn" }), at: at(9) },
+      { ...ev(5, { type: "message.user", text: "next", author: "ali" }), at: at(10) },
+      { ...ev(6, usage(146_015, 981)), at: at(10) },
+      { ...ev(7, { type: "turn.completed", stop_reason: "end_turn" }), at: at(10) },
+    ], "s1");
+    const turns = items.filter((item) => item.kind === "turn");
+    expect(turns.map((turn) => turn.kind === "turn" && turn.cache_expired)).toEqual([true, false]);
+    const big = { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_write_tokens: 50_000, cost_usd: null };
+    expect(cacheLikelyExpired(big, CACHE_TTL_MS - 1)).toBe(false);
+    expect(cacheLikelyExpired({ ...big, cache_read_tokens: 60_000 }, CACHE_TTL_MS + 1)).toBe(false);
+    expect(cacheLikelyExpired(big, CACHE_TTL_MS + 1)).toBe(true);
+  });
+
   test("repeated statuses, raw records, and split terminal output are folded", () => {
     const items = reduceTimeline([
       ev(1, { type: "status.changed", status: "working", reason: null }),
@@ -184,11 +208,20 @@ describe("labels and lifecycle", () => {
     expect(completed.map((item) => item.id)).toEqual(["gone"]);
   });
 
-  test("usage labels mark tmux numbers as estimates and totals skip them", () => {
+  test("usage labels lead with cost, split tokens when cost is unknown, and mark tmux numbers as estimates", () => {
     const usage = { input_tokens: 1200, output_tokens: 300, cache_read_tokens: 0, cache_write_tokens: 0, cost_usd: 0.5 };
-    expect(sessionUsageLabel({ usage, transport: "claude_agent_sdk" })).toBe("1.5k tok");
-    expect(sessionUsageLabel({ usage, transport: "tmux" })).toBe("~1.5k tok");
-    expect(sessionUsageLabel({ usage: { ...usage, input_tokens: 0, output_tokens: 0 }, transport: "acp" })).toBe("");
+    expect(sessionUsageLabel({ usage, transport: "claude_agent_sdk" })).toBe("~$0.50");
+    const tokensOnly = { ...usage, cache_read_tokens: 600_000, cost_usd: null };
+    expect(sessionUsageLabel({ usage: tokensOnly, transport: "claude_agent_sdk" })).toBe("1.5k uncached · 600k cached");
+    expect(sessionUsageLabel({ usage: tokensOnly, transport: "tmux" })).toBe("~1.5k uncached · ~600k cached");
+    // Cost-only transports (ACP) report no tokens but still show their cost.
+    expect(sessionUsageLabel({ usage: { ...usage, input_tokens: 0, output_tokens: 0 }, transport: "acp" })).toBe("~$0.50");
+    expect(sessionUsageLabel({ usage: { ...usage, input_tokens: 0, output_tokens: 0, cost_usd: null }, transport: "acp" })).toBe("");
+    expect(sessionUsageDetail({ usage: { input_tokens: 1967, output_tokens: 3873, cache_read_tokens: 618_607, cache_write_tokens: 145_762, cost_usd: 1.367 }, transport: "claude_agent_sdk" }))
+      .toBe("~$1.37 · 2.0k fresh · 619k cache read · 146k cache write · 3.9k out");
+    expect(sessionUsageDetail({ usage: { ...usage, cost_usd: null }, transport: "claude_agent_sdk" }).startsWith("n/a · ")).toBe(true);
+    expect(formatUsd(null)).toBe("n/a");
+    expect(formatUsd(0.001)).toBe("~<$0.01");
     expect(formatTokenCount(2_500_000)).toBe("2.5M");
     const totals = exactSessionUsage([session("a", { usage }), session("b", { usage, transport: "tmux" })]);
     expect(totals.sessions).toBe(1);

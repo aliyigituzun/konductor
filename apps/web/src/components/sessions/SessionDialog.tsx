@@ -42,6 +42,9 @@ import {
   sessionStatusLabel,
   toolInputSummary,
   totalTokens,
+  sessionUsageDetail,
+  formatUsd,
+  usageParts,
   transportLabel,
   unresolvedPermissions,
   type TimelineItem,
@@ -531,7 +534,8 @@ function ItemBody({ item, sessionId, busy, onAnswer }: Omit<RowProps, "onFork">)
       return (
         <span className="ses__line ses__line--meta">
           Turn complete{item.stop_reason && item.stop_reason !== "end_turn" ? ` · ${item.stop_reason}` : ""}
-          {item.usage ? ` · ${formatTokenCount(item.usage.input_tokens)} in · ${formatTokenCount(item.usage.output_tokens)} out${item.usage.cost_usd !== null ? ` · $${item.usage.cost_usd.toFixed(3)}` : ""}` : ""}
+          {item.usage ? ` · ${[formatUsd(item.usage.cost_usd, 3), ...usageParts(item.usage)].join(" · ")}` : ""}
+          {item.cache_expired ? <span className="ses__cache-expired" title="This turn waited longer than the prompt cache lasts, then rewrote its context."> · cache likely expired</span> : null}
         </span>
       );
     case "status":
@@ -594,10 +598,9 @@ function SessionMeter({ session, run }: { session: Session; run: RunSummary | nu
   return (
     <span className="ses__usage">
       <span className={model.mismatch ? "ses__model-warning" : "ses__model"}>{model.mismatch ?? model.label}</span>
-      {tokens > 0 ? (
-        <span title={`${session.usage.input_tokens.toLocaleString()} in · ${session.usage.output_tokens.toLocaleString()} out · ${session.usage.cache_read_tokens.toLocaleString()} cache read · ${session.usage.cache_write_tokens.toLocaleString()} cache write${policy ? ` · subagent spend ${policy.subagent_usage === "included" ? "included" : "not reported"}` : ""}`}>
-          {estimated ? "~" : ""}{formatTokenCount(tokens)} tok
-          {cost !== null ? ` · $${cost.toFixed(2)}${policy?.cost_accuracy === "estimated" ? " est." : ""}` : ""}
+      {tokens > 0 || (cost ?? 0) > 0 ? (
+        <span title={`Estimated cost · ${session.usage.input_tokens.toLocaleString()} fresh input · ${session.usage.cache_read_tokens.toLocaleString()} cache read · ${session.usage.cache_write_tokens.toLocaleString()} cache write · ${session.usage.output_tokens.toLocaleString()} output${policy ? ` · subagent spend ${policy.subagent_usage === "included" ? "included" : "not reported"}` : ""}`}>
+          {sessionUsageDetail(session, estimated)}
         </span>
       ) : null}
       {context ? <span>{context}</span> : null}

@@ -449,9 +449,8 @@ export function FeaturesPanel({
   const [selectedFeatureIds, setSelectedFeatureIds] = useState<string[]>([]);
   const [contextFeatureId, setContextFeatureId] = useState<string | null>(null);
   const [selectedProfileId, setSelectedProfileId] = useState(config?.agents?.default_profile ?? "default-profile");
-  const [selectedPacks, setSelectedPacks] = useState<string[]>(
-    (config?.agents?.prompt_packs ?? []).slice(0, 1).map((pack) => pack.id),
-  );
+  // No pack is preselected: the host preamble is the standing instruction.
+  const [selectedPacks, setSelectedPacks] = useState<string[]>([]);
   const [prompt, setPrompt] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -533,7 +532,7 @@ export function FeaturesPanel({
 
   useEffect(() => {
     setSelectedProfileId(config?.agents?.default_profile ?? "default-profile");
-    setSelectedPacks((config?.agents?.prompt_packs ?? []).slice(0, 1).map((pack) => pack.id));
+    setSelectedPacks([]);
   }, [config]);
 
   useEffect(() => {

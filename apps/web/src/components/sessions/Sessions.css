@@ -190,3 +190,4 @@
 .ses__record + .ses__record { border-top: 1px solid var(--rule-soft); padding-top: 20px; }
 .ses__record-task { margin: 0; font-size: 15px; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ses__record .ses__pre { max-height: none; }
+.ses__cache-expired { color: var(--warning); }

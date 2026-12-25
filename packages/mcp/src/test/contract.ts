@@ -25,6 +25,8 @@ export async function runBackendContract(backend: Backend, projectId: string): P
     const update = await call("write_update", { message: "contract hello", subject: "agent", action: "success" });
     const missing = await client.callTool({ name: "write_update", arguments: {} });
     const status = await call("get_current_status");
+    const context = await call("get_project_context");
+    const pack = await call("get_prompt_pack", { id: "no-such-pack" });
     const todo = await call("create_todo", { title: "Ship remote" });
     const closed = await call("update_todo", { id: todo.body.todo.id, status: "done" });
     const decision = await call("create_decision", {
@@ -46,6 +48,8 @@ export async function runBackendContract(backend: Backend, projectId: string): P
       update: { error: update.error, success: update.body.success, has_id: typeof update.body.id === "string" },
       missing_message: (missing.content as Array<{ text: string }>)[0]!.text,
       status_project: status.body.status.project.id === projectId,
+      context_keys: Object.keys(context.body).sort(),
+      pack: [pack.error, pack.body.error],
       recent_has_hello: status.body.recent_updates.some((entry: { message: string }) => entry.message === "contract hello"),
       todo: [todo.error, todo.body.todo.id, todo.body.todo.status],
       closed: [closed.error, closed.body.todo.status],

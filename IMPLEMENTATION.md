@@ -381,7 +381,15 @@ CLI (`konductor agent start`), and consolidation. For each launch it:
 1. resolves the profile, adapter, provider/model, selected to-dos and features,
    prompt packs, decision hand-off, and orchestration exactly as v1 did
    (`launch-plan.ts`; same validation codes). To-dos lead the brief; features are
-   context. Every brief also carries a "Project Memory" block (below);
+   context. Every brief also carries a "Project Memory" block (below). The brief
+   opens with one short preamble (`preamble` in `packages/host/src/prompt.ts`): the
+   brief already holds the selected work, so the agent uses Konductor tools only for
+   what is missing, records state changes with `update_todo`/`write_status`, and
+   writes no progress reports. There are no task types. Prompt packs are optional:
+   a run gets one only when it is picked at launch; the others are listed by id and
+   `description` so the agent can load one with `get_prompt_pack`. The pack once
+   seeded into every project (`konductor-default`) is dropped from configs, and a
+   pack's legacy `mcp_reminder` is not added to the brief;
 2. picks the environment kind: launch request, else profile `environment`, else the
    instance's `default_environment` once the instance is configured, else
    `worktree` when the request or profile asks for one, else `local`. Remote kinds
@@ -400,8 +408,26 @@ CLI (`konductor agent start`), and consolidation. For each launch it:
 6. starts the transport and pumps its events into the log in small batches
    (consecutive text deltas of one message coalesced), folding them into session
    status and the run's `agent_status` (`StatusTracker`). `run.ended` finalizes the
-   run (status, exit code, `ended_at`, milestones, the "succeeded but never wrote
-   status" warning) and leaves the session `done`, `failed`, or `suspended`.
+   run (status, exit code, `ended_at`, milestones; a run without a status write is
+   noted in the run log only) and leaves the session `done`, `failed`, or
+   `suspended`. A successful `git push` tool call (any tool whose input `command`
+   runs `git push`) is logged to the update feed by the host with the pushed
+   branches, their commits, and the user who sent the latest message
+   (`sessions/git-push.ts`). tmux runs emit no tool events, so their pushes are not
+   logged yet.
+
+The Claude Agent SDK transport isolates runs from the machine owner's setup:
+`settingSources: ["project"]` (the repo's `.claude/settings.json` and CLAUDE.md
+only) with `strictMcpConfig: true` (only the MCP servers Konductor passes), and
+`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. API-key runs (`ANTHROPIC_API_KEY` set) in
+`ask` permission mode get `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`, since an approval wait
+often outlasts the default 5-minute cache. Explicit values in the environment win.
+Codex and ACP isolation is not yet checked.
+
+`get_project_context` returns only what a brief lacks: project id/name, run
+context, important paths, open decisions (summaries), pack ids with descriptions,
+and asset access. It carries no config and no pack text, since tool results stay in
+the conversation and every later request reads them again.
 
 tmux remains a transport: adapters without a structured transport, a profile
 pinned to `tmux`, and takeovers run in a pane. That path keeps v1's isolated harness

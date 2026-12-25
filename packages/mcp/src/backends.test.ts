@@ -102,6 +102,10 @@ describe("backend contract", () => {
     // Contributors write and search memory; forgetting needs memory.manage (operators).
     expect(local.memory).toEqual([false, "Remote works", 1, true]);
     expect(local.unknown).toEqual([true, '{"error":"Unknown tool: no_such_tool"}']);
+    // Only what a brief lacks: no config, no pack text, no selected work.
+    expect(local.context_keys).toEqual(["asset_context", "important_paths", "open_decisions", "project", "prompt_packs", "run_context"]);
+    expect(local.tools).toContain("get_prompt_pack");
+    expect(local.pack).toEqual([true, "Prompt pack no-such-pack not found"]);
     expect(local.run_context).toMatchObject({ run_id: null, profile_id: null, source: "cli" });
   }, 30_000);
 });

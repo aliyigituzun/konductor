@@ -72,7 +72,7 @@ export type PromptPackDraft = {
   title: string;
   instructions: string;
   file_refs: string;
-  mcp_reminder: string;
+  description: string;
 };
 
 export function splitRuns(runs: RunSummary[]): {
@@ -183,7 +183,7 @@ function optionalNumber(value: string, label: string, check: (n: number) => bool
 }
 
 export function defaultPromptPackDraft(): PromptPackDraft {
-  return { title: "", instructions: "", file_refs: "", mcp_reminder: "" };
+  return { title: "", description: "", instructions: "", file_refs: "" };
 }
 
 export function normalizeAgents(config: KonductorConfig | null): AgentWorkspaceConfig {
@@ -269,9 +269,9 @@ export function buildPromptPack(draft: PromptPackDraft, promptPacks: PromptPack[
   return {
     id: uniqueId(promptPacks.map((pack) => pack.id), title, "prompt-pack"),
     title,
+    ...(draft.description.trim() ? { description: draft.description.trim() } : {}),
     instructions,
     file_refs: parseFileRefs(draft.file_refs),
-    mcp_reminder: draft.mcp_reminder.trim() || undefined,
   };
 }
 

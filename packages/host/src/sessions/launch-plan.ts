@@ -314,14 +314,8 @@ export async function resolveLaunchPlan(projectId: string, body: LaunchRunReques
   }
   const providerSecret = providerConnection ? await readProviderSecret(projectId, providerConnection.id) : null;
 
-  if (config.agents.prompt_packs.length === 0) {
-    throw new HostApiError("No prompt packs are configured for this project.", {
-      status: 400,
-      code: "PROMPT_PACKS_MISSING",
-      hint: "Add at least one prompt pack to `konductor.config.json`.",
-    });
-  }
-  const packIds = body.prompt_packs?.length ? body.prompt_packs : [config.agents.prompt_packs[0]!.id];
+  // No pack unless one is picked: the host preamble is the standing instruction.
+  const packIds = body.prompt_packs ?? [];
   const packs = packIds
     .map((id) => config.agents!.prompt_packs.find((pack) => pack.id === id) ?? null)
     .filter((pack): pack is PromptPack => pack !== null);

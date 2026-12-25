@@ -39,7 +39,7 @@ export const statusTools: ToolDefinition[] = [
   {
     name: "get_project_context",
     description:
-      "Returns project configuration, important Konductor file paths, available prompt packs, and the currently selected feature context where available.",
+      "Returns what a run brief does not already carry: important Konductor file paths, open decisions, managed-asset access, and the prompt packs that can be loaded with get_prompt_pack. Selected to-dos, features and their decisions are already in the brief.",
     inputSchema: {
       type: "object",
       properties: {},
@@ -47,6 +47,33 @@ export const statusTools: ToolDefinition[] = [
     },
     permission: "project.read",
     handler: async (backend, _args, ctx) => textResult(await backend.getProjectContext(ctx)),
+  },
+  {
+    name: "get_prompt_pack",
+    description:
+      "Returns one prompt pack's instructions and file references by id. The brief lists the packs available for this project with a one-line description; load one only when it fits the task.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string", description: "The prompt pack id, as listed in the brief or by get_project_context." },
+      },
+      required: ["id"],
+    },
+    permission: "project.read",
+    handler: async (backend, args, ctx) => {
+      const id = typeof args["id"] === "string" ? args["id"] : "";
+      if (!id) return compactError({ error: "Missing id field" });
+      const packs = (await backend.getConfig(ctx))?.agents?.prompt_packs ?? [];
+      const pack = packs.find((candidate) => candidate.id === id);
+      if (!pack) return compactError({ error: `Prompt pack ${id} not found`, available: packs.map((candidate) => candidate.id) });
+      return textResult({
+        id: pack.id,
+        title: pack.title,
+        instructions: pack.instructions,
+        file_refs: pack.file_refs,
+        ...(pack.file_refs.length > 0 ? { hint: "Read the file_refs from the repository if the instructions rely on them." } : {}),
+      });
+    },
   },
   {
     name: "get_run_context",
@@ -64,7 +91,7 @@ export const statusTools: ToolDefinition[] = [
   {
     name: "write_update",
     description:
-      "Append a brief timestamped update to the project's SQLite update feed. Call this after every action — reading files, making a decision, completing a small task, finding an issue, finishing a spike, or any other incremental progress. Keep the message to 1–3 sentences describing what just happened or what was found. For major state changes (a phase completes, a new blocker appears, a significant milestone is reached) also call write_status.",
+      "Optional. Append a short note to the project's update feed, for something the operator should see that no other tool records: a blocker, a scope change, or a finding. Konductor already logs run activity, to-do and status changes, and git pushes, so do not use it for routine progress. Keep the message to 1–3 sentences.",
     inputSchema: {
       type: "object",
       properties: {

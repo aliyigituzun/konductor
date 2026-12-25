@@ -177,11 +177,56 @@ export function contextLabel(context: Session["context"] | null | undefined): st
   return `Context ${formatTokenCount(context.used_tokens)} / ${formatTokenCount(context.window_tokens)} · ${share}%`;
 }
 
-/** "12k tok", "~3.4k tok" for estimates, or "" when nothing was used. */
+/**
+ * Cost as the harness reported it. It is an estimate (Konductor applies no price
+ * table of its own), so it carries "~"; "n/a" rather than $0 when unreported.
+ */
+export function formatUsd(cost: number | null | undefined, digits = 2): string {
+  if (cost === null || cost === undefined) return "n/a";
+  const fixed = cost.toFixed(digits);
+  return Number(fixed) === 0 && cost > 0 ? `~<$${(10 ** -digits).toFixed(digits)}` : `~$${fixed}`;
+}
+
+/** The four token types, in the order the dashboard shows them. */
+export function usageParts(usage: Partial<TokenUsage>): string[] {
+  return [
+    `${formatTokenCount(usage.input_tokens ?? 0)} fresh`,
+    `${formatTokenCount(usage.cache_read_tokens ?? 0)} cache read`,
+    `${formatTokenCount(usage.cache_write_tokens ?? 0)} cache write`,
+    `${formatTokenCount(usage.output_tokens ?? 0)} out`,
+  ];
+}
+
+/** Session header: cost first, then every token type, always visible. */
+export function sessionUsageDetail(session: Pick<Session, "usage" | "transport">, estimated = !isStructuredTransport(session.transport)): string {
+  const prefix = estimated ? "~" : "";
+  return [formatUsd(session.usage.cost_usd), ...usageParts(session.usage).map((part) => `${prefix}${part}`)].join(" · ");
+}
+
+/**
+ * Session list: the cost when known (also for cost-only transports with no token
+ * counts); otherwise tokens split into uncached and cached, or "" when nothing was used.
+ */
 export function sessionUsageLabel(session: Pick<Session, "usage" | "transport">): string {
+  if (session.usage.cost_usd !== null && session.usage.cost_usd !== undefined && session.usage.cost_usd > 0) return formatUsd(session.usage.cost_usd);
   const total = totalTokens(session.usage);
   if (total === 0) return "";
-  return `${isStructuredTransport(session.transport) ? "" : "~"}${formatTokenCount(total)} tok`;
+  const prefix = isStructuredTransport(session.transport) ? "" : "~";
+  const cached = session.usage.cache_read_tokens ?? 0;
+  return `${prefix}${formatTokenCount(total - cached)} uncached · ${prefix}${formatTokenCount(cached)} cached`;
+}
+
+/** A gap longer than the default prompt-cache lifetime. */
+export const CACHE_TTL_MS = 5 * 60 * 1000;
+
+/**
+ * A turn that waited past the cache lifetime (an approval, or idle before the
+ * message) and then wrote more cache than it read most likely re-sent its whole
+ * context. A hint, not a measurement: the cache lifetime may be longer.
+ */
+export function cacheLikelyExpired(usage: TokenUsage | null, longestWaitMs: number): boolean {
+  if (!usage || longestWaitMs <= CACHE_TTL_MS) return false;
+  return usage.cache_write_tokens > 0 && usage.cache_write_tokens > usage.cache_read_tokens;
 }
 
 export function addUsage(a: TokenUsage, b: Partial<TokenUsage>): TokenUsage {
@@ -284,7 +329,7 @@ export type TimelineItem = ItemBase & (
     options: Array<{ id: string; label: string }>;
     resolution: { decision: "allow" | "deny" | "cancelled"; option_id: string | null; by: string | null } | null;
   }
-  | { kind: "turn"; stop_reason: string | null; usage: TokenUsage | null }
+  | { kind: "turn"; stop_reason: string | null; usage: TokenUsage | null; cache_expired: boolean }
   | { kind: "status"; status: SessionStatus; reason: string | null }
   | { kind: "run"; phase: "started"; run_kind: RunKind; transport: TransportKind }
   | { kind: "run"; phase: "ended"; outcome: "succeeded" | "failed" | "stopped" | "handed_off"; error: string | null; exit_code: number | null }
@@ -322,8 +367,16 @@ export function reduceTimeline(events: SessionEvent[], sessionId: string): Timel
   const permissions = new Map<string, number>();
   let pendingUsage: TokenUsage | null = null;
   let lastStatus: SessionStatus | null = null;
+  // Longest gap between consecutive events since the last turn ended.
+  let lastAt: number | null = null;
+  let longestWait = 0;
 
   for (const event of events) {
+    const at = Date.parse(event.at);
+    if (Number.isFinite(at)) {
+      if (lastAt !== null && event.session_id === sessionId) longestWait = Math.max(longestWait, at - lastAt);
+      lastAt = at;
+    }
     const base: ItemBase = {
       key: `${event.session_id}:${event.seq}`,
       seq: event.seq,
@@ -437,8 +490,9 @@ export function reduceTimeline(events: SessionEvent[], sessionId: string): Timel
         pendingUsage = addUsage(pendingUsage ?? ZERO_USAGE, payload.usage);
         break;
       case "turn.completed":
-        items.push({ ...base, kind: "turn", stop_reason: payload.stop_reason ?? null, usage: pendingUsage });
+        items.push({ ...base, kind: "turn", stop_reason: payload.stop_reason ?? null, usage: pendingUsage, cache_expired: cacheLikelyExpired(pendingUsage, longestWait) });
         pendingUsage = null;
+        longestWait = 0;
         break;
       case "transport.handoff":
         items.push({ ...base, kind: "handoff", from: payload.from, to: payload.to, by: payload.by ?? null });
