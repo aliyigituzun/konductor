@@ -40,7 +40,7 @@ const snap: StatusSnapshot = {
   }],
   todos: [{
     id: "tune_stamina", title: "Tune stamina drain", status: "needs_revision", related_feature_item_ids: ["stamina_drain"],
-    related_phase_ids: [], related_asset_ids: [], creates_feature: true, imminent: false, kind: "work", requested_asset_id: null, git: null,
+    related_phase_ids: [], related_asset_ids: [], creates_feature: true, imminent: false, kind: "work", requested_asset_id: null, git: null, requires_manual_check: false,
   }],
   issues: {
     blockers: [{ id: "marsh_palette", summary: "Marsh palette not approved", severity: "high", owner: "Mira", created_at: at(60 * 30) }],

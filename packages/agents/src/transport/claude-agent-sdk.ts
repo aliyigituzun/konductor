@@ -200,7 +200,12 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
 
     const options: Options = {
       cwd: spec.launcher.workdir,
-      env: spec.env,
+      env: claudeRunEnv(spec.env, spec.permission_mode),
+      // Runs do not load the machine owner's user/local settings, plugins, skills
+      // or MCP servers: only the repo's project settings (and CLAUDE.md) plus the
+      // MCP servers Konductor passes.
+      settingSources: ["project"],
+      strictMcpConfig: true,
       abortController: this.abort,
       permissionMode: claudePermissionMode(spec.permission_mode),
       includePartialMessages: spec.adapter_transport.options.partial_messages !== false,
@@ -604,6 +609,20 @@ export class ClaudeAgentSdkSession extends BaseTransportSession {
     }
     this.emit({ type: "usage", usage: delta, model: this.model ?? lastModel });
   }
+}
+
+/**
+ * The child's environment. Auto memory is off so runs do not read or write the
+ * owner's memory. API-key runs in ask mode get the 1-hour prompt cache: an
+ * approval wait often outlasts the default 5 minutes, and a rewrite of the whole
+ * context costs more than the dearer 1-hour cache writes. Subscriptions already
+ * use 1 hour. An explicit value from the profile or host wins.
+ */
+export function claudeRunEnv(env: Record<string, string>, permissionMode: string | undefined): Record<string, string> {
+  const next: Record<string, string> = { CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1", ...env };
+  const apiKey = Boolean(env["ANTHROPIC_API_KEY"]?.trim());
+  if (apiKey && permissionMode === "ask" && !next["CLAUDE_CODE_PROMPT_CACHE_TTL"]) next["CLAUDE_CODE_PROMPT_CACHE_TTL"] = "1h";
+  return next;
 }
 
 function fromUsage(usage: TokenUsage): Totals {

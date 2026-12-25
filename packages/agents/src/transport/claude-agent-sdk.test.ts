@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Options, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { ClaudeAgentSdkDriver, type ClaudeQueryFn } from "./claude-agent-sdk.js";
+import { ClaudeAgentSdkDriver, claudeRunEnv, type ClaudeQueryFn } from "./claude-agent-sdk.js";
 import { EventQueue } from "./types.js";
 import { FakeLauncher, collectUntil, testSpec } from "./test-helpers.js";
 
@@ -102,6 +102,10 @@ describe("ClaudeAgentSdkDriver", () => {
     expect(options.resume).toBeUndefined();
     expect(typeof options.spawnClaudeCodeProcess).toBe("function");
     expect(options.pathToClaudeCodeExecutable).toBeUndefined();
+    // Isolated from the machine owner's settings, plugins, skills and MCP servers.
+    expect(options.settingSources).toEqual(["project"]);
+    expect(options.strictMcpConfig).toBe(true);
+    expect(options.env?.["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]).toBe("1");
 
     const events = session.events();
     const head = await collectUntil(events, (e) => e.type === "message.user");
@@ -321,5 +325,16 @@ describe("ClaudeAgentSdkDriver run policy", () => {
     const seen = await collectUntil(events, (e) => e.type === "subagent.changed" && e.state === "stopped");
     expect(seen.find((e) => e.type === "limit.reached")).toMatchObject({ limit: "subagents", enforcement: "konductor", limit_value: 1 });
     await session.stop();
+  });
+});
+
+describe("claudeRunEnv", () => {
+  test("API-key runs in ask mode get the 1-hour cache; others and explicit values are left alone", () => {
+    expect(claudeRunEnv({ ANTHROPIC_API_KEY: "sk" }, "ask")["CLAUDE_CODE_PROMPT_CACHE_TTL"]).toBe("1h");
+    expect(claudeRunEnv({ ANTHROPIC_API_KEY: "sk" }, "bypass")["CLAUDE_CODE_PROMPT_CACHE_TTL"]).toBeUndefined();
+    expect(claudeRunEnv({}, "ask")["CLAUDE_CODE_PROMPT_CACHE_TTL"]).toBeUndefined();
+    expect(claudeRunEnv({ ANTHROPIC_API_KEY: "sk", CLAUDE_CODE_PROMPT_CACHE_TTL: "5m" }, "ask")["CLAUDE_CODE_PROMPT_CACHE_TTL"]).toBe("5m");
+    expect(claudeRunEnv({}, "ask")["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]).toBe("1");
+    expect(claudeRunEnv({ CLAUDE_CODE_DISABLE_AUTO_MEMORY: "0" }, "ask")["CLAUDE_CODE_DISABLE_AUTO_MEMORY"]).toBe("0");
   });
 });

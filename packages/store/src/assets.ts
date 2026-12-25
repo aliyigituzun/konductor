@@ -230,6 +230,25 @@ async function readUpload(cwd: string, input: AssetUploadInput): Promise<Buffer>
   throw new Error("Uploaded content or a source project path is required.");
 }
 
+/** Media types inferred from the extension when an upload names none (agents, some browsers). */
+const MEDIA_TYPES_BY_EXTENSION: Record<string, string> = {
+  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+  ".webp": "image/webp", ".avif": "image/avif", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+  ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".mov": "video/quicktime", ".ogv": "video/ogg",
+  ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".aac": "audio/aac", ".wav": "audio/wav",
+  ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac",
+  ".glb": "model/gltf-binary", ".gltf": "model/gltf+json", ".usdz": "model/vnd.usdz+zip",
+  ".pdf": "application/pdf", ".txt": "text/plain", ".md": "text/markdown", ".markdown": "text/markdown",
+  ".rtf": "application/rtf", ".json": "application/json", ".csv": "text/csv",
+};
+
+/** The given media type, unless it is missing or generic and the extension says more. */
+export function resolveMediaType(fileName: string, given?: string | null): string {
+  const type = given?.trim().toLowerCase() ?? "";
+  if (type && type !== "application/octet-stream") return type;
+  return MEDIA_TYPES_BY_EXTENSION[extname(fileName).toLowerCase()] ?? "application/octet-stream";
+}
+
 async function buildVariation(
   cwd: string,
   bucketId: string,
@@ -251,7 +270,7 @@ async function buildVariation(
     name: input.variation_name?.trim() || originalName,
     file_name: originalName,
     storage_path: relative(cwd, target),
-    media_type: input.media_type?.trim() || "application/octet-stream",
+    media_type: resolveMediaType(originalName, input.media_type),
     content_hash: createHash("sha256").update(content).digest("hex"),
     size_bytes: content.byteLength,
     used: input.used ?? false,

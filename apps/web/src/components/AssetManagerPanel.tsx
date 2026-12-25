@@ -134,19 +134,66 @@ function primaryVariation(asset: ManagedAsset): AssetVariation | undefined {
   return asset.variations.find((variation) => variation.used) ?? asset.variations[0];
 }
 
+/** Starts playback, ignoring the rejection a pause (or unmount) before it starts causes. */
+function playQuietly(media: HTMLMediaElement): void {
+  void media.play().catch(() => undefined);
+}
+
+/** The tile or button a thumbnail sits in; hovering anywhere on it plays the video. */
+const HOVER_TARGET = ".am__tile-btn, .am__variation-btn, .am__vchoice";
+
 function VideoPreview({ src, label, large, interactive }: { src: string; label: string; large: boolean; interactive: boolean }) {
+  const frame = useRef<HTMLDivElement>(null);
   const video = useRef<HTMLVideoElement>(null);
   const [playing, setPlaying] = useState(false);
-  const toggle = async (event: React.MouseEvent<HTMLButtonElement>) => {
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => { setReady(false); }, [src]);
+
+  // Thumbnails play muted from the start while hovered and rewind when left.
+  useEffect(() => {
+    if (large) return;
+    const target = frame.current?.closest<HTMLElement>(HOVER_TARGET) ?? frame.current;
+    if (!target) return;
+    const enter = () => { if (video.current) playQuietly(video.current); };
+    const leave = () => {
+      const element = video.current;
+      if (!element) return;
+      element.pause();
+      element.currentTime = 0;
+    };
+    target.addEventListener("pointerenter", enter);
+    target.addEventListener("pointerleave", leave);
+    return () => {
+      target.removeEventListener("pointerenter", enter);
+      target.removeEventListener("pointerleave", leave);
+    };
+  }, [large]);
+
+  const toggle = (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
-    if (!video.current) return;
-    if (video.current.paused) await video.current.play();
-    else video.current.pause();
+    const element = video.current;
+    if (!element) return;
+    if (element.paused) playQuietly(element);
+    else element.pause();
   };
   return (
-    <div className="am__media">
-      <video ref={video} src={src} muted playsInline loop={large} controls={large && interactive} preload="metadata" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} />
-      {interactive && !large ? <button type="button" className="k-btn k-btn--sm am__media-btn" onClick={(event) => void toggle(event)} aria-label={`${playing ? "Pause" : "Play"} ${label}`}>{playing ? <PauseIcon /> : <PlayIcon />}</button> : null}
+    <div ref={frame} className={`am__media${ready ? " am__media--ready" : ""}`}>
+      {/* `#t=0.001` makes Safari paint the first frame instead of a blank box. */}
+      <video
+        ref={video}
+        src={`${src}#t=0.001`}
+        muted
+        playsInline
+        loop
+        controls={large && interactive}
+        preload="metadata"
+        aria-label={label}
+        onLoadedData={() => setReady(true)}
+        onPlay={() => setPlaying(true)}
+        onPause={() => setPlaying(false)}
+      />
+      {interactive && !large ? <button type="button" className="k-btn k-btn--sm am__media-btn" onClick={toggle} aria-label={`${playing ? "Pause" : "Play"} ${label}`}>{playing ? <PauseIcon /> : <PlayIcon />}</button> : null}
     </div>
   );
 }
@@ -157,7 +204,7 @@ function AudioPreview({ src, label, interactive }: { src: string; label: string;
   const toggle = async (event: React.MouseEvent<HTMLButtonElement>) => {
     event.stopPropagation();
     if (!audio.current) return;
-    if (audio.current.paused) await audio.current.play();
+    if (audio.current.paused) playQuietly(audio.current);
     else audio.current.pause();
   };
   return (

@@ -6,13 +6,30 @@ import {
   configPath,
   upsertProject,
   writeConfig,
-  defaultPromptPack,
   reconcileInternalProfileTokens,
 } from "@konductor/store";
 import { AgentPolicySettingsSchema, ProjectGitHubSettingsSchema,
   defaultProjectModules, MemorySettingsSchema, type KonductorConfig } from "@konductor/schema";
 import { resolveAdapter, resolveAdapterBinary, setupAdapter } from "@konductor/agents";
 import { fmt, header } from "../ui/format.js";
+import { confirm, isInteractive } from "../ui/prompt.js";
+
+/**
+ * Setup question: should agents in this project run without asking for approval?
+ * `--allow-everything` / `--no-allow-everything` answer it up front; without a TTY
+ * the answer is no.
+ */
+export async function chooseAllowEverything(args: string[], interactive = isInteractive()): Promise<boolean> {
+  if (args.includes("--allow-everything")) return true;
+  if (args.includes("--no-allow-everything")) return false;
+  if (!interactive) return false;
+  console.log(`\n${fmt.bold("Agent approvals")}`);
+  console.log(fmt.dim("  Allow everything lets agents run commands, launch on this machine, push branches, open PRs"));
+  console.log(fmt.dim("  and write to connected services without asking. Reading secrets, pushing to protected"));
+  console.log(fmt.dim("  branches, changing their own policy and going over a budget stay blocked."));
+  console.log(fmt.dim("  You can change it later under Approvals → Policy in the dashboard."));
+  return confirm("Allow everything for this project's agents?", false);
+}
 
 function slugify(name: string): string {
   return name
@@ -63,6 +80,8 @@ export async function runInit(args: string[]): Promise<void> {
     console.log(`${fmt.dim("detected:")} ${fmt.bold(projectName)} (${projectId})`);
   }
 
+  const allowEverything = await chooseAllowEverything(args);
+
   const paths = repoLocal(cwd);
   await mkdir(paths.statusDir, { recursive: true });
   await mkdir(paths.telemetryDir, { recursive: true });
@@ -108,13 +127,13 @@ export async function runInit(args: string[]): Promise<void> {
     agents: {
       default_profile: profileId,
       profiles: [defaultProfile],
-      prompt_packs: [defaultPromptPack()],
+      prompt_packs: [],
     },
     dashboard: { mode: "local" },
     telemetry: { provider: "opentelemetry", mode: "collector" },
     host: { port: 4096, log_retention: 50, auto_start: false, tmux_session: "konductor" },
     memory: MemorySettingsSchema.parse({}),
-    agent_policy: AgentPolicySettingsSchema.parse({}),
+    agent_policy: AgentPolicySettingsSchema.parse({ allow_everything: allowEverything }),
     github: ProjectGitHubSettingsSchema.parse({}),
     modules: defaultProjectModules(),
   };
@@ -191,6 +210,7 @@ export async function runInit(args: string[]): Promise<void> {
   console.log(`  ${fmt.dim("registry:")}  ~/.konductor/state.sqlite`);
   console.log(`  ${fmt.dim("harnesses:")} ~/.konductor/harnesses/`);
   console.log(`  ${fmt.dim("runs:")}      .konductor/runs/`);
+  console.log(`  ${fmt.dim("approvals:")} ${allowEverything ? "allow everything" : "ask (default policy)"}`);
   console.log(`\n${fmt.dim("Next steps:")}`);
   console.log(`  ${fmt.bold("konductor host start")}  — start the local agent host`);
   console.log(`  ${fmt.bold("konductor agent start")} — launch a coding agent on a task`);

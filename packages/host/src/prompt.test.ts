@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { createAssetBucket, createAssetRequest, createDecision, createManagedAsset, createTodo, resolveDecision, writeStatus } from "@konductor/store";
 import type { AgentProfile } from "@konductor/schema";
-import { composePrompt, memoryBlock, repositoriesBlock, resolveDecisionContext, resolveFeatureContext, resolveTodoContext } from "./prompt.js";
+import { composePrompt, preamble, memoryBlock, repositoriesBlock, resolveDecisionContext, resolveFeatureContext, resolveTodoContext } from "./prompt.js";
 import type { MemoryDigest, MemoryEntry } from "@konductor/schema";
 
 let repo: string;
@@ -84,15 +84,15 @@ test("the composed brief carries feature, decision, and run metadata", async () 
   await resolveDecision(repo, "session", { option_id: "cookies", resolved_by: "dashboard" });
   const { text, feature_item_title } = await composePrompt(repo, "Do it", [], ["login"], [], "session", "run-1", "demo", profile, "Claude Code", "dashboard", true);
   expect(feature_item_title).toBe("Login");
-  const order = ["## Feature Context", "### Login", "## Decision Hand-off", "## Required Workflow", "## Operator Prompt", "Do it", "feature_item_ids: login", "decision_id: session"]
+  const order = ["You are working inside Konductor", "## Feature Context", "### Login", "## Decision Hand-off", "## Task", "Do it", "feature_item_ids: login", "decision_id: session"]
     .map((marker) => text.indexOf(marker));
   expect(order.every((index) => index >= 0)).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
 });
 
-test("an orchestrator brief states its limits before the workflow; a single brief has none", async () => {
+test("an orchestrator brief states its limits before the task; a single brief has none", async () => {
   const { text } = await composePrompt(repo, "Split it", [], [], [], null, "run-o", "demo", profile, "Claude Code", "dashboard", true, { max_subagents: 3, subagent_model: "claude-sonnet-5" });
-  expect(text.indexOf("## Orchestration")).toBeLessThan(text.indexOf("## Required Workflow"));
+  expect(text.indexOf("## Orchestration")).toBeLessThan(text.indexOf("## Task"));
   expect(text).toContain("at most 3 running at once");
   expect(text).toContain("`claude-sonnet-5`");
   expect(text).toContain("Subagents must not write to Konductor");
@@ -113,13 +113,44 @@ test("a multi-feature brief includes each selected feature", async () => {
 
 test("to-dos lead the brief and features are framed as context", async () => {
   await createTodo(repo, { id: "review", title: "Review", status: "todo", related_feature_item_ids: ["login"], related_asset_ids: [], creates_feature: false, imminent: false });
-  await createTodo(repo, { id: "refresh-flow", title: "Refresh flow", status: "needs_revision", related_feature_item_ids: ["refresh"], related_asset_ids: [], creates_feature: false, imminent: false });
+  await createTodo(repo, { id: "refresh-flow", title: "Refresh flow", status: "needs_revision", related_feature_item_ids: ["refresh"], related_asset_ids: [], creates_feature: false, imminent: false, requires_manual_check: true });
   const { text } = await composePrompt(repo, "Ship it", [], ["login", "refresh"], ["review", "refresh-flow"], null, "run-3", "demo", profile, "Claude Code", "dashboard", true);
-  const order = ["## Selected To-dos", "### Review", "### Refresh flow", "## Feature Context", "context for the selected to-dos, not a task list", "### Login", "## Required Workflow", "Work through the selected to-dos", "todo_ids: review, refresh-flow", "feature_item_ids: login, refresh"]
+  const order = ["## Selected To-dos", "### Review", "### Refresh flow", "## Feature Context", "context for the selected to-dos, not a task list", "### Login", "## Task", "todo_ids: review, refresh-flow", "feature_item_ids: login, refresh"]
     .map((marker) => text.indexOf(marker));
   expect(order.every((index) => index >= 0)).toBe(true);
   expect([...order].sort((a, b) => a - b)).toEqual(order);
-  expect(text).toContain("update_todo with status done to close it");
+  expect(text).toContain("Close each finished to-do with update_todo: status done, or awaiting_check");
+  // Only the flagged to-do carries the manual-check line.
+  expect(text.split("Requires manual check").length - 1).toBe(1);
+  expect(text.indexOf("Requires manual check")).toBeGreaterThan(text.indexOf("### Refresh flow"));
+});
+
+test("the brief opens with the short preamble and asks for no startup calls or progress reports", async () => {
+  const { text } = await composePrompt(repo, "Do it", [], [], [], null, "run-p", "demo", profile, "Claude Code", "dashboard", true);
+  expect(text.startsWith(preamble("Claude Code", true))).toBe(true);
+  expect(text).toContain("Use Konductor tools only when you need something that is not here.");
+  expect(text).toContain("record it (update_todo or write_status)");
+  for (const removed of ["## Required Workflow", "get_run_context", "get_project_context", "get_current_status", "write_update"]) {
+    expect(text).not.toContain(removed);
+  }
+  const offline = await composePrompt(repo, "Do it", [], [], [], null, "run-q", "demo", profile, "Claude Code", "dashboard", false);
+  expect(offline.text).toContain("Konductor tools are not available in this session");
+  expect(offline.text).not.toContain("update_todo");
+});
+
+test("applied packs are inlined without their MCP reminder; the rest are listed on demand", async () => {
+  const design = { id: "design", title: "Design", description: "UI and visual design work", instructions: "Use the design tokens.", file_refs: [], mcp_reminder: "Call write_update often." };
+  const review = { id: "review", title: "Review", instructions: "Be strict.", file_refs: [] };
+  const { text } = await composePrompt(repo, "Do it", [review], [], [], null, "run-k", "demo", profile, "Claude Code", "dashboard", true, null, null, {}, null, [design, review]);
+  expect(text).toContain("## Prompt Pack: Review");
+  expect(text).toContain("Be strict.");
+  expect(text).toContain("## Prompt Packs On Demand");
+  expect(text).toContain("- design: UI and visual design work");
+  expect(text).not.toContain("- review:");
+  expect(text).not.toContain("Use the design tokens.");
+  expect(text).not.toContain("Call write_update often.");
+  const offline = await composePrompt(repo, "Do it", [], [], [], null, "run-l", "demo", profile, "Claude Code", "dashboard", false, null, null, {}, null, [design]);
+  expect(offline.text).not.toContain("## Prompt Packs On Demand");
 });
 
 test("a to-do brief includes its related feature and managed asset content routes", async () => {
@@ -169,11 +200,10 @@ test("the memory block puts pinned entries before the digest and stays under the
   expect(memoryBlock(null, [], 6000)).toBe("");
 });
 
-test("every brief tells the agent about project memory and carries the block", async () => {
+test("a brief carries the project memory block before the task", async () => {
   const { text } = await composePrompt(repo, "Do it", [], [], [], null, "run-m", "demo", profile, "Claude Code", "dashboard", true, null, "## Project Memory\n- remember this");
-  expect(text).toContain("## Project Memory");
-  expect(text).toContain("memory_write");
-  expect(text.indexOf("## Project Memory")).toBeLessThan(text.indexOf("## Operator Prompt"));
+  expect(text).toContain("## Project Memory\n- remember this");
+  expect(text.indexOf("## Project Memory")).toBeLessThan(text.indexOf("## Task"));
 });
 
 test("file references are deduplicated, capped per file, budgeted, and every omission is reported", async () => {
@@ -186,7 +216,7 @@ test("file references are deduplicated, capped per file, budgeted, and every omi
   const { text, kickoff } = await composePrompt(
     repo, "Do it", [pack("a", ["small.md", "big.md", "missing.md", "../outside.md"]), pack("b", ["./small.md", "big2.md", "late.md"])],
     [], [], null, "run-b", "demo", profile, "Claude Code", "dashboard", true, null, null,
-    { max_brief_tokens: 2500, max_file_ref_tokens: 1000 },
+    { max_brief_tokens: 2150, max_file_ref_tokens: 1000 },
   );
   expect(text).toContain("## File Reference: small.md\nsmall file");
   expect(text).toContain("[… truncated by Konductor:");
@@ -195,8 +225,8 @@ test("file references are deduplicated, capped per file, budgeted, and every omi
   expect(reasons).toMatchObject({ "big.md": "truncated", "missing.md": "missing", "../outside.md": "outside_repo", "small.md": "duplicate", "late.md": "over_budget" });
   expect(text).toContain("## Files to read\nThese references did not fit the kickoff budget");
   expect(text).toContain("- late.md");
-  expect(kickoff.budget_tokens).toBe(2500);
-  expect(kickoff.estimated_tokens).toBeLessThanOrEqual(2600);
+  expect(kickoff.budget_tokens).toBe(2150);
+  expect(kickoff.estimated_tokens).toBeLessThanOrEqual(2250);
 });
 
 test("the profile's context budget applies when the launch gives none", async () => {

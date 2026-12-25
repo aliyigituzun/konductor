@@ -1,0 +1,40 @@
+syntax = "proto3";
+
+package orch.fleet.v1;
+
+import "google/protobuf/timestamp.proto";
+import "orch/fleet/v1/node.proto";
+
+// A one-time join token. Only its hash is stored; the secret is shown once.
+message JoinToken {
+  string id = 1;
+  // `orchj_` followed by 43 base64url characters; present only when created.
+  string secret = 2;
+  Role role = 3;
+  // Required for ROLE_SHARED, ignored otherwise.
+  uint32 yield_grace_seconds = 4;
+  google.protobuf.Timestamp expires_at = 5;
+  bool used = 6;
+}
+
+message JoinRequest {
+  string token = 1;
+  string name = 2;
+  string tailnet_name = 3;
+  // PEM certificate signing request for the node's own key.
+  string csr_pem = 4;
+  MachineProfile profile = 5;
+}
+
+message JoinResponse {
+  string node_id = 1;
+  // PEM certificate for the node's key, signed by the fleet CA.
+  string certificate_pem = 2;
+  // PEM of the fleet CA, for verifying the ruler and other nodes.
+  string ca_pem = 3;
+}
+
+message RevokeNodeRequest {
+  string node_id = 1;
+  string reason = 2;
+}

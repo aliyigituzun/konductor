@@ -10,6 +10,8 @@ export const EnvironmentKindSchema = z.enum([
   "modal",
   /** Claude Managed Agents: the provider hosts the agent loop and sandbox. */
   "managed",
+  /** A machine in an orchestrator fleet, chosen by its ruler. */
+  "fleet",
 ]);
 
 export const EnvironmentStateSchema = z.enum([
@@ -104,6 +106,25 @@ export const EnvironmentProviderSettingsSchema = z.object({
     .object({
       enabled: z.boolean().default(false),
       api_key_secret_ref: z.string().nullable().default(null),
+    })
+    .default({}),
+  /**
+   * An orchestrator fleet: the ruler places each environment on one of its machines.
+   * The client half of the orchestrator's `fleet` configuration.
+   */
+  fleet: z
+    .object({
+      enabled: z.boolean().default(false),
+      /** The ruler's gRPC endpoint, https://<ruler>:7443. */
+      ruler_url: z.string().regex(/^https?:\/\//).nullable().default(null),
+      /** The folder `orch-ruler operator` wrote: ca.crt, operator.crt, operator.key. */
+      certs_dir: z.string().nullable().default(null),
+      /** Capability tags every machine must have, e.g. docker or claude-code. */
+      needs: z.array(z.string()).default([]),
+      /** Expected session length; long runs go to always-on machines. */
+      expected_minutes: z.number().int().positive().default(60),
+      /** Whether sessions may run on shared machines, which yield when their person returns. */
+      allow_shared: z.boolean().default(true),
     })
     .default({}),
   /** Deploy token remote kinds use to clone and push; a host secret ref. */

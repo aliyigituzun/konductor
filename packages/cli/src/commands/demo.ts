@@ -7,7 +7,6 @@ import {
   configPath,
   upsertProject,
   writeConfig,
-  defaultPromptPack,
   reconcileInternalProfileTokens,
 } from "@konductor/store";
 import { AgentPolicySettingsSchema, MODULE_IDS, ProjectGitHubSettingsSchema, AssetLibrarySchema, MemorySettingsSchema, StatusSnapshotSchema, type KonductorConfig } from "@konductor/schema";
@@ -201,7 +200,7 @@ export async function createLearningProject(): Promise<{ created: boolean; dir: 
           default_env: {},
         },
       ],
-      prompt_packs: [defaultPromptPack()],
+      prompt_packs: [],
     },
     dashboard: { mode: "local" },
     telemetry: { provider: "opentelemetry", mode: "collector" },

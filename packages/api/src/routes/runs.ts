@@ -4,7 +4,7 @@ import { ApiError, json, readJsonBody, type Router } from "../router.js";
 import { canSteerSession, humanActor } from "../sessions-shared.js";
 import { proxyToHost, ensureHostRunning, fetchHostHealth } from "../host-client.js";
 import { requireProject } from "./projects.js";
-import { ConnectionModelsError, adapterCatalog, listConnectionModels, resolveAdapter, setupAdapter } from "@konductor/agents";
+import { ConnectionModelsError, adapterCatalog, knownProvider, listConnectionModels, resolveAdapter, setupAdapter } from "@konductor/agents";
 
 /**
  * Run and fleet routes.
@@ -100,7 +100,7 @@ export function registerRunRoutes(router: Router): void {
     // endpoint someone typed in would let an editor of connections read any of them.
     const key = await readProviderSecret(config!.project_id, connection.id);
     try {
-      return json(await listConnectionModels(connection, key));
+      return json(await listConnectionModels(connection, key, await knownProvider(connection, entry.repo_path)));
     } catch (error) {
       if (!(error instanceof ConnectionModelsError)) throw error;
       throw new ApiError(error.message, { status: 503, code: "PROVIDER_MODELS_UNAVAILABLE" });

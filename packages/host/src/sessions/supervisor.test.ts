@@ -43,11 +43,17 @@ describe("session supervisor", () => {
       environment: "local",
       agent_status: "idle",
       konductor_env: true,
+      brief_preamble: true,
+      brief_no_pack: true,
     });
     const types = (out["launch"] as { types: string[] }).types;
     expect(types.slice(0, 3)).toEqual(["session.created", "run.started", "message.user"]);
     // Consecutive deltas of one message are coalesced into one event.
     expect(types.filter((type) => type === "message.delta")).toHaveLength(1);
+  });
+
+  test("a successful git push is logged by the host with commits and the prompting user", () => {
+    expect(out["push"]).toEqual({ count: 1, message: "Pushed main (OLD..NEW): NEW Fix login for carol.", agent: "konductor-host" });
   });
 
   test("a permission request round-trips through the native route", () => {

@@ -130,6 +130,8 @@ export type TodoInput = {
   related_asset_ids?: string[];
   feature_item_id?: string | null;
   imminent?: boolean;
+  requires_manual_check?: boolean;
+  check_notes?: string;
 };
 
 export type DecisionFilter = { status?: "open" | "resolved"; feature_item_id?: string };

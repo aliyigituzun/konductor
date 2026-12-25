@@ -25,8 +25,15 @@ export async function runBackendContract(backend: Backend, projectId: string): P
     const update = await call("write_update", { message: "contract hello", subject: "agent", action: "success" });
     const missing = await client.callTool({ name: "write_update", arguments: {} });
     const status = await call("get_current_status");
+    const context = await call("get_project_context");
+    const pack = await call("get_prompt_pack", { id: "no-such-pack" });
     const todo = await call("create_todo", { title: "Ship remote" });
     const closed = await call("update_todo", { id: todo.body.todo.id, status: "done" });
+    const checked = await call("create_todo", { title: "Restyle login", requires_manual_check: true });
+    const checkedDone = await call("update_todo", { id: checked.body.todo.id, status: "done" });
+    const checkedNoNotes = await call("update_todo", { id: checked.body.todo.id, status: "awaiting_check" });
+    const checkedAwaiting = await call("update_todo", { id: checked.body.todo.id, status: "awaiting_check", check_notes: "Look at the login page on mobile." });
+    const checkedUnflag = await call("update_todo", { id: checked.body.todo.id, requires_manual_check: false });
     const decision = await call("create_decision", {
       title: "Pick transport", question: "Which one?", impact: "low", options: [{ title: "Alpha" }, { title: "Beta" }],
     });
@@ -46,9 +53,15 @@ export async function runBackendContract(backend: Backend, projectId: string): P
       update: { error: update.error, success: update.body.success, has_id: typeof update.body.id === "string" },
       missing_message: (missing.content as Array<{ text: string }>)[0]!.text,
       status_project: status.body.status.project.id === projectId,
+      context_keys: Object.keys(context.body).sort(),
+      pack: [pack.error, pack.body.error],
       recent_has_hello: status.body.recent_updates.some((entry: { message: string }) => entry.message === "contract hello"),
       todo: [todo.error, todo.body.todo.id, todo.body.todo.status],
       closed: [closed.error, closed.body.todo.status],
+      manual_check: [
+        checkedDone.error, checkedNoNotes.error, checkedUnflag.error,
+        checkedAwaiting.error, checkedAwaiting.body.todo.status, checkedAwaiting.body.todo.check_notes,
+      ],
       decision: [decision.error, decision.body.decision.options.map((option: { id: string }) => option.id)],
       open_count: open.body.decisions.length,
       resolved: [resolved.error, resolved.body.decision.status, resolved.body.decision.outcome.option_id],

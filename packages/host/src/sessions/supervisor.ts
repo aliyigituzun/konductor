@@ -86,6 +86,7 @@ import {
 import { attachUnsupported, type EnvironmentHandle } from "@konductor/environments";
 import { HostApiError } from "../errors.js";
 import { composePrompt, projectMemoryBlock, repositoriesBlock } from "../prompt.js";
+import { gitPushCommand, parsePushOutput, pushMessage, type PushedRef } from "./git-push.js";
 import type { EnvironmentManager } from "./environments.js";
 import { requireProjectEntry, resolveLaunchPlan, type LaunchPlan, type LaunchRunRequest } from "./launch-plan.js";
 import { primedPrompt, recentText, transcriptSummary } from "./transcript.js";
@@ -195,6 +196,10 @@ export type LiveRun = {
   policy: RunPolicy | null;
   /** Set once a Konductor-enforced limit has stopped the run. */
   limitStopped?: boolean;
+  /** tool_call_id → command of an in-flight `git push`, logged by the host when it succeeds. */
+  pushes: Map<string, string>;
+  /** Who sent the latest operator message; pushes are attributed to them. */
+  promptAuthor: string | null;
 };
 
 export type SupervisorOptions = {
@@ -442,7 +447,7 @@ export class SessionSupervisor {
       ...(todoGit ? { base_ref: todoGit.base } : {}),
       repository_id: plan.repository?.id ?? null,
       env: {},
-    });
+    }, { sessionId });
 
     let selection: Awaited<ReturnType<typeof selectTransport>>;
     try {
@@ -486,6 +491,7 @@ export class SessionSupervisor {
       repoPath, body.prompt, plan.packs, plan.featureItemIds, plan.todoIds, body.decision_id, runId, projectId,
       profile, plan.label, plan.source, mcpEnabled, plan.orchestration, memory, {},
       repositoriesBlock(repoPath, config, plan.repository?.id ?? null),
+      config.agents?.prompt_packs ?? [],
     );
     const brief = extras.brief ?? composed!.text;
     const kickoff: KickoffReport | null = composed?.kickoff ?? null;
@@ -799,6 +805,8 @@ export class SessionSupervisor {
       idleOnStart: driver.kind !== "tmux" && !spec.initial_prompt,
       onEnded: input.onEnded,
       policy: input.policy ?? null,
+      pushes: new Map(),
+      promptAuthor: session.owner_user_id ?? null,
     };
     if (input.structuredKind && driver.kind === "tmux") live.adapterTransport = spec.adapter_transport ?? null;
     if (input.environment) this.options.environments.cancelIdle(input.environment.record.id);
@@ -923,6 +931,15 @@ export class SessionSupervisor {
       if (payload.type === "run.started" && payload.harness_session_id) harnessId = payload.harness_session_id;
       if (payload.type === "status.changed") live.reason = payload.reason;
       if (payload.type === "run.ended") live.ended = payload;
+      if (payload.type === "message.user" && payload.author && payload.author !== "konductor") live.promptAuthor = payload.author;
+      if (payload.type === "tool.started") {
+        const command = gitPushCommand(payload.input);
+        if (command) live.pushes.set(payload.tool_call_id, command);
+      }
+      if (payload.type === "tool.completed" && live.pushes.has(payload.tool_call_id)) {
+        live.pushes.delete(payload.tool_call_id);
+        if (payload.ok) await this.recordPush(live, parsePushOutput(payload.output));
+      }
       live.tracker.apply(payload);
       if (payload.type === "run.started" && live.idleOnStart) live.tracker.apply({ type: "status.changed", status: "idle", reason: null });
     }
@@ -986,6 +1003,35 @@ export class SessionSupervisor {
     }
   }
 
+  /**
+   * Log a successful `git push` from the host, with branch, commits and the person
+   * who prompted the run, so agents need not report progress themselves.
+   */
+  private async recordPush(live: LiveRun, refs: PushedRef[]): Promise<void> {
+    if (refs.length === 0) return;
+    const commits = new Map<string, string[]>();
+    const handle = live.environment?.handle;
+    if (handle) {
+      for (const ref of refs) {
+        const range = ref.from && ref.to ? [`${ref.from}..${ref.to}`] : ["-1", ref.branch];
+        const result = await handle.exec(["git", "log", "--format=%h %s", "-n", "20", ...range], { cwd: handle.workdir, timeoutMs: 5000 }).catch(() => null);
+        if (result?.code === 0) commits.set(ref.branch, result.stdout.split("\n").map((line) => line.trim()).filter(Boolean));
+      }
+    }
+    const run = await readGlobalRunSummary(live.runId).catch(() => null);
+    try {
+      await appendUpdate(live.repoPath, {
+        kind: "brief", subject: "agent", action: "success",
+        message: pushMessage(refs, commits, live.promptAuthor),
+        agent: "konductor-host", run_id: live.runId, profile_id: live.profile.id,
+        feature_item_id: run?.feature_item_id ?? null, source: run?.source,
+      });
+      await incrementRunCounters(live.repoPath, live.runId, { updates: 1 });
+    } catch (error) {
+      process.stderr.write(`[konductor host] could not log push for ${live.runId}: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
+  }
+
   /** The single completion path for every run. */
   private async finalize(live: LiveRun): Promise<void> {
     this.stopScreenPoller(live);
@@ -1025,18 +1071,12 @@ export class SessionSupervisor {
         feature_item_id: updated.feature_item_id, source: updated.source,
         task_state: runStatus === "succeeded" ? "completed" : "failed",
       });
-      let hostUpdates = 1;
+      // Agents write status only when project state changed, so a run without a
+      // status write is normal; it is noted in the run log, not the feed.
       if (runStatus === "succeeded" && updated.status_write_count === 0) {
-        await appendRunLog(live.repoPath, live.runId, `[konductor host] Warning: ${label} exited successfully but did not write a Konductor status snapshot. Dashboard tracking may still be stale.\n`);
-        await appendUpdate(live.repoPath, {
-          kind: "milestone", subject: "agent", action: "success",
-          message: `${label} run ${live.runId} exited successfully but did not write a Konductor status snapshot. Code may have changed while dashboard tracking stayed stale.`,
-          agent: "konductor-host", run_id: live.runId, profile_id: updated.profile_id,
-          feature_item_id: updated.feature_item_id, source: updated.source, task_state: "completed",
-        });
-        hostUpdates += 1;
+        await appendRunLog(live.repoPath, live.runId, `[konductor host] ${label} did not write a Konductor status snapshot.\n`);
       }
-      await incrementRunCounters(live.repoPath, live.runId, { updates: hostUpdates });
+      await incrementRunCounters(live.repoPath, live.runId, { updates: 1 });
     } else if (updated) {
       await appendRunLog(live.repoPath, live.runId, intent === "handoff"
         ? "\n[konductor host] Run handed off.\n"
@@ -1699,7 +1739,7 @@ export class SessionSupervisor {
       pending: new Map(), answeredBy: new Map(), answeredActors: new Map(), messageActors: [], startActor: null, autoPermission: null, endIntent: null, ended: null, done: Promise.resolve(),
       tmux: { handle, lastScreen: "", poller: null, pendingKickoff: null, kickoffDeadline: 0 },
       baseSpec: { session_id: sessionId, manifest, env: {}, model: run.model, provider: run.provider, mcp_servers: {}, permission_mode: "ask", binary: null },
-      afterEnd: null, idleOnStart: false, onEnded: null, policy: run.policy ?? null,
+      afterEnd: null, idleOnStart: false, onEnded: null, policy: run.policy ?? null, pushes: new Map(), promptAuthor: null,
     };
     live.tracker.apply({ type: "status.changed", status: "working", reason: null });
     this.live.set(sessionId, live);

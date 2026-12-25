@@ -158,6 +158,11 @@ export const AgentPolicySettingsSchema = z.object({
   budgets: AgentBudgetSchema.default({}),
   /** Refuse `rule` grants for requests that trace back to a customer review. */
   forbid_rules_for_customer_work: z.boolean().default(true),
+  /**
+   * The project's "allow everything" switch: every action is T0 except the fixed
+   * T3 classes, a rule that explicitly denies (T3), and going over a budget.
+   */
+  allow_everything: z.boolean().default(false),
 });
 
 /** What the policy engine needs to know about one action. */
@@ -201,11 +206,17 @@ export const BUILTIN_ACTION_RULES: readonly AgentPolicyRule[] = [
   { id: "builtin:github-issue-comment", classes: ["external.write"], environment_kinds: [], profile_ids: [], requester_user_ids: [], target: "github:issue.comment:**", min_cost_usd: null, tier: "T1", expiry_hours: null, note: "Progress comments on the linked issue", created_by_approval_id: null },
 ];
 
+/** Classes "allow everything" leaves alone: budgets the project set still hold. */
+export const ALLOW_EVERYTHING_EXCLUDED: readonly ActionClass[] = ["spend.over_budget"];
+
 /** First matching rule wins; the defaults come last. Fixed T3 classes never move. */
 export function classifyAction(policy: AgentPolicySettings | null | undefined, facts: ActionFacts): PolicyVerdict {
   const settings = policy ?? AgentPolicySettingsSchema.parse({});
   if (FIXED_T3_CLASSES.includes(facts.class)) return { tier: "T3", rule_id: null, expiry_hours: settings.expiry_hours };
   const rule = settings.rules.find((candidate) => ruleMatches(candidate, facts));
+  if (settings.allow_everything && !ALLOW_EVERYTHING_EXCLUDED.includes(facts.class) && rule?.tier !== "T3") {
+    return { tier: "T0", rule_id: rule?.id ?? null, expiry_hours: settings.expiry_hours };
+  }
   if (rule) return { tier: rule.tier, rule_id: rule.id, expiry_hours: rule.expiry_hours ?? settings.expiry_hours };
   const builtin = BUILTIN_ACTION_RULES.find((candidate) => ruleMatches(candidate, facts));
   if (builtin) return { tier: builtin.tier, rule_id: null, expiry_hours: settings.expiry_hours };

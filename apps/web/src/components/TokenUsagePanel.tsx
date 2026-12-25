@@ -54,24 +54,24 @@ export function TokenUsagePanel({ telemetry, onReset, sessions = null }: TokenUs
 
   const metrics = telemetry
     ? ([
-        { label: "Input", value: formatN(telemetry.input_tokens), key: "input_tokens" },
-        { label: "Output", value: formatN(telemetry.output_tokens), key: "output_tokens" },
+        { label: "Cost (est.)", value: formatCost(telemetry.cost_usd), key: "cost_usd" },
+        { label: "Fresh input", value: formatN(telemetry.input_tokens), key: "input_tokens" },
         { label: "Cache read", value: formatN(telemetry.cache_read_tokens), key: "cache_read_tokens" },
         { label: "Cache write", value: formatN(telemetry.cache_write_tokens), key: "cache_write_tokens" },
+        { label: "Output", value: formatN(telemetry.output_tokens), key: "output_tokens" },
         { label: "Requests", value: formatN(telemetry.request_count), key: "request_count" },
-        { label: "Cost", value: formatCost(telemetry.cost_usd), key: "cost_usd" },
       ] as const).filter(({ key }) => (telemetry.signal_availability[key] ?? "unavailable") !== "unavailable")
     : [];
 
   const exact = sessions ? exactSessionUsage(sessions) : null;
   const exactMetrics = exact && exact.sessions > 0
     ? [
-      { label: "Input", value: formatN(exact.usage.input_tokens) },
-      { label: "Output", value: formatN(exact.usage.output_tokens) },
+      { label: "Cost (est.)", value: formatCost(exact.usage.cost_usd) },
+      { label: "Fresh input", value: formatN(exact.usage.input_tokens) },
       { label: "Cache read", value: formatN(exact.usage.cache_read_tokens) },
       { label: "Cache write", value: formatN(exact.usage.cache_write_tokens) },
+      { label: "Output", value: formatN(exact.usage.output_tokens) },
       { label: "Sessions", value: formatN(exact.sessions) },
-      ...(exact.usage.cost_usd !== null ? [{ label: "Cost", value: formatCost(exact.usage.cost_usd) }] : []),
     ]
     : [];
   // With a session API, telemetry only sees terminal runs: whatever it reports is an estimate.

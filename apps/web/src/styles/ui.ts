@@ -38,6 +38,8 @@ export function itemStatusColor(status: string): string {
       return "var(--success)";
     case "needs_revision":
       return "var(--warning)";
+    case "awaiting_check":
+      return "var(--accent)";
     case "blocked":
       return "var(--danger)";
     default:

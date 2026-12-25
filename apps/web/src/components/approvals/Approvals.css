@@ -21,6 +21,7 @@
 .apr__tag--warning { background: var(--warning-bg); color: var(--warning); }
 
 .apr__policy { display: grid; gap: 14px; }
+.apr__allow-all { display: grid; gap: 4px; padding-bottom: 12px; border-bottom: 1px solid var(--border-subtle); }
 .apr__grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); }
 .apr__rules td { vertical-align: middle; }
 .apr__rules .k-select { width: auto; min-height: 28px; }

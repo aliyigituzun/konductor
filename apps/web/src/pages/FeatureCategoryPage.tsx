@@ -33,8 +33,9 @@ import { describeError } from "../lib/errors.js";
 
 type ViewMode = "list" | "tree";
 
-function firstPromptPackIds(config: KonductorConfig | null): string[] {
-  return (config?.agents?.prompt_packs ?? []).slice(0, 1).map((pack) => pack.id);
+/** No pack is preselected: the host preamble is the standing instruction. */
+function firstPromptPackIds(_config: KonductorConfig | null): string[] {
+  return [];
 }
 
 export function FeatureCategoryPage() {

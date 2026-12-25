@@ -5,11 +5,11 @@ import { AppContext } from "../AppContext.js";
 import { fetchAssetWorkspace, fetchConfiguration, formatApiError, saveConfigurationUserTodoPins, saveMyTodoPins, type CreateTodoPayload } from "../lib/registry.js";
 import { isAssetRequest, linkedPhaseIds } from "../lib/featureFilters.js";
 import { useAuth } from "../AuthContext.js";
-import type { AgentProfile, AssetBucket, AuthUser, FeatureItemStatus, KonductorConfig, ManagedAsset, RunSummary, StatusSnapshot, TodoItem } from "../lib/types.js";
+import type { AgentProfile, AssetBucket, AuthUser, TodoStatus, KonductorConfig, ManagedAsset, RunSummary, StatusSnapshot, TodoItem } from "../lib/types.js";
 import { ContextPickerField } from "./agents/ContextPickerField.js";
 import { EditTodoDialog } from "./EditTodoDialog.js";
 import "./Todos.css";
-import { ItemStatusOptions } from "./ItemStatusOptions.js";
+import { TODO_STATUSES, StatusSelect } from "./StatusSelect.js";
 import { ChevronRightIcon, ItemStatusIcon } from "./icons.js";
 import { ErrorNotice } from "./ErrorNotice.js";
 
@@ -24,7 +24,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
   snap: StatusSnapshot | null;
   config: KonductorConfig | null;
   onCreate: (payload: CreateTodoPayload) => Promise<{ todo_id: string; feature_item_id: string | null }>;
-  onUpdate: (todoId: string, payload: { title?: string; description?: string; status?: FeatureItemStatus; related_feature_item_ids?: string[]; related_phase_ids?: string[]; related_asset_ids?: string[]; imminent?: boolean }) => Promise<void>;
+  onUpdate: (todoId: string, payload: { title?: string; description?: string; status?: TodoStatus; related_feature_item_ids?: string[]; related_phase_ids?: string[]; related_asset_ids?: string[]; imminent?: boolean; requires_manual_check?: boolean; check_notes?: string }) => Promise<void>;
   /** Null when the launch waits for approval first. */
   onStartRun: (payload: { todo_id: string; profile_id: string; prompt_packs: string[]; prompt: string }) => Promise<RunSummary | null>;
 }) {
@@ -39,12 +39,13 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
   const openRequestCount = allTodos.filter((todo) => isAssetRequest(todo) && todo.status !== "done").length;
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [status, setStatus] = useState<FeatureItemStatus>("todo");
+  const [status, setStatus] = useState<TodoStatus>("todo");
   const [relatedFeatureIds, setRelatedFeatureIds] = useState<string[]>([]);
   const [relatedAssetIds, setRelatedAssetIds] = useState<string[]>([]);
   const [assets, setAssets] = useState<ManagedAsset[]>([]);
   const [buckets, setBuckets] = useState<AssetBucket[]>([]);
   const [imminent, setImminent] = useState(false);
+  const [requiresCheck, setRequiresCheck] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedTodoId, setSelectedTodoId] = useState<string | null>(null);
@@ -132,6 +133,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
         ...(description.trim() ? { description: description.trim() } : {}),
         status,
         imminent,
+        requires_manual_check: requiresCheck,
         related_feature_item_ids: relatedFeatureIds,
         related_asset_ids: relatedAssetIds,
         creates_feature: false,
@@ -140,6 +142,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
       setDescription("");
       setStatus("todo");
       setImminent(false);
+      setRequiresCheck(false);
       setRelatedFeatureIds([]);
       setRelatedAssetIds([]);
     } catch (caught) {
@@ -177,7 +180,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
       const run = await onStartRun({
         todo_id: selectedTodo.id,
         profile_id: agentProfileId,
-        prompt_packs: packs.slice(0, 1).map((pack) => pack.id),
+        prompt_packs: [],
         prompt: agentPrompt,
       });
       setAgentPrompt("");
@@ -222,9 +225,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
                     </button>
                     <div className="td__todo-actions">
                       <button type="button" className="k-btn k-btn--ghost k-btn--sm" onClick={() => setEditingTodoId(todo.id)}>Edit</button>
-                      <select aria-label={`${todo.title} status`} className="k-select td__status" value={todo.status} onChange={(event) => { void onUpdate(todo.id, { status: event.target.value as FeatureItemStatus }); }}>
-                        <ItemStatusOptions />
-                      </select>
+                      <StatusSelect aria-label={`${todo.title} status`} className="td__status" value={todo.status} options={TODO_STATUSES} onChange={(status) => { void onUpdate(todo.id, { status }); }} />
                     </div>
                   </article>
                 )) : <p className="k-empty td__empty">{view === "work" ? "No to-dos here." : "No asset requests here."}</p>}
@@ -236,6 +237,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
           <section className="k-section"><div className="k-section__header">Start agent</div><div className="k-section__body td__form">
             {!selectedTodo ? <p className="k-empty" style={{ padding: 0 }}>Select a to-do on the left.</p> : <>
               <div className="td__selected"><ItemStatusIcon status={selectedTodo.status} /><strong>{selectedTodo.title}</strong></div>
+              {selectedTodo.requires_manual_check ? <p className="k-note">{selectedTodo.check_notes ? `To check: ${selectedTodo.check_notes}` : "Needs a manual check before it is done."}</p> : null}
               {/* An empty update reloads the project, picking up the branch the panel just started. */}
               {config?.github?.repo ? <TodoGitPanel projectId={projectId} todo={selectedTodo} onChanged={() => void onUpdate(selectedTodo.id, {})} /> : null}
               <div className="k-field"><label className="k-label" htmlFor="td-agent-profile">Profile</label><select id="td-agent-profile" className="k-select" value={agentProfileId} onChange={(event) => setAgentProfileId(event.target.value)}>{profiles.map((profile) => <option key={profile.id} value={profile.id}>{profile.title}</option>)}</select></div>
@@ -250,7 +252,7 @@ export function TodosPanel({ projectId, snap, config, onCreate, onUpdate, onStar
             <form className="k-section__body td__form" onSubmit={(event) => { void create(event); }}>
               <div className="k-field"><label className="k-label" htmlFor="td-title">Title</label><input id="td-title" className="k-input" value={title} onChange={(event) => setTitle(event.target.value)} placeholder="What needs attention?" /></div>
               <div className="k-field"><label className="k-label" htmlFor="td-description">Description</label><textarea id="td-description" className="k-textarea" value={description} onChange={(event) => setDescription(event.target.value)} placeholder="Optional context" /></div>
-              <div className="td__form-grid"><div className="k-field"><label className="k-label" htmlFor="td-status">Status</label><select id="td-status" className="k-select" value={status} onChange={(event) => setStatus(event.target.value as FeatureItemStatus)}><ItemStatusOptions /></select></div><label className="td__check"><input type="checkbox" checked={imminent} onChange={(event) => setImminent(event.target.checked)} /> Imminent</label></div>
+              <div className="td__form-grid"><div className="k-field"><label className="k-label" htmlFor="td-status">Status</label><StatusSelect id="td-status" value={status} options={TODO_STATUSES} onChange={setStatus} /></div><label className="td__check"><input type="checkbox" checked={imminent} onChange={(event) => setImminent(event.target.checked)} /> Imminent</label><label className="td__check"><input type="checkbox" checked={requiresCheck} onChange={(event) => setRequiresCheck(event.target.checked)} /> Needs a manual check</label></div>
               <ContextPickerField label="Related features" addLabel="Add feature" searchLabel="Search features" options={features.map((feature) => ({ id: feature.id, title: feature.title, detail: `${feature.category} · ${feature.status}` }))} selected={relatedFeatureIds} onChange={setRelatedFeatureIds} />
               <ContextPickerField label="Related assets" addLabel="Add asset" searchLabel="Search assets" options={assets.map((asset) => { const bucket = buckets.find((entry) => entry.id === asset.bucket_id); return { id: asset.id, title: asset.name, ...(bucket ? { detail: bucket.title } : {}) }; })} selected={relatedAssetIds} onChange={setRelatedAssetIds} />
               <ErrorNotice error={error} />

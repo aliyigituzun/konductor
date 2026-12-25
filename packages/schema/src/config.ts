@@ -12,8 +12,11 @@ import { ProfileContextSchema, ProfileLimitsSchema, ReasoningEffortSchema } from
 export const PromptPackSchema = z.object({
   id: z.string(),
   title: z.string(),
+  /** One line saying when the pack applies; listed in the brief so an agent can load it with get_prompt_pack. */
+  description: z.string().optional(),
   instructions: z.string(),
   file_refs: z.array(z.string()).default([]),
+  /** Legacy: no longer added to the brief. */
   mcp_reminder: z.string().nullable().optional(),
 });
 

@@ -1,0 +1,208 @@
+syntax = "proto3";
+
+package orch.fleet.v1;
+
+import "google/protobuf/timestamp.proto";
+import "orch/fleet/v1/events.proto";
+import "orch/fleet/v1/identity.proto";
+import "orch/fleet/v1/node.proto";
+import "orch/fleet/v1/task.proto";
+
+// The ruler's API. Nodes, the CLI, the desktop app and Konductor all use it.
+service Ruler {
+  // ---- identity
+  rpc CreateJoinToken(CreateJoinTokenRequest) returns (JoinToken);
+  rpc Join(JoinRequest) returns (JoinResponse);
+  rpc RevokeNode(RevokeNodeRequest) returns (Node);
+
+  // ---- nodes
+  // A node's live link to the ruler: it reports, the ruler dispatches.
+  rpc Attach(stream NodeReport) returns (stream RulerCommand);
+  rpc ListNodes(ListNodesRequest) returns (ListNodesResponse);
+  rpc GetNode(GetNodeRequest) returns (Node);
+  rpc SetRole(SetRoleRequest) returns (Node);
+  rpc Drain(DrainRequest) returns (Node);
+  // Machines on the tailnet that have not joined. Never installs anything.
+  rpc Discover(DiscoverRequest) returns (DiscoverResponse);
+
+  // ---- tasks
+  rpc SubmitTask(SubmitTaskRequest) returns (Task);
+  rpc GetTask(GetTaskRequest) returns (Task);
+  rpc Place(PlaceRequest) returns (Task);
+  rpc CancelTask(CancelTaskRequest) returns (Task);
+  rpc PauseTask(PauseTaskRequest) returns (Task);
+
+  // ---- processes in a workspace
+  // Run a process in a running task's folder on its node, with stdin, stdout and
+  // stderr streamed through the ruler. The first input must be `start`. This is
+  // how a client with its own agent transports (Konductor) uses a fleet machine
+  // as an environment: it submits a `workspace` task, then starts its harness here.
+  // Closing the stream kills the process.
+  rpc Process(stream ProcessInput) returns (stream ProcessOutput);
+
+  // ---- the event log
+  // Live: follow from now. Replay: give `from` (and `to`) to read history.
+  rpc Trace(TraceRequest) returns (stream FleetEvent);
+
+  // ---- agent tools (also served over MCP by the ruler)
+  rpc FleetStatus(FleetStatusRequest) returns (FleetStatusResponse);
+}
+
+message CreateJoinTokenRequest {
+  Role role = 1;
+  uint32 yield_grace_seconds = 2;
+  // Default 3600.
+  uint32 ttl_seconds = 3;
+}
+
+// What a node sends on its Attach stream.
+message NodeReport {
+  oneof report {
+    Heartbeat heartbeat = 1;
+    Presence presence = 2;
+    MachineProfile profile = 3;
+    TaskUpdate task_update = 4;
+    SessionEvents session_events = 5;
+    ProcessReport process = 6;
+  }
+}
+
+message Heartbeat {
+  string node_id = 1;
+  google.protobuf.Timestamp time = 2;
+  double load = 3;
+}
+
+message TaskUpdate {
+  string task_id = 1;
+  TaskState state = 2;
+  string message = 3;
+  // The task's folder on the node, once it is running.
+  string workdir = 4;
+}
+
+// Normalized agent session events, relayed to the client that owns the task.
+message SessionEvents {
+  string task_id = 1;
+  // Konductor's SessionEventPayload objects, as JSON, one per event.
+  repeated string payloads_json = 2;
+}
+
+// What the ruler sends down a node's Attach stream.
+message RulerCommand {
+  oneof command {
+    StartTask start = 1;
+    StopTask stop = 2;
+    CheckpointTask checkpoint = 3;
+    SetRoleRequest set_role = 4;
+    DrainRequest drain = 5;
+    SendMessage send = 6;
+    ProcessCommand process = 7;
+  }
+}
+
+message StartTask { Task task = 1; }
+message StopTask { string task_id = 1; string reason = 2; }
+// Checkpoint and leave within the grace period (a shared machine yielding).
+message CheckpointTask { string task_id = 1; uint32 grace_seconds = 2; }
+// A follow-up message to a running session.
+message SendMessage { string task_id = 1; string text = 2; }
+
+// ---- processes
+
+message ProcessInput {
+  oneof input {
+    ProcessStart start = 1;
+    bytes stdin = 2;
+    // End of stdin.
+    bool close_stdin = 3;
+    // TERM, INT or KILL.
+    string signal = 4;
+  }
+}
+
+message ProcessStart {
+  // A running task; its harness must be `workspace`.
+  string task_id = 1;
+  repeated string argv = 2;
+  // Relative to the task's folder; empty is the folder itself.
+  string cwd = 3;
+  // Added to the node's environment.
+  map<string, string> env = 4;
+}
+
+message ProcessOutput {
+  oneof output {
+    ProcessStarted started = 1;
+    bytes stdout = 2;
+    bytes stderr = 3;
+    // Always the last message.
+    ProcessExited exited = 4;
+  }
+}
+
+message ProcessStarted {
+  string process_id = 1;
+  uint32 pid = 2;
+}
+
+message ProcessExited {
+  // Unset when killed by a signal or never started.
+  optional int32 code = 1;
+  // Why it never started or was lost: PROCESS_START_FAILED, NODE_OFFLINE, ...
+  string error = 2;
+}
+
+// Ruler to node: one process's input, by the id the ruler gave it.
+message ProcessCommand {
+  string process_id = 1;
+  ProcessInput input = 2;
+}
+
+// Node to ruler: one process's output.
+message ProcessReport {
+  string process_id = 1;
+  ProcessOutput output = 2;
+}
+
+message ListNodesRequest {
+  bool include_offline = 1;
+}
+message ListNodesResponse { repeated Node nodes = 1; }
+message GetNodeRequest { string node_id = 1; }
+message SetRoleRequest {
+  string node_id = 1;
+  Role role = 2;
+  // Required when switching to ROLE_SHARED.
+  uint32 yield_grace_seconds = 3;
+}
+message DrainRequest { string node_id = 1; bool undrain = 2; }
+message DiscoverRequest {}
+message DiscoverResponse { repeated ProposedMachine machines = 1; }
+
+message SubmitTaskRequest { Task task = 1; }
+message GetTaskRequest { string task_id = 1; }
+message PlaceRequest { string task_id = 1; string node_id = 2; }
+message CancelTaskRequest { string task_id = 1; string reason = 2; }
+message PauseTaskRequest { string task_id = 1; }
+
+message TraceRequest {
+  EventFilter filter = 1;
+  // Unset `from` follows live from now.
+  google.protobuf.Timestamp from = 2;
+  google.protobuf.Timestamp to = 3;
+  // Keep streaming new events after history.
+  bool follow = 4;
+}
+
+message FleetStatusRequest {}
+message FleetStatusResponse {
+  uint32 nodes_online = 1;
+  uint32 nodes_total = 2;
+  uint32 tasks_running = 3;
+  uint32 tasks_queued = 4;
+  // Managed-agent spend this month and the budget, USD.
+  double managed_spend_usd = 5;
+  double managed_budget_usd = 6;
+  repeated Node nodes = 7;
+}

@@ -1,5 +1,5 @@
 import { AssetBucketColorSchema, AssetManagerConfigSchema, AssetMetadataSchema } from "@konductor/schema";
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { resolve, sep } from "node:path";
 import {
   addAssetVariation,
@@ -99,7 +99,7 @@ export function registerAssetRoutes(router: Router): void {
     return json({ settings: parsed.data, library: await readAssetLibrary(entry.repo_path) });
   });
 
-  router.get("/api/project/:id/assets/items/:assetId/variations/:variationId/content", async ({ params }) => {
+  router.get("/api/project/:id/assets/items/:assetId/variations/:variationId/content", async ({ params, request }) => {
     const entry = await requireProject(params["id"]!);
     const library = await readAssetLibrary(entry.repo_path);
     const asset = library.assets.find((item) => item.id === params["assetId"]!);
@@ -113,12 +113,7 @@ export function registerAssetRoutes(router: Router): void {
       throw new ApiError("Asset variation is outside managed storage.", { status: 400, code: "ASSET_STORAGE_INVALID" });
     }
     try {
-      return new Response(await readFile(filePath), {
-        headers: {
-          "Content-Type": variation.media_type,
-          "Cache-Control": "no-store",
-        },
-      });
+      return serveVariationContent(request, filePath, variation.media_type, variation.content_hash);
     } catch {
       throw new ApiError("Asset file is no longer available.", { status: 404, code: "ASSET_FILE_MISSING" });
     }
@@ -371,4 +366,43 @@ export function registerAssetRoutes(router: Router): void {
       }
     },
   );
+}
+
+/**
+ * Serves stored asset bytes with byte-range support and hash-based revalidation.
+ * Video and audio elements stream and seek through `Range` requests (Safari will
+ * not play media at all without them), and the ETag lets thumbnails, the side
+ * panel and loops reuse the cached file instead of downloading it again.
+ */
+async function serveVariationContent(request: Request, filePath: string, mediaType: string, contentHash: string): Promise<Response> {
+  const size = (await stat(filePath)).size;
+  const etag = `"${contentHash}"`;
+  const headers: Record<string, string> = {
+    "Content-Type": mediaType,
+    "Cache-Control": "private, no-cache",
+    "Accept-Ranges": "bytes",
+    ETag: etag,
+  };
+  if (request.headers.get("If-None-Match") === etag) return new Response(null, { status: 304, headers });
+  const range = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("Range")?.trim() ?? "");
+  if (range && (range[1] || range[2])) {
+    let start: number;
+    let end: number;
+    if (range[1]) {
+      start = Number(range[1]);
+      end = range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+    } else {
+      start = Math.max(0, size - Number(range[2]));
+      end = size - 1;
+    }
+    if (start >= size || start > end) {
+      return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
+    }
+    const body = Bun.file(filePath).slice(start, end + 1);
+    return new Response(body, {
+      status: 206,
+      headers: { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(end - start + 1) },
+    });
+  }
+  return new Response(await readFile(filePath), { headers: { ...headers, "Content-Length": String(size) } });
 }

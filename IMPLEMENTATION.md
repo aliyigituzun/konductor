@@ -381,14 +381,29 @@ CLI (`konductor agent start`), and consolidation. For each launch it:
 1. resolves the profile, adapter, provider/model, selected to-dos and features,
    prompt packs, decision hand-off, and orchestration exactly as v1 did
    (`launch-plan.ts`; same validation codes). To-dos lead the brief; features are
-   context. Every brief also carries a "Project Memory" block (below);
+   context. Every brief also carries a "Project Memory" block (below). The brief
+   opens with one short preamble (`preamble` in `packages/host/src/prompt.ts`): the
+   brief already holds the selected work, so the agent uses Konductor tools only for
+   what is missing, records state changes with `update_todo`/`write_status`, and
+   writes no progress reports. There are no task types. Prompt packs are optional:
+   a run gets one only when it is picked at launch; the others are listed by id and
+   `description` so the agent can load one with `get_prompt_pack`. The pack once
+   seeded into every project (`konductor-default`) is dropped from configs, and a
+   pack's legacy `mcp_reminder` is not added to the brief;
 2. picks the environment kind: launch request, else profile `environment`, else the
    instance's `default_environment` once the instance is configured, else
    `worktree` when the request or profile asks for one, else `local`. Remote kinds
-   (`e2b`, `daytona`, `modal`, `managed`) are refused with `PUBLIC_URL_REQUIRED`
+   (`e2b`, `daytona`, `modal`, `managed`, `fleet`) are refused with `PUBLIC_URL_REQUIRED`
    when the instance has no `public_url`;
 3. provisions the environment through `@konductor/environments` and persists its
-   record (`environments.ts`);
+   record (`environments.ts`). A `fleet` environment is a `workspace` task on the
+   orchestrator's ruler (settings `environments.fleet`: ruler URL and the folder
+   `orch-ruler operator` wrote). The ruler places it on a machine, which checks the
+   branch out and holds it; the transport's harness then runs there through
+   `Ruler.Process`, stdio streamed through the ruler. The task carries the session
+   id, so fleet events share the session's trace. The protocol is the
+   orchestrator's spec, copied into `packages/environments/fleet-spec` by
+   `scripts/sync-fleet-spec.sh`;
 4. selects the transport: launch request or profile pin, else the manifest's
    structured transports in order, else `tmux`. `managed` environments always use
    `managed_agents`;
@@ -400,8 +415,26 @@ CLI (`konductor agent start`), and consolidation. For each launch it:
 6. starts the transport and pumps its events into the log in small batches
    (consecutive text deltas of one message coalesced), folding them into session
    status and the run's `agent_status` (`StatusTracker`). `run.ended` finalizes the
-   run (status, exit code, `ended_at`, milestones, the "succeeded but never wrote
-   status" warning) and leaves the session `done`, `failed`, or `suspended`.
+   run (status, exit code, `ended_at`, milestones; a run without a status write is
+   noted in the run log only) and leaves the session `done`, `failed`, or
+   `suspended`. A successful `git push` tool call (any tool whose input `command`
+   runs `git push`) is logged to the update feed by the host with the pushed
+   branches, their commits, and the user who sent the latest message
+   (`sessions/git-push.ts`). tmux runs emit no tool events, so their pushes are not
+   logged yet.
+
+The Claude Agent SDK transport isolates runs from the machine owner's setup:
+`settingSources: ["project"]` (the repo's `.claude/settings.json` and CLAUDE.md
+only) with `strictMcpConfig: true` (only the MCP servers Konductor passes), and
+`CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`. API-key runs (`ANTHROPIC_API_KEY` set) in
+`ask` permission mode get `CLAUDE_CODE_PROMPT_CACHE_TTL=1h`, since an approval wait
+often outlasts the default 5-minute cache. Explicit values in the environment win.
+Codex and ACP isolation is not yet checked.
+
+`get_project_context` returns only what a brief lacks: project id/name, run
+context, important paths, open decisions (summaries), pack ids with descriptions,
+and asset access. It carries no config and no pack text, since tool results stay in
+the conversation and every later request reads them again.
 
 tmux remains a transport: adapters without a structured transport, a profile
 pinned to `tmux`, and takeovers run in a pane. That path keeps v1's isolated harness
@@ -452,11 +485,15 @@ body, `--effort`/`--max-budget`/`--max-turns` on the CLI); resumes use the profi
   models.dev catalog. `adapterCatalog` serves that list in place of the manifest's
   `models`, reduced to models with text output and tool calls, newest first, with
   `models_source` saying where it came from (`packages/agents/src/models/catalog.ts`).
-  The reduced copy is cached in `<KONDUCTOR_HOME>/cache/models.json` for 12 hours and
+  The reduced copy is cached in `<KONDUCTOR_HOME>/cache/model-catalog.json` for 12 hours and
   refreshed behind the request; offline, the manifest's list stands.
   `KONDUCTOR_MODEL_CATALOG_URL` points elsewhere or turns it `off`.
   `GET /api/project/:id/provider-connections/:connectionId/models` asks a connection's
-  own endpoint, using only the key saved for that connection. Lists never restrict: a
+  own endpoint, using only the key saved for that connection, and keeps what an agent
+  can run (`packages/agents/src/models/connection.ts`). A manifest provider narrows its
+  list to what the harness runs with `models_match` and `hide_deprecated`, and names the
+  provider's usual base URL as `endpoint`. Pi's providers that models.dev does not cover
+  are copied from Pi's own data in `packages/agents/src/adapters/pi-models.ts`. Lists never restrict: a
   profile may name any id, and the dashboard marks ids the list does not know.
 - **Model in use.** `session.model` is what was asked for; `session.reported_model` is
   what the harness says it runs (`model.reported` events from the Claude, Codex and ACP
@@ -579,7 +616,9 @@ writes), T1 answered by the requester or a steerer (`harness.prompt`,
 `secrets.read`, which no rule can lower). A project's `agent_policy` in
 `konductor.config.json` holds ordered rules (classes, environment kinds, profiles,
 requesters, a target glob, a minimum cost, tier, per-rule expiry); the first match
-wins (`classifyAction`). Harness permission prompts are classified from the tool
+wins (`classifyAction`). `agent_policy.allow_everything` (asked during `konductor
+init`, toggled under Approvals → Policy) makes every class T0 except the fixed T3
+classes, a matching rule set to T3, and `spend.over_budget`. Harness permission prompts are classified from the tool
 call (`packages/host/src/approvals/classify.ts`): git pushes by branch, `gh pr
 create`, network tools, reads of Konductor secrets; anything else is sandbox work
 in an isolated environment and a harness prompt on the server's own checkout.
@@ -621,7 +660,7 @@ branch from the session view (`POST /api/sessions/:id/push`), bound the same way
 protected branches are refused.
 
 **Environments, budgets, and launches.** Members launch only isolated
-environments (`docker`, `e2b`, `daytona`, `modal`, `managed`); `local` and
+environments (`docker`, `e2b`, `daytona`, `modal`, `managed`, `fleet`); `local` and
 `worktree` on a server need an administrator or `agents.remote.host_environments`
 plus an `environment.host` approval. `permission_mode: bypass` is refused outside
 isolated environments. A launch that picks another provider or model than its
@@ -699,6 +738,13 @@ their own branch. PR and CI events set to-do status:
 | Branch deleted with no PR | `todo` | Branch removed |
 
 A to-do marked done any other way shows Done (reported).
+
+**Manual checks.** A to-do with `requires_manual_check` needs a person to verify the
+result. Agents may set the flag but not clear it, and the MCP server refuses `done`
+for such a to-do: the agent finishes at `awaiting_check` with `check_notes` saying
+what to verify, and a person closes it from the dashboard. A merged PR moves a
+flagged to-do to `awaiting_check` rather than `done`, unless a person has already
+closed it. Features have no `awaiting_check`.
 
 **Pushing as the requester.** After approval, the host stamps every unpushed
 commit in the environment with the requester as author (GitHub no-reply address)

@@ -107,6 +107,8 @@ out.launch = {
   agent_status: (await store.readGlobalRunSummary(run.id))?.agent_status,
   brief_has_memory_hint: sdk.started[0]!.spec.initial_prompt?.includes("hello") ?? false,
   konductor_env: sdk.started[0]!.spec.env["KONDUCTOR_SESSION_ID"] === session.id,
+  brief_preamble: sdk.started[0]!.spec.initial_prompt?.startsWith("You are working inside Konductor") ?? false,
+  brief_no_pack: !(sdk.started[0]!.spec.initial_prompt?.includes("## Prompt Pack") ?? true),
 };
 
 // ---- permission round-trip through the native route ----
@@ -275,6 +277,34 @@ out.finalize = {
   delete uncapped.agents!.max_concurrent_sessions;
   await store.writeConfig(repo, uncapped);
 }
+
+// ---- a successful git push in a tool call is logged by the host ----
+const git = async (...args: string[]) => {
+  const proc = Bun.spawn(["git", "-C", repo, "-c", "user.email=t@e.com", "-c", "user.name=t", ...args], { stdout: "pipe", stderr: "ignore" });
+  const text = await new Response(proc.stdout).text();
+  await proc.exited;
+  return text.trim();
+};
+const before = await git("rev-parse", "--short", "HEAD");
+await git("commit", "-q", "--allow-empty", "-m", "Fix login");
+const after = await git("rev-parse", "--short", "HEAD");
+const pushing = await supervisor.launch("demo", { prompt: "push it" });
+await until(async () => (await status(pushing.session.id)) === "idle", "push session idle");
+await supervisor.send(pushing.session.id, "please push", "carol");
+await until(async () => (await status(pushing.session.id)) === "idle", "idle after message");
+const pusher = sdk.started.at(-1)!;
+pusher.push({ type: "tool.started", tool_call_id: "push-1", name: "Bash", input: { command: "git push origin main" }, paths: [] });
+pusher.push({ type: "tool.completed", tool_call_id: "push-1", name: "Bash", ok: true, output: `To example.com:demo.git\n   ${before}..${after}  main -> main\n`, blob_ref: null });
+pusher.push({ type: "tool.started", tool_call_id: "push-2", name: "Bash", input: { command: "git push origin stale" }, paths: [] });
+pusher.push({ type: "tool.completed", tool_call_id: "push-2", name: "Bash", ok: false, output: " ! [rejected]  stale -> stale", blob_ref: null });
+const pushedLine = async () => (await store.readUpdates(repo)).find((entry) => entry.run_id === pushing.run.id && entry.message.startsWith("Pushed"));
+await until(async () => Boolean(await pushedLine()), "push logged");
+const pushUpdates = (await store.readUpdates(repo)).filter((entry) => entry.run_id === pushing.run.id && entry.message.startsWith("Pushed"));
+out.push = {
+  count: pushUpdates.length,
+  message: pushUpdates[0]?.message.replace(before, "OLD").replaceAll(after, "NEW"),
+  agent: pushUpdates[0]?.agent,
+};
 
 // ---- remote kinds need a public URL ----
 try {

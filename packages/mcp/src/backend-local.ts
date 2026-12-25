@@ -4,6 +4,9 @@ import {
   type MemorySearch,
   type MemoryWrite,
   StatusSnapshotSchema,
+  TODO_STATUSES,
+  type TodoItem,
+  type TodoStatus,
   UpdateActionSchema,
   UpdateSubjectSchema,
   type KonductorConfig,
@@ -87,8 +90,26 @@ import {
   type WriteUpdateInput,
 } from "./types.js";
 
-const TODO_STATUSES = ["todo", "needs_revision", "blocked", "done"] as const;
-type TodoStatus = (typeof TODO_STATUSES)[number];
+const STATUS_ERROR = `status must be ${TODO_STATUSES.join(", ")}`;
+
+/**
+ * Agents may flag a to-do for a manual check but never clear the flag, and a
+ * flagged to-do is closed by a human: the agent stops at `awaiting_check`, saying
+ * what to verify. The errors are the guidance, so they name the way forward.
+ */
+function manualCheckError(a: TodoInput, existing: TodoItem | null): string | null {
+  if (a.requires_manual_check === false && existing?.requires_manual_check) {
+    return "Only a person can drop the manual check from this to-do.";
+  }
+  const flagged = a.requires_manual_check ?? existing?.requires_manual_check ?? false;
+  if (a.status === "done" && flagged) {
+    return "This to-do needs a manual check: set status awaiting_check with check_notes saying what a person should verify. A person closes it.";
+  }
+  if (a.status === "awaiting_check" && !(a.check_notes?.trim() || existing?.check_notes)) {
+    return "awaiting_check needs check_notes saying what a person should verify.";
+  }
+  return null;
+}
 
 function message(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -116,6 +137,8 @@ async function asToolError<T>(work: () => Promise<T>): Promise<T> {
 function invalidTodoFields(a: TodoInput): boolean {
   return (a.description !== undefined && typeof a.description !== "string")
     || (a.imminent !== undefined && typeof a.imminent !== "boolean")
+    || (a.requires_manual_check !== undefined && typeof a.requires_manual_check !== "boolean")
+    || (a.check_notes !== undefined && typeof a.check_notes !== "string")
     || (a.feature_item_id !== undefined && a.feature_item_id !== null && typeof a.feature_item_id !== "string")
     || [a.related_feature_item_ids, a.related_phase_ids, a.related_asset_ids]
       .some((ids) => ids !== undefined && (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")));
@@ -413,34 +436,29 @@ export class LocalBackend implements Backend {
     return { status: snap, recent_updates: allUpdates.slice(-20) };
   }
 
+  /**
+   * Only what a run brief lacks. The brief already carries the selected to-dos,
+   * features and their decisions; config and pack text are left out because every
+   * later request in the session would read them again.
+   */
   async getProjectContext(ctx: CallContext): Promise<Record<string, unknown>> {
     const cwd = this.cwd;
-    const [config, snap, access] = await Promise.all([
+    const [config, access, decisions] = await Promise.all([
       readConfig(cwd),
-      readStatus(cwd),
       this.assetAccess(ctx.identity, true),
+      listDecisions(cwd),
     ]);
     const assetContext = access.allowed
       ? await readAgentAssetContext(cwd)
       : { enabled: false, reason: access.reason };
-    const features = snap?.features
-      ?.flatMap((category) => category.items.map((item) => ({ category_id: category.id, category_title: category.title, ...item })))
-      .filter((item) => ctx.run.feature_item_ids.includes(item.id)) ?? [];
-    const feature = features[0] ?? null;
-    const todos = snap?.todos?.filter((todo) => ctx.run.todo_ids.includes(todo.id)) ?? [];
-    const decisions = await listDecisions(cwd);
     return {
-      config,
+      project: { id: config?.project_id ?? null, name: config?.project_name ?? null, default_branch: config?.default_branch ?? null },
       run_context: ctx.run,
       important_paths: importantProjectPaths(cwd),
-      available_prompt_packs: config?.agents?.prompt_packs ?? [],
-      selected_todos: todos,
-      selected_feature: feature,
-      selected_features: features,
-      open_decisions: decisions.filter((decision) => decision.status === "open"),
-      feature_decisions: feature
-        ? decisions.filter((decision) => decision.feature_item_ids.includes(feature.id))
-        : [],
+      open_decisions: decisions
+        .filter((decision) => decision.status === "open")
+        .map((decision) => ({ id: decision.id, title: decision.title, question: decision.question, feature_item_ids: decision.feature_item_ids })),
+      prompt_packs: (config?.agents?.prompt_packs ?? []).map((pack) => ({ id: pack.id, title: pack.title, description: pack.description ?? null })),
       asset_context: assetContext,
     };
   }
@@ -571,9 +589,11 @@ export class LocalBackend implements Backend {
   async createTodo(a: TodoInput, ctx: CallContext): Promise<unknown> {
     if (!a.title?.trim()) throw new ToolError({ error: "title is required" });
     if (a.status !== undefined && !TODO_STATUSES.includes(a.status as TodoStatus)) {
-      throw new ToolError({ error: "status must be todo, needs_revision, blocked, or done" });
+      throw new ToolError({ error: STATUS_ERROR });
     }
     if (invalidTodoFields(a)) throw new ToolError({ error: "To-do fields are invalid" });
+    const checkError = manualCheckError(a, null);
+    if (checkError) throw new ToolError({ error: checkError });
     const title = a.title.trim();
     return asToolError(async () => {
       const todo = await createTodo(this.cwd, {
@@ -585,6 +605,9 @@ export class LocalBackend implements Backend {
         feature_item_id: a.feature_item_id ?? null,
         creates_feature: false,
         imminent: a.imminent ?? false,
+        // Waiting on a check implies the to-do needs one.
+        requires_manual_check: a.requires_manual_check === true || a.status === "awaiting_check",
+        ...(a.check_notes?.trim() ? { check_notes: a.check_notes.trim() } : {}),
         ...(a.description?.trim() ? { description: a.description.trim() } : {}),
       });
       await appendUpdate(this.cwd, {
@@ -607,11 +630,13 @@ export class LocalBackend implements Backend {
     if (!id.trim()) throw new ToolError({ error: "id is required" });
     if (a.title !== undefined && !a.title.trim()) throw new ToolError({ error: "title cannot be empty" });
     if (a.status !== undefined && !TODO_STATUSES.includes(a.status as TodoStatus)) {
-      throw new ToolError({ error: "status must be todo, needs_revision, blocked, or done" });
+      throw new ToolError({ error: STATUS_ERROR });
     }
     if (invalidTodoFields(a)) throw new ToolError({ error: "To-do fields are invalid" });
     const existing = await readTodo(this.cwd, id.trim());
     if (!existing) throw new ToolError({ error: `To-do ${id.trim()} not found` }, { status: 404 });
+    const checkError = manualCheckError(a, existing);
+    if (checkError) throw new ToolError({ error: checkError });
     return asToolError(async () => {
       const todo = await updateTodo(this.cwd, existing.id, {
         ...(a.title === undefined ? {} : { title: a.title.trim() }),
@@ -622,6 +647,8 @@ export class LocalBackend implements Backend {
         ...(a.related_asset_ids === undefined ? {} : { related_asset_ids: a.related_asset_ids }),
         ...(a.feature_item_id === undefined ? {} : { feature_item_id: a.feature_item_id }),
         ...(a.imminent === undefined ? {} : { imminent: a.imminent }),
+        ...(a.requires_manual_check || a.status === "awaiting_check" ? { requires_manual_check: true } : {}),
+        ...(a.check_notes === undefined ? {} : { check_notes: a.check_notes.trim() || undefined }),
       });
       const action = todo.status === existing.status
         ? "edited"

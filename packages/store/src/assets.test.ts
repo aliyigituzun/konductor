@@ -14,6 +14,7 @@ import {
   moveManagedAsset,
   readAgentAssetContext,
   readAssetLibrary,
+  resolveMediaType,
   setAssetVariationUsed,
   updateAssetBucketMetadata,
   updateAssetBucketSettings,
@@ -178,6 +179,16 @@ describe("asset library", () => {
     await writeFile(paths.assetsIndex, JSON.stringify({ schema_version: "0.1.0", buckets: [bucket], assets: [], updated_at: new Date().toISOString() }));
     expect((await readAssetLibrary(cwd)).buckets.find((item) => item.id === "legacy")?.parent_id).toBe(null);
     expect((await readAssetLibrary(cwd)).buckets.find((item) => item.id === "legacy")?.color).toBe("gray");
+  });
+});
+
+describe("resolveMediaType", () => {
+  test("keeps a specific type and infers one from the extension when it is missing or generic", () => {
+    expect(resolveMediaType("clip.mp4", "video/webm")).toBe("video/webm");
+    expect(resolveMediaType("clip.mp4", "application/octet-stream")).toBe("video/mp4");
+    expect(resolveMediaType("sting.MP3", "")).toBe("audio/mpeg");
+    expect(resolveMediaType("chair.glb", undefined)).toBe("model/gltf-binary");
+    expect(resolveMediaType("scene.blend", null)).toBe("application/octet-stream");
   });
 });
 

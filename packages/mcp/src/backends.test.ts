@@ -94,6 +94,8 @@ describe("backend contract", () => {
     expect(local.missing_message).toBe('{"error":"Missing message field"}');
     expect(local.todo).toEqual([false, "ship-remote", "todo"]);
     expect(local.closed).toEqual([false, "done"]);
+    // A to-do that needs a manual check stops at awaiting_check, with notes, and keeps its flag.
+    expect(local.manual_check).toEqual([true, true, true, false, "awaiting_check", "Look at the login page on mobile."]);
     expect(local.decision).toEqual([false, ["alpha", "beta"]]);
     expect(local.resolved).toEqual([false, "resolved", "beta"]);
     expect(local.written).toEqual([false, true, true]);
@@ -102,6 +104,10 @@ describe("backend contract", () => {
     // Contributors write and search memory; forgetting needs memory.manage (operators).
     expect(local.memory).toEqual([false, "Remote works", 1, true]);
     expect(local.unknown).toEqual([true, '{"error":"Unknown tool: no_such_tool"}']);
+    // Only what a brief lacks: no config, no pack text, no selected work.
+    expect(local.context_keys).toEqual(["asset_context", "important_paths", "open_decisions", "project", "prompt_packs", "run_context"]);
+    expect(local.tools).toContain("get_prompt_pack");
+    expect(local.pack).toEqual([true, "Prompt pack no-such-pack not found"]);
     expect(local.run_context).toMatchObject({ run_id: null, profile_id: null, source: "cli" });
   }, 30_000);
 });

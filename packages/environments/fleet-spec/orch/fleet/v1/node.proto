@@ -1,0 +1,130 @@
+syntax = "proto3";
+
+package orch.fleet.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// What a machine is for. Only shared machines are ever preempted.
+enum Role {
+  ROLE_UNSPECIFIED = 0;
+  // Coordinates; takes light tasks only when its owner allows it.
+  ROLE_RULER = 1;
+  // Takes any matching task, including long runs, outside maintenance windows.
+  ROLE_ALWAYS_ON = 2;
+  // Takes short or resumable tasks while idle and on mains power.
+  ROLE_SHARED = 3;
+  // A vendor's managed agent API, bridged by the ruler.
+  ROLE_MANAGED = 4;
+}
+
+enum PresenceState {
+  PRESENCE_STATE_UNSPECIFIED = 0;
+  PRESENCE_STATE_IDLE = 1;
+  // Someone is using the machine: a shared machine yields.
+  PRESENCE_STATE_IN_USE = 2;
+  // The owner's schedule forbids work now.
+  PRESENCE_STATE_SCHEDULED_OFF = 3;
+  PRESENCE_STATE_OFFLINE = 4;
+  // Taking no new tasks; running ones finish.
+  PRESENCE_STATE_DRAINING = 5;
+}
+
+// Why a node thinks a person is there.
+message PresenceSignal {
+  // Seconds since the last keyboard or mouse input.
+  uint64 input_idle_seconds = 1;
+  bool fullscreen_app = 2;
+  // CPU load from processes that are not agent sessions, 0 to 1.
+  double foreign_load = 3;
+  bool on_battery = 4;
+}
+
+message Presence {
+  PresenceState state = 1;
+  PresenceSignal signal = 2;
+  google.protobuf.Timestamp since = 3;
+}
+
+message Toolchain {
+  // git, node, bun, docker, unity, godot, unreal, blender, ...
+  string name = 1;
+  string version = 2;
+}
+
+message Harness {
+  // claude-code, codex, gemini, opencode, ...
+  string name = 1;
+  string version = 2;
+  bool signed_in = 3;
+}
+
+message LocalModelFit {
+  string model = 1;
+  // llmfit's 0 to 1 scores.
+  double memory_fit = 2;
+  double speed = 3;
+  double quality = 4;
+  uint32 context_tokens = 5;
+}
+
+message NetworkProbe {
+  // ruler, github, api.anthropic.com, ...
+  string target = 1;
+  double latency_ms = 2;
+  double bandwidth_mbps = 3;
+}
+
+// The result of a machine assessment. Re-run on a schedule and whenever the
+// hardware changes.
+message MachineProfile {
+  string os = 1;
+  string arch = 2;
+  uint32 cpu_cores = 3;
+  uint64 memory_bytes = 4;
+  uint64 disk_free_bytes = 5;
+  // Sequential read, MB/s.
+  double disk_read_mbps = 6;
+  string gpu = 7;
+  uint64 vram_bytes = 8;
+  repeated Toolchain toolchains = 9;
+  repeated Harness harnesses = 10;
+  repeated LocalModelFit local_models = 11;
+  repeated NetworkProbe network = 12;
+  bool on_mains = 13;
+  // Share of the last 30 days the node was reachable, 0 to 1.
+  double uptime_30d = 14;
+  // Clone, install and build of the sample project, in seconds; 0 when not run.
+  double benchmark_seconds = 15;
+  // Derived: gpu, docker, unity-6, claude-code, ...
+  repeated string capability_tags = 16;
+  // Score per task kind (build, test, asset, local-model, ...), 0 to 1.
+  map<string, double> task_scores = 17;
+  google.protobuf.Timestamp assessed_at = 18;
+}
+
+message Node {
+  string id = 1;
+  string name = 2;
+  // Tailscale host name and address.
+  string tailnet_name = 3;
+  string address = 4;
+  Role role = 5;
+  Presence presence = 6;
+  MachineProfile profile = 7;
+  // Shared machines: how long running sessions get to checkpoint and leave when a
+  // person returns. Set by the owner on join; there is no default.
+  uint32 yield_grace_seconds = 8;
+  // Running session ids.
+  repeated string sessions = 9;
+  google.protobuf.Timestamp last_seen = 10;
+  // Network group for the topology view (tailnet, LAN, cloud).
+  string group = 11;
+}
+
+// A machine the ruler can see on the tailnet but which has not joined.
+message ProposedMachine {
+  string tailnet_name = 1;
+  string address = 2;
+  string os = 3;
+  bool online = 4;
+}

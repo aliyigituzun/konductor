@@ -583,9 +583,32 @@ export class ApprovalService implements SessionPolicy {
     }
     if (resolved.status === "approved" && grant === "rule") await this.writeRule(resolved, user);
     const actor: Actor | null = user ? { kind: "human", user_id: user.id, token_id: null, on_behalf_of_user_id: null, label: humanLabel(user) } : null;
+    // An inline request answered from the approval queue while the harness still
+    // waits on it: answer the waiting permission itself. A "retry" message would
+    // sit behind the blocked tool call and the run would never continue.
+    if (await this.answerInline(resolved, actor)) return (await getApproval(id)) ?? resolved;
     await this.afterResolution(resolved, actor);
     if (resolved.status === "approved") void this.execute(resolved.id);
     return (await getApproval(id)) ?? resolved;
+  }
+
+  private async answerInline(approval: ApprovalRequest, actor: Actor | null): Promise<boolean> {
+    const found = [...this.inline.entries()].find(([, entry]) => entry.approvalId === approval.id);
+    if (!found || !approval.session_id) return false;
+    const [requestId, entry] = found;
+    const live = this.sessions.liveBySession(approval.session_id);
+    if (!live || !live.pending.has(requestId)) return false;
+    if (entry.timer) clearTimeout(entry.timer);
+    this.inline.delete(requestId);
+    const decision = approval.status === "approved" ? "allow" : "deny";
+    live.answeredBy.set(requestId, approval.resolved_by_label ?? actor?.label ?? "operator");
+    await live.transport.respondPermission(requestId, decision, null, decision === "deny" && approval.reason ? approval.reason : undefined).catch(() => {});
+    const done = await patchApproval(approval.id, {
+      consumed_at: decision === "allow" ? new Date().toISOString() : null,
+      execution: { ok: true, detail: "Answered inline.", at: new Date().toISOString() },
+    });
+    await this.afterResolution(done ?? approval, actor, false);
+    return true;
   }
 
   /** "Always allow": prepend a rule matching this class, profile, and target. */

@@ -1,15 +1,18 @@
 import type { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import {
   ActorSchema,
   SessionEventPayloadSchema,
+  TraceContextSchema,
   type Actor,
   type Session,
   type SessionEvent,
   type SessionEventPayload,
   type SessionEventType,
   type TokenUsage,
+  type TraceContext,
 } from "@konductor/schema";
 import { withDatabase } from "./database.js";
 import { GLOBAL_DATABASE, SESSIONS_DIR } from "./paths.js";
@@ -29,7 +32,10 @@ export interface ListEventsOptions {
   types?: SessionEventType[];
 }
 
-type EventRow = { session_id: string; seq: number; run_id: string | null; at: number; actor: string | null; payload: string };
+type EventRow = {
+  session_id: string; seq: number; run_id: string | null; at: number; actor: string | null; payload: string;
+  trace_id: string | null; span_id: string | null; parent_span_id: string | null;
+};
 
 function rowToEvent(row: EventRow): SessionEvent {
   return {
@@ -38,7 +44,31 @@ function rowToEvent(row: EventRow): SessionEvent {
     run_id: row.run_id,
     at: new Date(row.at).toISOString(),
     actor: row.actor ? ActorSchema.parse(JSON.parse(row.actor)) : null,
+    trace: row.trace_id && row.span_id
+      ? { trace_id: row.trace_id, span_id: row.span_id, parent_span_id: row.parent_span_id }
+      : eventTrace(row.session_id, row.run_id, row.seq),
     payload: JSON.parse(row.payload) as SessionEventPayload,
+  };
+}
+
+const hex = (input: string, length: number) => createHash("sha256").update(input).digest("hex").slice(0, length);
+
+/** A session's trace id: stable, so every event and fleet message of it agrees. */
+export function sessionTraceId(sessionId: string): string {
+  return hex(`konductor.session:${sessionId}`, 32);
+}
+
+/** A run's span id; events inside the run are its children. */
+export function runSpanId(runId: string): string {
+  return hex(`konductor.run:${runId}`, 16);
+}
+
+/** The trace context Konductor gives an event it wrote itself. */
+export function eventTrace(sessionId: string, runId: string | null, seq: number): TraceContext {
+  return {
+    trace_id: sessionTraceId(sessionId),
+    span_id: hex(`konductor.event:${sessionId}:${seq}`, 16),
+    parent_span_id: runId ? runSpanId(runId) : null,
   };
 }
 
@@ -83,6 +113,8 @@ export function insertEvents(
   payloads: SessionEventPayloadInput[],
   now = new Date(),
   actor: Actor | null | ReadonlyArray<Actor | null> = null,
+  /** Trace context events arrived with (fleet messages), one per payload; absent ones are derived. */
+  traces: ReadonlyArray<TraceContext | null | undefined> = [],
 ): SessionEvent[] {
   const session = selectSession(db, sessionId);
   if (!session) throw new Error(`Session not found: ${sessionId}`);
@@ -92,7 +124,7 @@ export function insertEvents(
     "SELECT MAX(seq) AS seq FROM session_events WHERE session_id = ?",
   ).get(sessionId)?.seq ?? 0;
   const insert = db.query(
-    "INSERT INTO session_events (session_id, seq, run_id, at, type, payload, actor) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    "INSERT INTO session_events (session_id, seq, run_id, at, type, payload, actor, trace_id, span_id, parent_span_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
   );
   const actorAt = (index: number): Actor | null => {
     const value = Array.isArray(actor) ? actor[index] ?? null : actor as Actor | null;
@@ -119,8 +151,12 @@ export function insertEvents(
       context = { used_tokens: payload.used_tokens, window_tokens: payload.window_tokens, at: now.toISOString() };
     }
     const eventActor = actorAt(index);
-    insert.run(sessionId, seq, runId, at, payload.type, JSON.stringify(payload), eventActor ? JSON.stringify(eventActor) : null);
-    events.push({ session_id: sessionId, seq, run_id: runId, at: now.toISOString(), actor: eventActor, payload });
+    const given = traces[index] ? TraceContextSchema.parse(traces[index]) : null;
+    insert.run(
+      sessionId, seq, runId, at, payload.type, JSON.stringify(payload), eventActor ? JSON.stringify(eventActor) : null,
+      given?.trace_id ?? null, given?.span_id ?? null, given?.parent_span_id ?? null,
+    );
+    events.push({ session_id: sessionId, seq, run_id: runId, at: now.toISOString(), actor: eventActor, trace: given ?? eventTrace(sessionId, runId, seq), payload });
   });
   const iso = now.toISOString();
   putSession(db, {
@@ -154,9 +190,11 @@ export async function appendEvents(
   payloads: SessionEventPayloadInput[],
   /** One actor for every event, or one per payload. */
   actor: Actor | null | ReadonlyArray<Actor | null> = null,
+  /** Trace context per payload, for events relayed from elsewhere (the fleet). */
+  traces: ReadonlyArray<TraceContext | null | undefined> = [],
 ): Promise<SessionEvent[]> {
   const events = withDatabase(GLOBAL_DATABASE, (db) =>
-    db.transaction(() => insertEvents(db, sessionId, runId, payloads, new Date(), actor)).immediate());
+    db.transaction(() => insertEvents(db, sessionId, runId, payloads, new Date(), actor, traces)).immediate());
   publish(sessionId, events);
   return events;
 }
@@ -172,7 +210,7 @@ function selectEvents(db: Database, sessionId: string, options: ListEventsOption
     clauses.push(`type IN (${options.types.map(() => "?").join(", ")})`);
     params.push(...options.types);
   }
-  let sql = `SELECT session_id, seq, run_id, at, actor, payload FROM session_events WHERE ${clauses.join(" AND ")} ORDER BY seq`;
+  let sql = `SELECT session_id, seq, run_id, at, actor, payload, trace_id, span_id, parent_span_id FROM session_events WHERE ${clauses.join(" AND ")} ORDER BY seq`;
   if (options.limit !== undefined) {
     sql += " LIMIT ?";
     params.push(options.limit);

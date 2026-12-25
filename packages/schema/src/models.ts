@@ -32,3 +32,12 @@ export function findModel<T extends { id: string }>(models: readonly T[], id: st
   const wanted = bareModelId(id, provider);
   return models.find((model) => model.id === id.trim()) ?? models.find((model) => model.id === wanted) ?? null;
 }
+
+/** The models of a provider's list that this harness can actually run. */
+export function offeredModels<T extends { id: string; deprecated?: boolean | undefined }>(
+  provider: { models_match?: string | undefined; hide_deprecated?: boolean | undefined },
+  models: readonly T[],
+): T[] {
+  const pattern = provider.models_match ? new RegExp(provider.models_match) : null;
+  return models.filter((model) => (!pattern || pattern.test(model.id)) && !(provider.hide_deprecated && model.deprecated));
+}

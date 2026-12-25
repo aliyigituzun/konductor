@@ -34,6 +34,23 @@ describe("classifyAction", () => {
     expect(classifyAction(settings, { class: "network.egress", environment_kind: "docker", profile_id: "p", requester_user_id: "u" }).tier).toBe("T0");
     expect(classifyAction(settings, { class: "network.egress", environment_kind: "docker", profile_id: "p", requester_user_id: "v" }).tier).toBe("T1");
   });
+
+  test("allow everything makes every class T0 except fixed T3, explicit denies, and budgets", () => {
+    const settings = AgentPolicySettingsSchema.parse({ allow_everything: true, rules: [
+      { id: "no-prod", classes: ["external.write"], target: "prod:*", tier: "T3" },
+      { id: "ask-push", classes: ["git.push.branch"], tier: "T2" },
+    ] });
+    for (const cls of ["harness.prompt", "network.egress", "environment.host", "git.pull_request", "konductor.destructive", "provider.escalate"] as const) {
+      expect(classifyAction(settings, { class: cls }).tier).toBe("T0");
+    }
+    expect(classifyAction(settings, { class: "git.push.branch" })).toMatchObject({ tier: "T0", rule_id: "ask-push" });
+    expect(classifyAction(settings, { class: "external.write", target: "prod:db" }).tier).toBe("T3");
+    expect(classifyAction(settings, { class: "external.write", target: "staging:db" }).tier).toBe("T0");
+    expect(classifyAction(settings, { class: "secrets.read" }).tier).toBe("T3");
+    expect(classifyAction(settings, { class: "git.push.protected" }).tier).toBe("T3");
+    expect(classifyAction(settings, { class: "spend.over_budget" }).tier).toBe("T2");
+    expect(AgentPolicySettingsSchema.parse({}).allow_everything).toBe(false);
+  });
 });
 
 test("globMatches: * stays within a segment, ** crosses", () => {

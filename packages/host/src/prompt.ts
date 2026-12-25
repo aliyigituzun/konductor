@@ -43,6 +43,8 @@ export async function composePrompt(
   budget: Partial<ContextBudget> = {},
   /** The "Repositories" block (see `repositoriesBlock`); null leaves it out. */
   repositories: string | null = null,
+  /** Every configured pack: those not applied are listed for get_prompt_pack. */
+  availablePacks: PromptPack[] = [],
 ): Promise<{ text: string; feature_item_title: string | null; kickoff: KickoffReport }> {
   const limits: ContextBudget = {
     max_brief_tokens: budget.max_brief_tokens ?? profile.context?.max_brief_tokens ?? DEFAULT_BRIEF_TOKENS,
@@ -52,7 +54,7 @@ export async function composePrompt(
   const todoBlock = await resolveTodoContext(repoPath, projectId, todoIds);
   const decisionBlock = await resolveDecisionContext(repoPath, decisionId);
   const packHeads = packs.map((pack) =>
-    [`## Prompt Pack: ${pack.title}`, pack.instructions, pack.mcp_reminder ?? null].filter(Boolean).join("\n\n"));
+    [`## Prompt Pack: ${pack.title}`, pack.instructions].filter(Boolean).join("\n\n"));
   const featureBlocks = featureContexts.map((context) => context.feature_block).filter(Boolean);
 
   // To-dos are the work; features describe the scope that work belongs to. The
@@ -79,31 +81,30 @@ export async function composePrompt(
     ].join("\n\n")
     : null;
 
+  const applied = new Set(packs.map((pack) => pack.id));
+  const onDemand = mcpEnabled ? availablePacks.filter((pack) => !applied.has(pack.id)) : [];
+  const onDemandBlock = onDemand.length > 0
+    ? [
+      "## Prompt Packs On Demand",
+      "Load one with get_prompt_pack only if it fits the task.",
+      ...onDemand.map((pack) => `- ${pack.id}: ${pack.description?.trim() || pack.title}`),
+    ].join("\n")
+    : null;
+
   const assemble = (packBlocks: string[]) => [
-    `You are running inside a Konductor-managed ${agentTitle} session.`,
+    preamble(agentTitle, mcpEnabled),
     todoBlock || null,
+    todoIds.length > 0 && mcpEnabled
+      ? "Close each finished to-do with update_todo: status done, or awaiting_check with check_notes if it needs a manual check."
+      : null,
     featureBlock,
     decisionBlock || null,
     memory || null,
     repositories,
     ...packBlocks,
+    onDemandBlock,
     orchestrationBlock,
-    "## Required Workflow",
-    "1. Inspect the relevant code and understand the task before editing files.",
-    mcpEnabled
-      ? "2. Konductor MCP is expected to be available here. Start by calling get_run_context, get_project_context, and get_current_status."
-      : "2. Konductor MCP may not be available. If you cannot use it, say so clearly in your updates and final output.",
-    "3. Use write_update after repository inspection, after meaningful implementation steps, and whenever you hit a blocker, permission issue, or scope change.",
-    todoIds.length > 0
-      ? "4. Work through the selected to-dos in order. When you finish one, call update_todo with status done to close it, record it with write_update (subject \"todo\", action \"success\") naming the to-do, and call write_status if its related features changed state."
-      : featureItemIds.length > 0
-        ? "4. If you complete or materially change any listed feature, call write_status before you finish so the dashboard reflects the outcome."
-        : "4. If your work changes project state in a meaningful way, call write_status before you finish so the dashboard reflects the outcome.",
-    "5. Do not report success unless the code changes actually landed and you either wrote status through MCP or explicitly explain why you could not.",
-    mcpEnabled
-      ? "6. Project memory: call memory_search before re-discovering how something in this project works, and record durable facts, conventions, decisions, and gotchas you learn with memory_write (short, specific entries; supersede outdated ones instead of duplicating them)."
-      : null,
-    "## Operator Prompt",
+    "## Task",
     prompt,
     "## Konductor Run Metadata",
     `run_id: ${runId}`,
@@ -115,7 +116,6 @@ export async function composePrompt(
     todoIds.length > 0 ? `todo_ids: ${todoIds.join(", ")}` : null,
     featureItemIds.length > 0 ? `feature_item_ids: ${featureItemIds.join(", ")}` : null,
     decisionId ? `decision_id: ${decisionId}` : null,
-    "If the Konductor MCP server is available, use it to read project context, write incremental updates, and persist status updates with this run context.",
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -222,6 +222,23 @@ export async function fileRefBlocks(
 }
 
 /**
+ * The one standing instruction every run gets. The brief already carries the
+ * selected work, so the agent reads Konductor only for what is missing, and the
+ * host logs run activity and git pushes itself, so no progress reports are asked for.
+ */
+export function preamble(agentTitle: string, mcpEnabled: boolean): string {
+  return [
+    `You are working inside Konductor on this project, in a ${agentTitle} session. Your task is below.`,
+    "The brief already has the selected to-dos, features, decisions and memory.",
+    mcpEnabled
+      ? "Use Konductor tools only when you need something that is not here."
+      : "Konductor tools are not available in this session; if the task needs them, say so.",
+    mcpEnabled ? "If you change project state, record it (update_todo or write_status)." : null,
+    "Only report success for changes that actually landed.",
+  ].filter(Boolean).join("\n");
+}
+
+/**
  * The to-do brief is the work itself: one section per selected to-do, each carrying
  * the features and managed assets it references.
  */
@@ -252,6 +269,7 @@ export async function resolveTodoContext(repoPath: string, projectId: string, to
       `### ${todo.title}`,
       `ID: ${todo.id}`,
       `Status: ${todo.status}`,
+      todo.requires_manual_check ? "Requires manual check: finish at awaiting_check, not done." : null,
       todo.kind === "asset_request"
         ? "Kind: asset request — produce the asset, add it with add_asset_variation to the managed asset below, then close this to-do with update_todo."
         : null,

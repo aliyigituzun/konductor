@@ -28,17 +28,12 @@ export const DEFAULT_OTEL_ENV = {
   OTEL_LOGS_EXPORT_INTERVAL: "5000",
 };
 
-export function defaultPromptPack(): PromptPack {
-  return {
-    id: "konductor-default",
-    title: "Konductor Default",
-    instructions:
-      "Work as the active coding agent for this project. Start by understanding the assigned run context and the current project state before you edit code. Inspect the relevant code paths first, then implement the smallest correct change. If Konductor MCP is available, call get_run_context, get_project_context, and get_current_status at the start. Use write_update after repository inspection, after meaningful implementation steps, and whenever you hit a blocker or scope change. Use create_todo for new agent-owned work and update_todo with status done when you complete a selected to-do; write_status cannot change to-dos. If you complete or materially change the selected feature, call write_status before you finish so the dashboard reflects the real outcome. Do not claim success unless the code changes landed and you either wrote status through MCP or explicitly explain why you could not.",
-    file_refs: [],
-    mcp_reminder:
-      "Konductor MCP should be available in this repo. Use it early, keep updates flowing through write_update, use create_todo and update_todo for to-do lifecycle changes, and persist feature status changes with write_status.",
-  };
-}
+/**
+ * The id of the pack every project used to be seeded with. Its instructions now
+ * live in the host's short preamble, so it is dropped from existing configs
+ * rather than applied on top of it.
+ */
+export const LEGACY_DEFAULT_PACK_ID = "konductor-default";
 
 /**
  * Bring a pre-0.3.0 profile forward.
@@ -100,9 +95,8 @@ export function normalizeConfig(raw: unknown): KonductorConfig {
   // Do not invent a vendor-specific harness for an unconfigured project. New
   // projects are seeded from locally available adapters by `konductor init`.
   const profiles = migrated;
-  const promptPacks = existingAgents?.prompt_packs?.length
-    ? existingAgents.prompt_packs
-    : [defaultPromptPack()];
+  // Packs are optional: a run gets one only when it is picked or loaded on demand.
+  const promptPacks = (existingAgents?.prompt_packs ?? []).filter((pack) => pack.id !== LEGACY_DEFAULT_PACK_ID);
   const skillProfiles = existingAgents?.skill_profiles ?? [];
   const providerConnections = existingAgents?.provider_connections ?? [];
 

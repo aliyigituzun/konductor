@@ -69,6 +69,8 @@ describe("init", () => {
     const config = JSON.parse(await readFile(join(project, "konductor.config.json"), "utf-8"));
     expect(config).toMatchObject({ schema_version: "0.3.0", project_id: "proj", project_name: "proj" });
     expect(config.agents.profiles.map((p: { id: string }) => p.id)).toEqual(["claude_code-default"]);
+    // Not a TTY and no flag: the setup question defaults to asking for approvals.
+    expect(config.agent_policy.allow_everything).toBe(false);
 
     const projects = await konductor(["projects"]);
     expect(projects.out).toContain("proj");
@@ -76,6 +78,14 @@ describe("init", () => {
 
     // The registry lives in the isolated home, not the developer's.
     expect(existsSync(join(root, "home", "state.sqlite"))).toBe(true);
+  });
+
+  test("--allow-everything answers the approvals setup question", async () => {
+    const result = await konductor(["init", "--empty", "--adapter", "claude_code", "--allow-everything"]);
+    expect(result.code, result.err).toBe(0);
+    expect(result.out).toContain("approvals: allow everything");
+    const config = JSON.parse(await readFile(join(project, "konductor.config.json"), "utf-8"));
+    expect(config.agent_policy.allow_everything).toBe(true);
   });
 
   test("status shows the seeded snapshot", async () => {
@@ -149,6 +159,19 @@ describe("tokens", () => {
       expect(result.err, args.join(" ")).toContain(message);
     }
     expect((await konductor(["tokens", "list"])).out).not.toContain("external");
+  });
+
+  test("explains a missing project without a stack trace", async () => {
+    for (const args of [["tokens", "list"], ["tokens", "create", "--name", "x"], ["tokens", "audit"], ["tokens", "sync"]]) {
+      const result = await konductor(args);
+      expect(result.code, args.join(" ")).toBe(1);
+      expect(result.err, args.join(" ")).toContain("not an initialized Konductor project");
+      expect(result.err, args.join(" ")).not.toContain("Fatal error");
+      expect(result.err, args.join(" ")).not.toMatch(/\n\s+at /);
+    }
+    expect((await konductor(["tokens", "list"])).err).toContain("--project <id>");
+    const all = await konductor(["tokens", "list", "--all"]);
+    expect(all.code, all.err).toBe(0);
   });
 
   test("sync keeps one internal identity per configured profile", async () => {
@@ -320,7 +343,11 @@ describe("mcp serve", () => {
     await init();
     const store = await import("@konductor/store");
     const config = (await store.readConfig(project))!;
-    await store.writeConfig(project, { ...config, assets: AssetManagerConfigSchema.parse({ ...config.assets, enabled: true }) });
+    await store.writeConfig(project, {
+      ...config,
+      assets: AssetManagerConfigSchema.parse({ ...config.assets, enabled: true }),
+      modules: { ...config.modules, assets: { enabled: true, settings: {} } },
+    });
     await store.writeStatus(project, { ...(await store.readStatus(project))!, feature_phases: [{ id: "mvp", title: "MVP" }] });
     const created = await konductor(["tokens", "create", "--name", "Agent", "--role", "contributor", "--expires-in", "7d"]);
     expect(created.code, created.err).toBe(0);
