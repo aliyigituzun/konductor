@@ -14,6 +14,7 @@ import {
   deleteChatBot,
   deletePersistentAgent,
   getAuthUser,
+  listAllAuthUsers,
   getChatBot,
   getPersistentAgent,
   getProject,
@@ -106,12 +107,24 @@ export function createAgentRoutes(ctx: {
   /** With sign-in on, only administrators create or change agents and bots. */
   async function requireManager(data: Record<string, unknown>, url: URL): Promise<string | null> {
     const userId = str(data["user_id"]) ?? url.searchParams.get("user_id");
-    if (!(await isAuthenticationRequired().catch(() => false))) return userId;
-    const user = userId ? await getAuthUser(userId) : null;
+    // Every route here is host-local. Without a user id the caller is the machine's
+    // operator (the local CLI), as elsewhere on the host; the dashboard API always
+    // passes the signed-in person, who must then be an administrator.
+    if (!userId || !(await isAuthenticationRequired().catch(() => false))) return userId;
+    const user = await getAuthUser(userId);
     if (!user || user.role !== "admin" || user.status === "disabled") {
       throw new HostApiError("Only an administrator manages agents and their bots.", { status: 403, code: "ADMIN_REQUIRED" });
     }
     return user.id;
+  }
+
+  async function resolveMember(idOrEmail: string): Promise<string> {
+    const byId = await getAuthUser(idOrEmail);
+    if (byId) return byId.id;
+    const matches = (await listAllAuthUsers()).filter((user) => user.email.toLowerCase() === idOrEmail.toLowerCase() && user.status !== "disabled");
+    if (matches.length === 1) return matches[0]!.id;
+    if (!matches.length) throw new HostApiError(`No member ${idOrEmail}.`, { status: 404, code: "AUTH_USER_NOT_FOUND" });
+    throw new HostApiError(`${idOrEmail} has ${matches.length} accounts; pass one id: ${matches.map((user) => `${user.id} (${user.display_name || user.scope_id})`).join(", ")}.`, { status: 409, code: "CHAT_LINK_INVALID" });
   }
 
   async function requireAgent(id: string): Promise<PersistentAgent> {
@@ -390,11 +403,21 @@ export function createAgentRoutes(ctx: {
 
     // ---- account links ------------------------------------------------------------------------
     {
-      method: "POST", pattern: /^\/chat-links$/, handler: async (_m, _req, _url, data) => {
+      method: "POST", pattern: /^\/chat-links$/, handler: async (_m, _req, url, data) => {
         // The dashboard API passes the signed-in person; locally it is the operator.
-        const userId = str(data["user_id"]);
+        const callerId = str(data["user_id"]);
         const auth = await isAuthenticationRequired().catch(() => false);
-        if (auth && !userId) throw new HostApiError("Sign in to link a chat account.", { status: 401, code: "SESSION_REQUIRED" });
+        // `user` (an id or email) links someone else's account: the local operator may,
+        // and so may an administrator from the dashboard.
+        const target = str(data["user"]);
+        let userId = callerId;
+        if (target) {
+          if (callerId && callerId !== target) await requireManager(data, url);
+          userId = await resolveMember(target);
+        }
+        if (auth && !userId) {
+          throw new HostApiError("Sign-in is on: say whose account to link (konductor bots link --user <email or id>).", { status: 400, code: "SESSION_REQUIRED" });
+        }
         const user = userId ? await getAuthUser(userId) : null;
         const label = str(data["label"]) ?? user?.display_name ?? user?.email ?? "Operator";
         const { token, expires_at } = await createChatLinkToken(user?.id ?? null, label);

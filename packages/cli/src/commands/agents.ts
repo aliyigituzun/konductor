@@ -66,7 +66,7 @@ const AGENTS_USAGE = [
   "  konductor persistent list",
   "  konductor persistent create <id> --name <name> [--soul-file SOUL.md] [--profile <id>] [--tasks a,b]",
   "  konductor persistent show <id>",
-  "  konductor persistent set <id> [--name] [--soul-file] [--profile] [--tasks a,b] [--tools a,b] [--environment none|local|...]",
+  "  konductor persistent set <id> [--name] [--soul-file] [--profile] [--tasks a,b] [--tools a,b] [--approve a,b|none] [--environment none|worktree|local|...]",
   "                         [--avatar <url>] [--free-form on|off] [--group-mode mention_only|watch] [--owner <user-id>]",
   "                         [--budget-run <usd>] [--budget-day <usd>] [--budget-month <usd>] [--chat <bot-id>:<chat-id>[:<topic>]]",
   "  konductor persistent schedule <id> add <name> <template> \"<cron>\" [--tz Europe/Istanbul] [--input k=v]",
@@ -98,7 +98,15 @@ async function agentPatch(list: string[], current: PersistentAgent | null): Prom
   if (owner) patch["people"] = { ...(current?.people ?? {}), owner_user_id: owner === "none" ? null : owner };
   const tools = csv(option(list, "--tools"));
   const environment = option(list, "--environment");
-  if (tools || environment) patch["access"] = { ...(current?.access ?? {}), ...(tools ? { tools } : {}), ...(environment ? { environment } : {}) };
+  const approve = csv(option(list, "--approve"));
+  if (tools || environment || approve) {
+    patch["access"] = {
+      ...(current?.access ?? {}),
+      ...(tools ? { tools } : {}),
+      ...(environment ? { environment } : {}),
+      ...(approve ? { approvals: Object.fromEntries(approve.filter((tool) => tool !== "none").map((tool) => [tool, "requester"])) } : {}),
+    };
+  }
   const budget = { run: num(option(list, "--budget-run")), day: num(option(list, "--budget-day")), month: num(option(list, "--budget-month")) };
   if (budget.run !== undefined || budget.day !== undefined || budget.month !== undefined) {
     patch["budget"] = {
@@ -248,7 +256,8 @@ const BOTS_USAGE = [
   "  konductor bots slack [--default-agent <id>] --bot-token-file <path> --app-token-file <path>",
   "      or KONDUCTOR_SLACK_BOT_TOKEN and KONDUCTOR_SLACK_APP_TOKEN",
   "  konductor bots slack-manifest [--name <app name>]   print the manifest to create the Slack app from",
-  "  konductor bots link [--label <name>]               link your Telegram or Slack account",
+  "  konductor bots link [--user <email|id>] [--label <name>]   link a Telegram or Slack account",
+  "      --user is needed when sign-in is on: whose Konductor account the chat account becomes",
   "  konductor bots links                               linked chat accounts",
   "  konductor bots set <bot-id> [--default-agent <id>] [--agent <id>]",
   "  konductor bots disable|enable|remove <bot-id>",
@@ -301,7 +310,7 @@ export async function runBots(list: string[]): Promise<void> {
       return;
     }
     case "link": {
-      const result = await call<{ token: string; expires_at: string; links: Array<{ bot_id: string; kind: string; url: string | null; instructions: string }> }>(c, "POST", "/chat-links", { label: option(list, "--label") });
+      const result = await call<{ token: string; expires_at: string; links: Array<{ bot_id: string; kind: string; url: string | null; instructions: string }> }>(c, "POST", "/chat-links", { label: option(list, "--label"), user: option(list, "--user") });
       if (!result.links.length) fail("No bots are connected yet.", ["Add one with konductor bots telegram or konductor bots slack."]);
       console.log(`One-time link, valid until ${new Date(result.expires_at).toLocaleTimeString()}:\n`);
       for (const link of result.links) console.log(`  ${link.bot_id}: ${link.instructions}`);
