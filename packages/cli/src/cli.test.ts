@@ -295,7 +295,11 @@ describe("mcp serve", () => {
     await init();
     const store = await import("@konductor/store");
     const config = (await store.readConfig(project))!;
-    await store.writeConfig(project, { ...config, assets: AssetManagerConfigSchema.parse({ ...config.assets, enabled: true }) });
+    await store.writeConfig(project, {
+      ...config,
+      assets: AssetManagerConfigSchema.parse({ ...config.assets, enabled: true }),
+      modules: { ...config.modules, assets: { enabled: true, settings: {} } },
+    });
     await store.writeStatus(project, { ...(await store.readStatus(project))!, feature_phases: [{ id: "mvp", title: "MVP" }] });
     const created = await konductor(["tokens", "create", "--name", "Agent", "--role", "contributor", "--expires-in", "7d"]);
     expect(created.code, created.err).toBe(0);
